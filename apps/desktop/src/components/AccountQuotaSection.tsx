@@ -1,12 +1,18 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronDown, ChevronUp, Gauge, RefreshCw, Wallet } from "lucide-react";
 import { api } from "../api";
 import { useI18n } from "../i18n";
-import type { AccountQuotaView, QuotaStatus, QuotaWindow } from "../types";
+import { formatQuantity } from "../quota";
+import type { AccountAnalytics, AccountQuotaView, AgentKind, QuotaStatus } from "../types";
 import { AgentIcon, getAgentMeta } from "./AgentBadge";
+import { QuotaIncident, QuotaPlanValue } from "./QuotaInsights";
+import { QuotaWindowMeter } from "./QuotaWindowMeter";
+
+const WEB_ACCOUNTS: AgentKind[] = ["workbuddy", "cursor", "trae", "trae_cn", "qoder", "qoder_cn", "qoder_work"];
 
 interface Props {
   accounts: AccountQuotaView[];
+  analytics?: AccountAnalytics;
   onToast: (msg: string) => void;
 }
 
@@ -18,57 +24,43 @@ const STATUS_PILL: Record<QuotaStatus, { cls: string; key: string }> = {
   error: { cls: "border-rose-400/35 bg-rose-500/15 text-rose-300", key: "quota.status_error" },
 };
 
-function computeUsedPct(w: QuotaWindow): number | null {
-  if (w.used_pct != null && Number.isFinite(w.used_pct)) {
-    return Math.max(0, Math.min(100, w.used_pct));
-  }
-  if (w.remaining_pct != null && Number.isFinite(w.remaining_pct)) {
-    return Math.max(0, Math.min(100, 100 - w.remaining_pct));
-  }
-  if (w.used != null && w.limit != null && w.limit > 0) {
-    return Math.max(0, Math.min(100, (w.used / w.limit) * 100));
-  }
-  return null;
-}
-
-function fmtNum(v: number): string {
-  if (Math.abs(v) >= 1000) return v.toLocaleString(undefined, { maximumFractionDigits: 1 });
-  return Number.isInteger(v) ? String(v) : v.toFixed(2);
-}
-
-function fmtResetCountdown(resetsAtMs: number): string | null {
-  const diffSec = Math.floor((resetsAtMs - Date.now()) / 1000);
-  if (diffSec <= 0) return null;
-  const days = Math.floor(diffSec / 86400);
-  const hours = Math.floor((diffSec % 86400) / 3600);
-  const mins = Math.floor((diffSec % 3600) / 60);
-  if (days > 0) return `${days}d ${hours}h`;
-  if (hours > 0) return `${hours}h ${mins}m`;
-  return `${Math.max(1, mins)}m`;
-}
-
 function fmtBalance(balance: number, currency: string | null): string {
   const cur = (currency ?? "").trim();
   if (cur === "USD" || cur === "$") return `$${balance.toFixed(2)}`;
   if (cur === "CNY" || cur === "RMB" || cur === "¥") return `¥${balance.toFixed(2)}`;
-  return cur ? `${fmtNum(balance)} ${cur}` : fmtNum(balance);
+  return cur ? `${formatQuantity(balance)} ${cur}` : formatQuantity(balance);
 }
 
-export function AccountQuotaSection({ accounts, onToast }: Props) {
+export function AccountQuotaSection({ accounts, analytics, onToast }: Props) {
   const { t } = useI18n();
   const [refreshing, setRefreshing] = useState(false);
   const [showInactive, setShowInactive] = useState(false);
+  const [signInAgent, setSignInAgent] = useState<AgentKind>("cursor");
+  const [showRemaining, setShowRemaining] = useState(() => localStorage.getItem("quota.showRemaining") === "1");
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const handleRefresh = async () => {
     if (refreshing) return;
     setRefreshing(true);
     try {
       const snap = await api.refreshAccountQuotas();
-      onToast(t("quota.toast_refreshed", { count: snap.accounts.length }));
+      onToast(t("quota.toast_refreshed", { count: snap.accounts.filter((a) => !a.id.startsWith("relay:")).length }));
     } catch (e) {
       onToast(t("quota.toast_fail", { err: String(e) }));
     } finally {
       setRefreshing(false);
+    }
+  };
+  const openSignIn = async (agent: AgentKind) => {
+    try {
+      await api.openAccountSignIn(agent);
+      setSignInAgent(agent);
+    } catch (error) {
+      onToast(t("quota.sign_in_error", { err: String(error) }));
     }
   };
 
@@ -99,6 +91,22 @@ export function AccountQuotaSection({ accounts, onToast }: Props) {
             </span>
           )}
         </div>
+        <div role="group" aria-label={t("quota.display")} className="ml-auto inline-flex rounded-md border border-slate-700 text-[9.5px]">
+          {[false, true].map((remaining) => (
+            <button
+              key={String(remaining)}
+              type="button"
+              aria-pressed={showRemaining === remaining}
+              className={`px-1 py-0.5 ${showRemaining === remaining ? "bg-sky-500/20 text-sky-200" : "text-slate-400 hover:text-slate-200"}`}
+              onClick={() => {
+                setShowRemaining(remaining);
+                localStorage.setItem("quota.showRemaining", remaining ? "1" : "0");
+              }}
+            >
+              {t(remaining ? "quota.display_left" : "quota.display_used")}
+            </button>
+          ))}
+        </div>
         <button
           type="button"
           disabled={refreshing}
@@ -110,6 +118,25 @@ export function AccountQuotaSection({ accounts, onToast }: Props) {
         </button>
       </div>
 
+      {Object.entries(analytics?.incidents ?? {}).map(([agent, incident]) => (
+        <QuotaIncident key={agent} vendor={getAgentMeta(agent as AgentKind).label} incident={incident} />
+      ))}
+
+      <details className="rounded-lg border border-slate-800 px-2 py-1.5 text-[10.5px]">
+        <summary className="cursor-pointer text-slate-300">{t("quota.sign_in_web")}</summary>
+        <div className="mt-1.5 flex gap-1.5">
+          <select aria-label={t("quota.sign_in_provider")} className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
+            value={signInAgent} onChange={(event) => setSignInAgent(event.target.value as AgentKind)}>
+            {WEB_ACCOUNTS.map((agent) => <option key={agent} value={agent}>{getAgentMeta(agent).label}</option>)}
+          </select>
+          <button type="button" className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-slate-100"
+            onClick={() => void openSignIn(signInAgent)}>{t("quota.sign_in_open")}</button>
+        </div>
+        <p className="mt-1.5 text-slate-400">
+          {t(signInAgent === "cursor" ? "quota.sign_in_cursor_note" : "quota.sign_in_desktop_note")}
+        </p>
+      </details>
+
       {visibleAccounts.length === 0 ? (
         <div className="rounded-lg border border-dashed border-slate-800 bg-slate-950/50 px-3 py-4 text-center text-[11px] text-slate-400">
           {t("quota.empty")}
@@ -118,7 +145,8 @@ export function AccountQuotaSection({ accounts, onToast }: Props) {
         <div className="space-y-2">
           {visibleAccounts.map((acc) => {
             const meta = getAgentMeta(acc.agent);
-            const st = STATUS_PILL[acc.status] ?? STATUS_PILL.unavailable;
+            const detail = analytics?.accounts[acc.id];
+            const st = STATUS_PILL[detail?.stale ? "unavailable" : acc.status] ?? STATUS_PILL.unavailable;
             return (
               <div
                 key={acc.id}
@@ -153,7 +181,7 @@ export function AccountQuotaSection({ accounts, onToast }: Props) {
                   <span
                     className={`shrink-0 rounded border px-1.5 py-0.2 text-[9.5px] font-medium ${st.cls}`}
                   >
-                    {t(st.key)}
+                    {t(detail?.stale ? "quota.stale" : st.key)}
                   </span>
                 </div>
 
@@ -173,58 +201,28 @@ export function AccountQuotaSection({ accounts, onToast }: Props) {
 
                 {acc.windows.length > 0 && (
                   <div className="space-y-1.5">
-                    {acc.windows.map((win, idx) => {
-                      const usedPct = computeUsedPct(win);
-                      const barCls =
-                        usedPct == null
-                          ? "bg-slate-600"
-                          : usedPct >= 90
-                          ? "bg-rose-500"
-                          : usedPct >= 70
-                          ? "bg-amber-400"
-                          : "bg-emerald-400";
-                      const resetTxt =
-                        win.resets_at_ms != null ? fmtResetCountdown(win.resets_at_ms) : null;
-                      const detailTxt =
-                        win.used != null && win.limit != null
-                          ? `${fmtNum(win.used)} / ${fmtNum(win.limit)}${win.unit ? ` ${win.unit}` : ""}`
-                          : win.remaining_pct != null
-                          ? t("quota.left_pct", { pct: Math.round(win.remaining_pct) })
-                          : usedPct != null
-                          ? t("quota.used_pct", { pct: Math.round(usedPct) })
-                          : null;
-
-                      return (
-                        <div key={`${win.label}-${idx}`} className="space-y-0.5 text-[10.5px]">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="truncate text-slate-300">{win.label}</span>
-                            <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
-                              {detailTxt && <span className="text-slate-200">{detailTxt}</span>}
-                              {resetTxt && (
-                                <span className="text-[9.5px] text-slate-400">
-                                  {t("quota.resets_in", { time: resetTxt })}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          {usedPct != null && (
-                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                              <div
-                                className={`h-full rounded-full transition-all duration-300 ${barCls}`}
-                                style={{ width: `${Math.max(2, usedPct)}%` }}
-                              />
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
+                    {acc.windows.map((win, idx) => (
+                      <QuotaWindowMeter
+                        key={`${win.label}-${idx}`}
+                        window={win}
+                        outlook={detail?.windows[idx]}
+                        showRemaining={showRemaining}
+                        now={now}
+                      />
+                    ))}
                   </div>
                 )}
+
+                {detail?.plan_value && <QuotaPlanValue plan={detail.plan_value} />}
 
                 {acc.note && (
                   <div className="truncate text-[10px] text-slate-400" title={acc.note}>
                     {acc.note}
                   </div>
+                )}
+                {acc.status === "auth_required" && WEB_ACCOUNTS.includes(acc.agent) && (
+                  <button type="button" className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10.5px] text-slate-100"
+                    onClick={() => void openSignIn(acc.agent)}>{t("quota.sign_in_web")}</button>
                 )}
               </div>
             );

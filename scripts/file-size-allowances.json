@@ -1,11 +1,8 @@
 {
-  "apps/desktop/src-tauri/src/commands.rs": 803,
+  "apps/desktop/src-tauri/src/commands.rs": 793,
   "apps/desktop/src-tauri/src/lib.rs": 580,
-  "apps/desktop/src/windows/DrawerView.tsx": 1487,
-  "crates/hud-core/src/hooks_config.rs": 368,
-  "crates/hud-core/src/ledger.rs": 341,
-  "crates/hud-core/src/protocol.rs": 588,
-  "crates/hud-core/src/state.rs": 1014,
-  "crates/hud-core/src/watchers.rs": 797,
-  "crates/hud-hook/src/main.rs": 433
+  "apps/desktop/src/windows/DrawerView.tsx": 1470,
+  "crates/hud-core/src/hooks_config.rs": 340,
+  "crates/hud-core/src/protocol.rs": 539,
+  "crates/hud-core/src/state.rs": 726
 }

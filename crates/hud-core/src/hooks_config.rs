@@ -172,7 +172,9 @@ fn standard_group_hooks(cli: &str, exe: &str, with_permission: bool, timeout_uni
     let short_t = if timeout_unit_ms { 5000 } else { 5 };
     let approve_t = if timeout_unit_ms { 65000 } else { 65 };
     let mut map = Map::new();
-    for ev in ["SessionStart", "PreToolUse", "PostToolUse", "Stop"] {
+    let events = ["SessionStart", "PreToolUse", "PostToolUse", "Stop"];
+    let kickoff = ["claude_code", "codex"].contains(&cli).then_some("UserPromptSubmit");
+    for ev in events.into_iter().chain(kickoff) {
         map.insert(
             ev.to_string(),
             json!([{ "matcher": "*", "hooks": [{ "type": "command", "command": quote_exe_cmd(exe, &format!("--agent {cli} --event {ev}")), "timeout": short_t }] }]),

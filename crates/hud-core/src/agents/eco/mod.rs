@@ -41,29 +41,25 @@ pub fn scan(ctx: &ScanContext, tracker: &mut TrackerState) -> ScanOutput {
     out.extend(hermes::scan(ctx, tracker));
     out.extend(pi::scan(ctx, tracker));
     out.extend(openclaw::scan(ctx, tracker));
-    out.extend(plans_relays::scan(ctx, tracker));
     out
 }
 
-pub fn poll_accounts(ctx: &ScanContext) -> Vec<AccountQuotaView> {
-    let mut out = Vec::new();
-    out.extend(deepseek::poll_accounts(ctx));
-    out.extend(trae::poll_accounts(ctx));
-    out.extend(qoder::poll_accounts(ctx));
-    out.extend(zcode::poll_accounts(ctx));
-    out.extend(kimi::poll_accounts(ctx));
-    out.extend(qwen::poll_accounts(ctx));
-    out.extend(minimax::poll_accounts(ctx));
-    out.extend(glm_ark::poll_accounts(ctx));
-    out.extend(grok::poll_accounts(ctx));
-    out.extend(copilot::poll_accounts(ctx));
-    out.extend(cline_roo::poll_accounts(ctx));
-    out.extend(goose::poll_accounts(ctx));
-    out.extend(devin::poll_accounts(ctx));
-    out.extend(droid::poll_accounts(ctx));
-    out.extend(hermes::poll_accounts(ctx));
-    out.extend(pi::poll_accounts(ctx));
-    out.extend(openclaw::poll_accounts(ctx));
-    out.extend(plans_relays::poll_accounts(ctx));
-    out
-}
+pub(crate) const ACCOUNT_POLLERS: &[fn(&ScanContext) -> Vec<AccountQuotaView>] = &[
+    deepseek::poll_accounts,
+    trae::poll_accounts,
+    qoder::poll_accounts,
+    zcode::poll_accounts,
+    kimi::poll_accounts,
+    qwen::poll_accounts,
+    minimax::poll_accounts,
+    glm_ark::poll_accounts,
+    grok::poll_accounts,
+    copilot::poll_accounts,
+    cline_roo::poll_accounts,
+    goose::poll_accounts,
+    devin::poll_accounts,
+    droid::poll_accounts,
+    hermes::poll_accounts,
+    pi::poll_accounts,
+    openclaw::poll_accounts,
+];

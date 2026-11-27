@@ -1,3 +1,17 @@
+import type { AllowRuleView, ApprovalHistoryEntry, ApprovalRequest, NativeReceipt, ReplyPreview } from "./interactionTypes";
+export type {
+  ApprovalOutcome,
+  ReplyPreview,
+  ApprovalQuestion,
+  ApprovalAnswer,
+  ApprovalInteraction,
+  ApprovalRequest,
+  ApprovalDecision,
+  NativeReceipt,
+  ApprovalHistoryEntry,
+  AllowRuleView,
+} from "./interactionTypes";
+
 export type AgentKind =
   | "codex"
   | "antigravity"
@@ -51,19 +65,11 @@ export type ThemePreset = "obsidian" | "cyber" | "slate" | "warm";
 export type MotionLevel = "full" | "subtle" | "reduced";
 export type GlowMode = "hybrid" | "status" | "quota";
 export type RailSnapMode = "free" | "thirds";
-export type HotkeyAction = "toggle_drawer" | "approve_top" | "deny_top" | "toggle_dock";
+export type HotkeyAction = "toggle_drawer" | "approve_top" | "deny_top" | "toggle_dock" | "capture_clipboard";
 export type LanguagePref = "system" | "zh-CN" | "en" | "ja";
 export type RiskLevel = "normal" | "high";
 export type RuleScope = "session" | "global";
-export type NotifyKind = "approval_requested" | "session_done" | "session_error";
-
-export type ApprovalOutcome =
-  | "allowed_once"
-  | "always_allowed"
-  | "auto_allowed_rule"
-  | "denied"
-  | "timed_out_fallback"
-  | "manual_fallback";
+export type NotifyKind = "approval_requested" | "session_done" | "session_error" | "quota_early_reset";
 
 export type QuotaStatus =
   | "ok"
@@ -94,6 +100,66 @@ export interface AccountQuotaView {
   balance_currency: string | null;
   note: string | null;
   updated_at_ms: number;
+}
+
+export interface AccountAnalytics {
+  accounts: Record<string, AccountDetail>;
+  incidents: Record<string, ServiceIncident>;
+  relays: RelayView[];
+}
+
+export interface AccountDetail {
+  stale: boolean;
+  windows: WindowOutlook[];
+  plan_value: PlanValue | null;
+}
+
+export interface WindowOutlook {
+  burn_pct_per_hour: number | null;
+  exhaustion_at_ms: number | null;
+  cycle_estimate: boolean;
+  early_reset_at_ms: number | null;
+}
+
+export interface PlanValue {
+  tier: string;
+  monthly_usd: number;
+  api_value_usd: number;
+  value_multiple: number;
+  partial: boolean;
+  advice: { upgrade: boolean; tier: string; monthly_usd: number } | null;
+}
+
+export interface ServiceIncident {
+  status: string;
+  components: string[];
+  incident: string | null;
+  page: string;
+  checked_at_ms: number;
+}
+
+export type RelayKind = "auto" | "open_router" | "new_api" | "sub2_api" | "custom";
+
+export interface RelaySettings {
+  enabled: boolean;
+  kind: RelayKind;
+  custom: {
+    endpoint: string;
+    balance_pointer: string;
+    divisor: number;
+    currency: "USD" | "CNY";
+    key_header: string | null;
+  } | null;
+}
+
+export interface RelayView {
+  host: string;
+  agents: AgentKind[];
+  detected_kind: RelayKind | null;
+  has_key: boolean;
+  group_ratio: number | null;
+  priced_models: number;
+  manual?: boolean;
 }
 
 export interface HotkeyBindingStatus {
@@ -132,7 +198,9 @@ export interface HudConfig {
   hotkey_approve_top: string;
   hotkey_deny_top: string;
   hotkey_toggle_dock: string;
+  clipboard_watch: boolean;
   language: LanguagePref;
+  relay_settings?: Record<string, RelaySettings>;
 }
 
 export interface SessionView {
@@ -156,44 +224,7 @@ export interface SessionView {
   rate_limited?: boolean;
   active_tools?: string[];
   last_duration_ms?: number | null;
-}
-
-export interface ApprovalRequest {
-  id: string;
-  session_id: string;
-  agent: AgentKind;
-  cwd: string | null;
-  tool_name: string;
-  summary: string;
-  raw_args: unknown;
-  risk_level: RiskLevel;
-  risk_reason: string | null;
-  created_at_ms: number;
-  expires_at_ms: number;
-}
-
-export type ApprovalDecision =
-  | { kind: "allow_once" }
-  | { kind: "always_allow_session" }
-  | { kind: "deny"; reason?: string | null }
-  | { kind: "fallback" };
-
-export interface ApprovalHistoryEntry {
-  id: string;
-  session_id: string;
-  agent: AgentKind;
-  tool_name: string;
-  summary: string;
-  outcome: ApprovalOutcome;
-  reason: string | null;
-  risk_level: RiskLevel;
-  decided_at_ms: number;
-}
-
-export interface AllowRuleView {
-  scope: RuleScope;
-  session_id: string | null;
-  tool_name: string;
+  reply_preview?: ReplyPreview | null;
 }
 
 export interface HudNotificationEvent {
@@ -249,6 +280,7 @@ export interface MonitorInfoView {
 export interface HudSnapshot {
   sessions: SessionView[];
   approvals: ApprovalRequest[];
+  native_receipts?: NativeReceipt[];
   config: HudConfig;
   hook_exe_path: string | null;
   pipe_name: string;
@@ -256,6 +288,7 @@ export interface HudSnapshot {
   rules: AllowRuleView[];
   usage: UsageSummary;
   accounts: AccountQuotaView[];
+  account_analytics?: AccountAnalytics;
   http_bridge_url: string | null;
   http_bridge_token: string | null;
   rail_collapsed: boolean;

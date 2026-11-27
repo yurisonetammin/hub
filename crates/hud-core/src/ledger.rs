@@ -1,4 +1,5 @@
 use crate::agents::{registry, types::UsageDelta};
+use crate::agents::eco::plans_relays::RelayReadings;
 use crate::protocol::{
     AgentKind, DailyUsageBucket, UsageBreakdownItem, UsageRecord, UsageSummary,
 };
@@ -9,9 +10,16 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+mod list_prices;
+
 const RETENTION_DAYS: i64 = 30;
 
 pub use crate::agents::registry::model_rate_per_1m;
+
+pub(crate) struct SubscriptionValue {
+    pub usd: f64,
+    pub partial: bool,
+}
 
 pub fn estimate_cost_usd(
     model: &str, input_tokens: u64, output_tokens: u64, cache_read_tokens: u64, cache_write_tokens: u64,
@@ -137,7 +145,48 @@ impl UsageLedger {
         }
     }
 
+    pub(crate) fn subscription_value(&self, agent: AgentKind, now_ms: i64) -> SubscriptionValue {
+        use AgentKind::*;
+        let routes: &[&str] = match agent {
+            ClaudeCode => &["anthropic"],
+            Codex => &["openai"],
+            Antigravity => &["google", "antigravity"],
+            Copilot => &["github"],
+            GrokBot => &["xai"],
+            Cursor => &["anthropic", "openai", "google", "xai", "cursor"],
+            _ => &[],
+        };
+        let cutoff = now_ms - RETENTION_DAYS * 86_400_000;
+        let mut first = now_ms;
+        let mut unknown = false;
+        let mut usd = 0.0;
+        for record in self.records.iter().filter(|record| {
+            record.agent == agent && (cutoff..=now_ms).contains(&record.timestamp_ms)
+                && !record.is_local_free && !record.event_key.starts_with("sim:")
+        }) {
+            let Some(route) = record.model_provider.as_deref() else {
+                unknown = true;
+                continue;
+            };
+            if !routes.iter().any(|known| route.eq_ignore_ascii_case(known)) {
+                continue;
+            }
+            let Some(price) = list_prices::observed_call_price(record) else {
+                unknown = true;
+                continue;
+            };
+            first = first.min(record.timestamp_ms);
+            usd += price;
+        }
+        // A recent first record gives a lower bound for a partial history.
+        SubscriptionValue { usd, partial: unknown || first > cutoff + 86_400_000 }
+    }
+
     pub fn summarize(&self, daily_budget_usd: f64) -> UsageSummary {
+        self.summarize_with_relays(daily_budget_usd, None)
+    }
+
+    pub(crate) fn summarize_with_relays(&self, daily_budget_usd: f64, relays: Option<&RelayReadings>) -> UsageSummary {
         let now_local = Local::now();
         let today_str = now_local.format("%Y-%m-%d").to_string();
         let now_ms = Utc::now().timestamp_millis();
@@ -158,23 +207,24 @@ impl UsageLedger {
 
         for rec in &self.records {
             if rec.timestamp_ms < window_30d_ms { continue; }
+            let cost = cost_for_record(rec, relays);
             let cache_toks = rec.cache_read_tokens + rec.cache_write_tokens;
             let out_with_reasoning = rec.output_tokens + rec.reasoning_tokens;
             let total_toks = rec.input_tokens + out_with_reasoning + cache_toks;
             last_30d_tokens += total_toks;
-            last_30d_cost_usd += rec.cost_usd;
-            if rec.date == today_str { today_tokens += total_toks; today_cost_usd += rec.cost_usd; }
-            if rec.timestamp_ms >= window_5h_ms { last_5h_tokens += total_toks; last_5h_cost_usd += rec.cost_usd; }
+            last_30d_cost_usd += cost;
+            if rec.date == today_str { today_tokens += total_toks; today_cost_usd += cost; }
+            if rec.timestamp_ms >= window_5h_ms { last_5h_tokens += total_toks; last_5h_cost_usd += cost; }
             if let Some(bucket) = daily_map.get_mut(&rec.date) {
                 bucket.total_tokens += total_toks;
                 bucket.input_tokens += rec.input_tokens;
                 bucket.output_tokens += out_with_reasoning;
                 bucket.cache_tokens += cache_toks;
-                bucket.cost_usd += rec.cost_usd;
+                bucket.cost_usd += cost;
             }
-            accumulate(&mut by_agent_map, rec.agent.label().to_string(), total_toks, rec.cost_usd);
-            accumulate(&mut by_model_map, rec.model.clone(), total_toks, rec.cost_usd);
-            accumulate(&mut by_project_map, rec.project.clone(), total_toks, rec.cost_usd);
+            accumulate(&mut by_agent_map, rec.agent.label().to_string(), total_toks, cost);
+            accumulate(&mut by_model_map, rec.model.clone(), total_toks, cost);
+            accumulate(&mut by_project_map, rec.project.clone(), total_toks, cost);
         }
 
         let mut daily: Vec<DailyUsageBucket> = daily_map.into_values().collect();
@@ -191,6 +241,10 @@ impl UsageLedger {
     }
 
     pub fn export_csv(&self) -> String {
+        self.export_csv_with_relays(None)
+    }
+
+    pub(crate) fn export_csv_with_relays(&self, relays: Option<&RelayReadings>) -> String {
         let mut out = String::from(
             "date,timestamp_ms,agent,session_id,project,model,input_tokens,output_tokens,reasoning_tokens,cache_read_tokens,cache_write_tokens,cost_usd,model_provider,is_local_free,duration_ms,context_window,compacted\n",
         );
@@ -200,13 +254,23 @@ impl UsageLedger {
                 csv_escape(&rec.date), rec.timestamp_ms, csv_escape(rec.agent.cli_arg()),
                 csv_escape(&rec.session_id), csv_escape(&rec.project), csv_escape(&rec.model),
                 rec.input_tokens, rec.output_tokens, rec.reasoning_tokens, rec.cache_read_tokens,
-                rec.cache_write_tokens, rec.cost_usd, csv_escape(rec.model_provider.as_deref().unwrap_or("")),
+                rec.cache_write_tokens, cost_for_record(rec, relays), csv_escape(rec.model_provider.as_deref().unwrap_or("")),
                 rec.is_local_free, rec.duration_ms.map(|v| v.to_string()).unwrap_or_default(),
                 rec.context_window.map(|v| v.to_string()).unwrap_or_default(), rec.compacted,
             ));
         }
         out
     }
+}
+
+fn cost_for_record(record: &UsageRecord, relays: Option<&RelayReadings>) -> f64 {
+    if record.is_local_free { return 0.0; }
+    let rate = relays.and_then(|relays| relays.rate(record.agent, record.model_provider.as_deref()?, &record.model));
+    let Some([input, output, cache_read, cache_write]) = rate else { return record.cost_usd };
+    (record.input_tokens as f64 * input
+        + (record.output_tokens as f64 + record.reasoning_tokens as f64) * output
+        + record.cache_read_tokens as f64 * cache_read
+        + record.cache_write_tokens as f64 * cache_write) / 1_000_000.0
 }
 
 fn accumulate(map: &mut HashMap<String, UsageBreakdownItem>, key: String, tokens: u64, cost: f64) {

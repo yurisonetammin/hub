@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "layout-preview",
+  "description": "Events for the redacted HUD layout preview",
+  "windows": ["hud-preview"],
+  "permissions": ["core:event:default"]
+}

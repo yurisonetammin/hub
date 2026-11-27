@@ -14,6 +14,7 @@ import type {
   MonitorInfoView,
   MotionLevel,
   RailSnapMode,
+  RelaySettings,
   SessionStatus,
   ThemePreset,
 } from "./types";
@@ -21,8 +22,18 @@ import type {
 export const api = {
   getSnapshot: () => invoke<HudSnapshot>("get_snapshot"),
   refreshAccountQuotas: () => invoke<HudSnapshot>("refresh_account_quotas"),
+  configureRelay: (host: string, settings: RelaySettings) =>
+    invoke<HudSnapshot>("configure_relay", { host, settings }),
+  saveManualRelay: (host: string, settings: RelaySettings, apiKey: string | null) =>
+    invoke<HudSnapshot>("save_manual_relay", { host, settings, apiKey }),
+  removeManualRelay: (host: string) =>
+    invoke<HudSnapshot>("remove_manual_relay", { host }),
+  openAccountSignIn: (agent: AgentKind) =>
+    invoke<void>("open_account_sign_in", { agent }),
   resolveApproval: (approvalId: string, decision: ApprovalDecision) =>
     invoke<boolean>("resolve_approval", { approvalId, decision }),
+  dismissReplyPreview: (sessionId: string, replyId: string) =>
+    invoke<boolean>("dismiss_reply_preview", { sessionId, replyId }),
   jumpToSession: (sessionId: string) =>
     invoke<string>("jump_to_session_cmd", { sessionId }),
   setDockSide: (side: DockSide) => invoke<HudSnapshot>("set_dock_side", { side }),

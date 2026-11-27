@@ -1,3 +1,4 @@
+pub mod account_monitor;
 pub mod agents;
 pub mod hooks_config;
 pub mod ledger;

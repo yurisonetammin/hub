@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::str::FromStr;
 
+mod interactions;
+pub use interactions::*;
+
 pub const DEFAULT_PIPE_NAME: &str = r"\\.\pipe\agent-hud-v1";
 pub const DEFAULT_APPROVAL_TIMEOUT_SECS: u64 = 60;
 pub const DEFAULT_WSL_BRIDGE_PORT: u16 = 47831;
@@ -135,6 +138,7 @@ pub enum HotkeyAction {
     ApproveTop,
     DenyTop,
     ToggleDock,
+    CaptureClipboard,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -177,6 +181,7 @@ pub enum NotifyKind {
     ApprovalRequested,
     SessionDone,
     SessionError,
+    QuotaEarlyReset,
 }
 
 fn default_true() -> bool { true }
@@ -251,8 +256,12 @@ pub struct HudConfig {
     pub hotkey_deny_top: String,
     #[serde(default = "default_hotkey_toggle_dock")]
     pub hotkey_toggle_dock: String,
+    #[serde(default)]
+    pub clipboard_watch: bool,
     #[serde(default = "default_language")]
     pub language: String,
+    #[serde(default)]
+    pub relay_settings: std::collections::BTreeMap<String, crate::agents::eco::plans_relays::RelaySettings>,
 }
 
 impl Default for HudConfig {
@@ -286,7 +295,9 @@ impl Default for HudConfig {
             hotkey_approve_top: default_hotkey_approve_top(),
             hotkey_deny_top: default_hotkey_deny_top(),
             hotkey_toggle_dock: default_hotkey_toggle_dock(),
+            clipboard_watch: false,
             language: default_language(),
+            relay_settings: Default::default(),
         }
     }
 }
@@ -322,6 +333,8 @@ pub struct SessionView {
     pub active_tools: Vec<String>,
     #[serde(default)]
     pub last_duration_ms: Option<u64>,
+    #[serde(default)]
+    pub reply_preview: Option<ReplyPreview>,
 }
 
 impl SessionView {
@@ -335,52 +348,9 @@ impl SessionView {
             parent_session_id: None, subagent_count: 0, client_surface: None, model: None,
             context_window: None, compacted: false, rate_limited: false,
             active_tools: Vec::new(), last_duration_ms: None,
+            reply_preview: None,
         }
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ApprovalRequest {
-    pub id: String,
-    pub session_id: String,
-    pub agent: AgentKind,
-    pub cwd: Option<String>,
-    pub tool_name: String,
-    pub summary: String,
-    pub raw_args: serde_json::Value,
-    pub risk_level: RiskLevel,
-    pub risk_reason: Option<String>,
-    pub created_at_ms: i64,
-    pub expires_at_ms: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum ApprovalDecision {
-    AllowOnce,
-    AlwaysAllowSession,
-    Deny { reason: Option<String> },
-    Fallback,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ApprovalHistoryEntry {
-    pub id: String,
-    pub session_id: String,
-    pub agent: AgentKind,
-    pub tool_name: String,
-    pub summary: String,
-    pub outcome: ApprovalOutcome,
-    pub reason: Option<String>,
-    pub risk_level: RiskLevel,
-    pub decided_at_ms: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AllowRuleView {
-    pub scope: RuleScope,
-    pub session_id: Option<String>,
-    pub tool_name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -479,6 +449,8 @@ pub enum IpcRequest {
         title_hint: Option<String>,
         tool_name: Option<String>,
         summary: Option<String>,
+        #[serde(default)]
+        reply_preview: Option<String>,
         status_hint: Option<SessionStatus>,
         source: Option<SessionSource>,
     },
@@ -508,6 +480,8 @@ pub enum IpcResponse {
 pub struct HudSnapshot {
     pub sessions: Vec<SessionView>,
     pub approvals: Vec<ApprovalRequest>,
+    #[serde(default)]
+    pub native_receipts: Vec<NativeReceipt>,
     pub config: HudConfig,
     pub hook_exe_path: Option<String>,
     pub pipe_name: String,
@@ -516,6 +490,8 @@ pub struct HudSnapshot {
     pub usage: UsageSummary,
     #[serde(default)]
     pub accounts: Vec<AccountQuotaView>,
+    #[serde(default)]
+    pub account_analytics: crate::account_monitor::AccountAnalytics,
     pub http_bridge_url: Option<String>,
     pub http_bridge_token: Option<String>,
     pub rail_collapsed: bool,

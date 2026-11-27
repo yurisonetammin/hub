@@ -1,0 +1,8 @@
+:root { color-scheme: dark light; font: 16px/1.5 system-ui, sans-serif; }
+body { margin: 2rem; }
+main { max-width: 34rem; margin: 0 auto; }
+h1 { font-size: 1.55rem; }
+form { display: grid; gap: .5rem; }
+input, button { border: 1px solid GrayText; border-radius: .4rem; padding: .55rem; font: inherit; }
+button { justify-self: start; margin-top: .25rem; cursor: pointer; }
+output { min-height: 1.5rem; }

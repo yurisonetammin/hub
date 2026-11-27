@@ -1,5 +1,15 @@
+mod agent_tools;
+mod account_actions;
 mod commands;
+mod drawer_focus;
+mod hud_design;
+mod inspector;
+mod local_services;
+pub mod mcp;
 mod recovery;
+
+#[cfg(test)]
+mod test_support;
 
 use hud_core::{
     state::IpcAction,
@@ -11,7 +21,6 @@ use hud_l10n::tr;
 use hud_platform_win::{
     codex_ipc::start_codex_desktop_ipc,
     hotkey::HotkeyManager,
-    http_ipc::{load_or_create_bridge_token, start_http_ipc_server},
     instance::{claim as claim_instance, hand_over as hand_over_instance, Claim, InstanceRunning},
     ipc::{default_data_dir, default_ipc_pipe_name, start_pipe_server, PipeServerHandle},
     jump_back::detect_agent_processes,
@@ -56,6 +65,7 @@ pub fn bindings_from_config(cfg: &HudConfig) -> Vec<(HotkeyAction, String)> {
         (HotkeyAction::ApproveTop, cfg.hotkey_approve_top.clone()),
         (HotkeyAction::DenyTop, cfg.hotkey_deny_top.clone()),
         (HotkeyAction::ToggleDock, cfg.hotkey_toggle_dock.clone()),
+        (HotkeyAction::CaptureClipboard, "Alt+Shift+V".into()),
     ]
 }
 
@@ -85,9 +95,7 @@ pub fn position_windows(app: &AppHandle, config: &HudConfig, rail_collapsed: boo
 }
 
 fn resolve_config_path() -> Option<PathBuf> {
-    std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .map(|p| p.join("agent-hud").join("config.json"))
+    Some(default_data_dir().join("config.json"))
 }
 
 fn resolve_hook_exe_path() -> Option<String> {
@@ -100,7 +108,7 @@ fn toggle_drawer(app: &AppHandle, manager: &HudStateManager) {
     if let Some(drawer) = app.get_webview_window("hud-drawer") {
         let visible = drawer.is_visible().unwrap_or(false);
         if visible {
-            let _ = drawer.hide();
+            drawer_focus::hide(&drawer);
         } else {
             let _ = manager.set_rail_collapsed(false);
             let cfg = manager.config();
@@ -163,6 +171,7 @@ pub fn run() {
             let app_hk = app.handle().clone();
             let mgr_hk = manager.clone();
             let hotkey_manager = Arc::new(HotkeyManager::start(move |action| match action {
+                HotkeyAction::CaptureClipboard => inspector::clipboard::shortcut(app_hk.clone()),
                 HotkeyAction::ToggleDrawer => {
                     toggle_drawer(&app_hk, &mgr_hk);
                 }
@@ -226,6 +235,9 @@ pub fn run() {
                 if let Some(win) = app.get_webview_window(label) {
                     if let Ok(hwnd) = win.hwnd() {
                         apply_hud_window_style(hwnd.0 as isize);
+                    }
+                    if label == "hud-drawer" {
+                        drawer_focus::install(&win);
                     }
                     watch_window(
                         app.handle(),
@@ -331,20 +343,27 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            // Snapshot broadcast -> Tauri events, tray tooltip, & auto-expand/show on approval
+            // Snapshot broadcast -> Tauri events, tray tooltip, and attention cards.
             let app_handle = app.handle().clone();
             let mgr_sub = manager.clone();
             let mut rx = manager.subscribe();
             tauri::async_runtime::spawn(async move {
                 let mut prev_approval_count = 0usize;
+                let mut previous_replies = std::collections::HashSet::new();
                 while let Ok(snapshot) = rx.recv().await {
                     let cur_count = snapshot.approvals.len();
+                    let replies = snapshot.sessions.iter().filter_map(|session| {
+                        session.reply_preview.as_ref().filter(|reply| !reply.dismissed)
+                            .map(|reply| reply.id.clone())
+                    }).collect::<std::collections::HashSet<_>>();
+                    let new_reply = replies.iter().any(|id| !previous_replies.contains(id));
+                    previous_replies = replies;
                     if (cur_count > 0 || snapshot.config.drawer_pinned) && snapshot.rail_collapsed {
                         let _ = mgr_sub.set_rail_collapsed(false);
                         position_windows(&app_handle, &snapshot.config, false);
                     }
 
-                    if cur_count > prev_approval_count
+                    if (cur_count > prev_approval_count || new_reply)
                         && !snapshot.config.dnd
                         && !(snapshot.config.hide_on_fullscreen && is_fullscreen_busy())
                     {
@@ -427,7 +446,7 @@ pub fn run() {
                             let _ = rail.hide();
                         }
                         if let Some(drawer) = app_fs.get_webview_window("hud-drawer") {
-                            let _ = drawer.hide();
+                            drawer_focus::hide(&drawer);
                         }
                         hidden_by_fullscreen = true;
                     } else if !busy && hidden_by_fullscreen {
@@ -474,42 +493,10 @@ pub fn run() {
                 }
             });
 
-            // Local HTTP IPC Bridge for WSL2
-            if init_cfg.wsl_bridge_enabled {
-                let mgr_http = manager.clone();
-                let mgr_http_info = manager.clone();
-                let token = load_or_create_bridge_token(cfg_dir.as_deref());
-                let bridge_port_store = Arc::clone(&http_bridge_port);
-                let bridge_token_store = Arc::clone(&http_bridge_token);
-                let desired_port = init_cfg.wsl_bridge_port;
-
-                tauri::async_runtime::spawn(async move {
-                    match start_http_ipc_server(desired_port, token.clone(), move |req| {
-                        let mgr = mgr_http.clone();
-                        async move {
-                            match mgr.handle_ipc_request(req) {
-                                IpcAction::Immediate(resp) => resp,
-                                IpcAction::AwaitApproval(rx) => {
-                                    let decision = rx.await.unwrap_or(ApprovalDecision::Fallback);
-                                    IpcResponse::ApprovalResult { decision }
-                                }
-                            }
-                        }
-                    })
-                    .await
-                    {
-                        Ok(bound_port) => {
-                            let url = format!("http://127.0.0.1:{bound_port}");
-                            *bridge_port_store.lock().unwrap() = Some(bound_port);
-                            *bridge_token_store.lock().unwrap() = Some(token.clone());
-                            mgr_http_info.set_http_bridge_info(Some(url), Some(token));
-                        }
-                        Err(err) => {
-                            tracing::warn!("WSL HTTP IPC bridge failed to bind: {err}");
-                        }
-                    }
-                });
-            }
+            local_services::start_wsl_bridge(&app.state(), &init_cfg, cfg_dir.as_deref());
+            account_actions::initialize(app.handle(), &manager, cfg_dir.as_deref());
+            agent_tools::start(app.handle(), manager.clone(), cfg_dir.unwrap_or_else(default_data_dir));
+            inspector::clipboard::start(app.handle().clone(), manager.clone());
 
             // Background log/process/quota watchers (37 agents + optional WSL2 scan)
             let mgr_watch = manager.clone();
@@ -521,26 +508,45 @@ pub fn run() {
             });
 
             // Codex Desktop native Windows Named Pipe IPC bridge
-            let mgr_codex = manager.clone();
-            start_codex_desktop_ipc(Arc::new(move |req| {
-                mgr_codex.submit_approval(
-                    AgentKind::Codex, req.session_id, req.cwd, req.pid, req.title_hint,
-                    req.tool_name, req.summary, req.raw_args, req.timeout_secs, SessionSource::Hook,
-                )
-            }));
+            tauri::async_runtime::spawn(async move {
+                start_codex_desktop_ipc(manager);
+            });
 
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            agent_tools::agent_tools_status,
+            agent_tools::set_agent_messaging,
+            agent_tools::prepare_claude_messaging,
+            agent_tools::prepare_delivery_addon,
+            agent_tools::agent_tool_sessions,
+            agent_tools::agent_tool_messages,
+            hud_design::get_hud_design,
+            hud_design::set_hud_design_enabled,
+            hud_design::resolve_hud_design,
+            hud_design::hud_capture_ready,
+            inspector::inspector_info,
+            inspector::inspector_draft,
+            inspector::discard_inspector_draft,
+            inspector::send_inspector_message,
+            inspector::clipboard::clipboard_offer,
+            inspector::clipboard::capture_clipboard,
+            inspector::clipboard::set_clipboard_watch,
+            account_actions::save_manual_relay,
+            account_actions::remove_manual_relay,
+            account_actions::sign_in::open_account_sign_in,
             commands::get_snapshot,
             commands::refresh_account_quotas,
+            commands::configure_relay,
             commands::resolve_approval,
-            commands::jump_to_session_cmd,
+            commands::interaction::dismiss_reply_preview,
+            commands::interaction::jump_to_session_cmd,
             commands::set_dock_side,
             commands::nudge_rail_y,
             commands::set_rail_y_ratio,
             commands::snap_rail_anchor,
             commands::set_drawer_visible,
+            drawer_focus::set_drawer_input_focus,
             commands::set_drawer_pinned,
             commands::set_hover_state,
             commands::toggle_dnd,

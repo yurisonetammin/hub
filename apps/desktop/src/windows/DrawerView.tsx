@@ -25,10 +25,14 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../api";
+import { useDrawerFocus } from "./useDrawerFocus";
+import { AgentToolsButton } from "../components/AgentToolsPanel";
+import { DesignReview, useHudLayout } from "../components/HudDesign";
 import { ALL_AGENTS, getAgentMeta } from "../components/AgentBadge";
-import { ApprovalCard } from "../components/ApprovalCard";
 import { HookAgentsSection } from "../components/HookAgentsSection";
+import { InteractionCards } from "../components/InteractionCards";
 import { LedgerPanel } from "../components/LedgerPanel";
+import { HudPanel } from "../components/HudPanel";
 import { SessionRow } from "../components/SessionRow";
 import { SystemSettingsSection } from "../components/SystemSettingsSection";
 import { useI18n } from "../i18n";
@@ -36,7 +40,6 @@ import { playChime } from "../sound";
 import { surfaceRgba, THEME_PRESETS } from "../theme";
 import type {
   AgentKind,
-  ApprovalDecision,
   ApprovalOutcome,
   GlowMode,
   HealthDiagnostics,
@@ -52,6 +55,8 @@ import type {
 
 interface Props {
   snapshot: HudSnapshot;
+  preview?: boolean;
+  previewTab?: string | null;
 }
 
 type TabKey = "live" | "ledger" | "hooks" | "rules";
@@ -93,9 +98,12 @@ function formatKeyEventToShortcut(e: React.KeyboardEvent<HTMLInputElement>): str
   return [...mods, key].join("+");
 }
 
-export function DrawerView({ snapshot }: Props) {
+export function DrawerView({ snapshot, preview = false, previewTab }: Props) {
+  useDrawerFocus(!preview);
   const { t } = useI18n();
-  const [tab, setTab] = useState<TabKey>("live");
+  const layout = useHudLayout();
+  const [tab, setTab] = useState<TabKey>(() => (["live", "ledger", "hooks", "rules"] as const)
+    .find((tab) => preview && tab === previewTab) ?? "live");
   const [filterAgent, setFilterAgent] = useState<AgentKind | "all">("all");
   const [hookConfigs, setHookConfigs] = useState<HookConfigStatus[]>([]);
   const [health, setHealth] = useState<HealthDiagnostics | null>(null);
@@ -141,10 +149,14 @@ export function DrawerView({ snapshot }: Props) {
   };
 
   useEffect(() => {
+    if (preview) return;
     let unlistenNotify: (() => void) | undefined;
     let unlistenToast: (() => void) | undefined;
     void api
       .subscribeNotify((ev) => {
+        if (ev.kind === "quota_early_reset" && !cfgRef.current.dnd) {
+          showToast(ev.title + " · " + ev.body);
+        }
         if (cfgRef.current.sound_enabled && !cfgRef.current.dnd) {
           playChime(ev.kind, ev.high_risk);
         }
@@ -159,21 +171,24 @@ export function DrawerView({ snapshot }: Props) {
       if (unlistenNotify) unlistenNotify();
       if (unlistenToast) unlistenToast();
     };
-  }, []);
+  }, [preview]);
 
   useEffect(() => {
+    if (preview) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         e.key === "Escape" &&
+        !document.querySelector("dialog[open]") &&
         !cfgRef.current.drawer_pinned &&
-        !(document.activeElement instanceof HTMLInputElement)
+        !(document.activeElement instanceof HTMLInputElement) &&
+        !(document.activeElement instanceof HTMLTextAreaElement)
       ) {
         void api.setDrawerVisible(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [preview]);
 
   const refreshDiagnostics = async () => {
     try {
@@ -195,24 +210,29 @@ export function DrawerView({ snapshot }: Props) {
   };
 
   useEffect(() => {
+    if (preview) return;
     if (tab === "hooks") {
       void refreshDiagnostics();
     } else if (tab === "rules") {
       void refreshMonitors();
       void refreshDiagnostics();
     }
-  }, [tab]);
+  }, [tab, preview]);
 
-  const handleResolve = async (approvalId: string, decision: ApprovalDecision) => {
-    await api.resolveApproval(approvalId, decision);
-  };
+  const latestRequest = snapshot.approvals.at(-1)?.id;
+  const latestReply = snapshot.sessions.find((session) => session.reply_preview && !session.reply_preview.dismissed)?.reply_preview?.id;
+  useEffect(() => {
+    if ((latestRequest || latestReply) && !cfgRef.current.dnd && !preview) setTab("live");
+  }, [latestRequest, latestReply, preview]);
 
   const handleJump = async (sessionId: string) => {
     try {
       const title = await api.jumpToSession(sessionId);
-      showToast(`已切回窗口: ${title}`);
+      showToast(t("interaction.returned", { title }));
+      return true;
     } catch (err) {
       showToast(String(err));
+      return false;
     }
   };
 
@@ -369,17 +389,16 @@ export function DrawerView({ snapshot }: Props) {
           borderColor: themeTokens.border,
         }}
       >
-        {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-800/90 px-3 py-2.5">
           <div className="flex items-center gap-2 min-w-0">
             <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-sky-500/20 text-sky-300 ring-1 ring-sky-400/35">
-              <Activity className="h-3.5 w-3.5" />
+              <Activity data-hud-accent className="h-3.5 w-3.5" />
             </div>
             <div className="flex items-center gap-1.5 min-w-0">
               <span className="text-xs font-bold tracking-wide text-slate-100">
                 Agent HUD
               </span>
-              <span className="rounded-full bg-slate-800 px-1.5 py-0.2 text-[10px] text-slate-300 tabular-nums">
+              <span data-hud-widget="counts" className="rounded-full bg-slate-800 px-1.5 py-0.2 text-[10px] text-slate-300 tabular-nums">
                 {snapshot.sessions.length}
               </span>
               <span
@@ -397,6 +416,7 @@ export function DrawerView({ snapshot }: Props) {
           </div>
 
           <div className="flex items-center gap-0.5">
+            {!preview && <AgentToolsButton />}
             <button
               type="button"
               onClick={() =>
@@ -470,7 +490,7 @@ export function DrawerView({ snapshot }: Props) {
           </div>
         </div>
 
-        {/* 4 Tabs */}
+        {layout.caption && <p className="mx-3 mt-1 truncate text-[11px]" data-hud-accent>{layout.caption}</p>}
         <div className="grid grid-cols-4 gap-1 border-b border-slate-800/80 px-2.5 py-1.5 bg-slate-900/40">
           {(
             [
@@ -479,10 +499,11 @@ export function DrawerView({ snapshot }: Props) {
               ["hooks", t("drawer.tab_hooks"), Plug],
               ["rules", t("drawer.tab_rules"), ShieldCheck],
             ] as const
-          ).map(([key, label, Icon]) => (
+          ).slice().sort(([a], [b]) => layout.tabOrder.indexOf(a) - layout.tabOrder.indexOf(b)).map(([key, label, Icon]) => (
             <button
               key={key}
               type="button"
+              aria-pressed={tab === key}
               onClick={() => setTab(key)}
               className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition cursor-pointer ${
                 tab === key
@@ -496,37 +517,20 @@ export function DrawerView({ snapshot }: Props) {
           ))}
         </div>
 
+        {!preview && <DesignReview />}
         {toast && (
           <div className="mx-3 mt-2 rounded-lg border border-sky-400/30 bg-sky-500/15 px-2.5 py-1.5 text-[11px] text-sky-200 break-all">
             {toast}
           </div>
         )}
 
-        {/* Content */}
-        <div className="flex-1 overflow-y-auto hud-scroll p-3 space-y-3">
+        <div data-hud-content className="flex-1 overflow-y-auto hud-scroll p-3 space-y-3">
           {tab === "live" && (
             <>
-              {snapshot.approvals.length > 0 && (
-                <section className="space-y-2">
-                  <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-amber-300">
-                    <span>{t("live.pending_title", { count: snapshot.approvals.length })}</span>
-                    {runningE2e && (
-                      <span className="text-sky-300">
-                        {getAgentMeta(runningE2e).label} · {t("hooks.e2e_testing")}
-                      </span>
-                    )}
-                  </div>
-                  {snapshot.approvals.map((appr) => (
-                    <ApprovalCard
-                      key={appr.id}
-                      approval={appr}
-                      onResolve={handleResolve}
-                    />
-                  ))}
-                </section>
-              )}
+              <InteractionCards snapshot={snapshot} onJump={handleJump} onError={showToast} />
 
-              <div className="flex flex-wrap items-center gap-1">
+              <HudPanel panel="live" sessions={snapshot.sessions} accounts={snapshot.accounts} usage={snapshot.usage} slots={{
+                filters: <div data-hud-widget="filters" className="flex flex-wrap items-center gap-1">
                 <button
                   type="button"
                   onClick={() => setFilterAgent("all")}
@@ -573,9 +577,8 @@ export function DrawerView({ snapshot }: Props) {
                         })}
                   </button>
                 ) : null}
-              </div>
-
-              <section className="space-y-2">
+              </div>,
+                sessions: <section className="space-y-2">
                 {orderedSessions.length > 0 ? (
                   orderedSessions.map(({ session: sess, indented }) => (
                     <SessionRow
@@ -603,14 +606,18 @@ export function DrawerView({ snapshot }: Props) {
                     </button>
                   </div>
                 )}
-              </section>
+              </section>,
+              }} />
             </>
           )}
 
           {tab === "ledger" && (
             <LedgerPanel
+              sessions={snapshot.sessions}
               usage={snapshot.usage}
               accounts={snapshot.accounts ?? []}
+              analytics={snapshot.account_analytics}
+              relaySettings={snapshot.config.relay_settings}
               warnPct={snapshot.config.glow_warn_pct}
               dangerPct={snapshot.config.glow_danger_pct}
               onToast={showToast}

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Connect to Agent HUD</title>
+    <link rel="stylesheet" href="options.css">
+  </head>
+  <body>
+    <main>
+      <h1>Connect to Agent HUD</h1>
+      <p>In the Agent HUD drawer, open Agent Tools and copy the Inspector connection details.</p>
+      <form>
+        <label for="endpoint">Endpoint</label>
+        <input id="endpoint" type="url" value="http://127.0.0.1:47832/capture" required>
+        <label for="token">Token</label>
+        <input id="token" type="password" autocomplete="off" pattern="[0-9a-fA-F]{64}" required>
+        <button>Save connection</button>
+        <output aria-live="polite"></output>
+      </form>
+      <p>Click the extension button on a page. Click an element or hold Shift and drag over an area. Hold Alt and drag to mark the image, then press Enter to open the draft in Agent HUD.</p>
+    </main>
+    <script src="options.js" type="module"></script>
+  </body>
+</html>

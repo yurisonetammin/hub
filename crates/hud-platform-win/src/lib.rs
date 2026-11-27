@@ -10,5 +10,6 @@ pub mod jump_back;
 pub mod locale;
 pub mod notify;
 pub mod process;
+pub mod stop_delivery;
 pub mod window;
 pub mod wsl;

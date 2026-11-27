@@ -7,8 +7,10 @@ import {
   GripHorizontal,
 } from "lucide-react";
 import { api } from "../api";
+import { ClipboardOffer } from "../components/ClipboardOffer";
 import { useI18n } from "../i18n";
 import type { AgentKind, HudSnapshot } from "../types";
+import { quotaGlowMetric } from "../quota";
 import { AgentIcon, STATUS_META, getAgentMeta } from "../components/AgentBadge";
 import {
   motionPulseClass,
@@ -27,15 +29,15 @@ export function RailView({ snapshot }: Props) {
   const dragStartY = useRef<number | null>(null);
 
   const isRight = snapshot.config.dock_side === "right";
-  const { color: glowColor, shouldPulse } = resolveGlowColor(snapshot);
+  const quota = quotaGlowMetric(snapshot);
+  const { color: glowColor, shouldPulse } = resolveGlowColor(snapshot, quota.ratio);
   const pulseCls = shouldPulse
     ? motionPulseClass(snapshot.config.motion_level)
     : "";
 
-  const budgetRatio = snapshot.usage.budget_ratio;
-  const budgetPct = Math.min(100, Math.max(0, budgetRatio * 100));
-  const budgetColor = resolveQuotaColor(
-    budgetRatio,
+  const quotaPct = Math.min(100, Math.max(0, quota.ratio * 100));
+  const quotaColor = resolveQuotaColor(
+    quota.ratio,
     snapshot.config.glow_warn_pct,
     snapshot.config.glow_danger_pct
   );
@@ -134,9 +136,9 @@ export function RailView({ snapshot }: Props) {
             title={`${t("rail.expand")} (${snapshot.config.hotkey_toggle_drawer})`}
           >
             {isRight ? (
-              <ChevronLeft className="h-4 w-4" />
+              <ChevronLeft data-hud-accent className="h-4 w-4" />
             ) : (
-              <ChevronRight className="h-4 w-4" />
+              <ChevronRight data-hud-accent className="h-4 w-4" />
             )}
           </button>
         </div>
@@ -159,6 +161,7 @@ export function RailView({ snapshot }: Props) {
                 return (
                   <button
                     key={sess.id}
+                    data-hud-session={sess.id}
                     type="button"
                     onClick={() => void api.setDrawerVisible(true)}
                     className={`relative flex h-9 w-9 items-center justify-center rounded-xl ring-1 transition hover:scale-105 cursor-pointer ${aMeta.badgeBg} ${aMeta.badgeText} ${aMeta.ring}`}
@@ -204,6 +207,7 @@ export function RailView({ snapshot }: Props) {
 
         {/* Bottom quick actions + Quota Glow Bar */}
         <div className="flex flex-col items-center gap-1.5">
+          {snapshot.config.clipboard_watch && !snapshot.rail_collapsed && <ClipboardOffer />}
           {snapshot.config.dnd && (
             <span
               className="flex h-6 w-6 items-center justify-center rounded-md bg-amber-500/15 text-amber-300"
@@ -213,14 +217,17 @@ export function RailView({ snapshot }: Props) {
             </span>
           )}
           <div
+            data-hud-widget="quota"
             className="w-8 h-1.5 rounded-full bg-slate-800 overflow-hidden"
-            title={t("rail.budget_hover", { pct: budgetPct.toFixed(0) })}
+            title={quota.provider && quota.label
+              ? t("quota.rail_meter", { provider: quota.provider, window: quota.label, pct: quotaPct.toFixed(0) })
+              : t("rail.budget_hover", { pct: quotaPct.toFixed(0) })}
           >
             <div
               className="h-full rounded-full transition-all duration-300"
               style={{
-                width: `${Math.max(8, budgetPct)}%`,
-                backgroundColor: budgetColor,
+                width: `${quotaPct}%`,
+                backgroundColor: quotaColor,
               }}
             />
           </div>

@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
+import { agentTools } from "./agentToolsApi";
+import { FlightLayer } from "./components/FlightLayer";
+import { HudDesignFrame, useHudDesign } from "./components/HudDesign";
 import { I18nProvider } from "./i18n";
-import type { HudSnapshot } from "./types";
+import type { HudSnapshot, SessionView } from "./types";
 import { DrawerView } from "./windows/DrawerView";
 import { RailView } from "./windows/RailView";
 
@@ -37,6 +40,7 @@ const INITIAL_SNAPSHOT: HudSnapshot = {
     hotkey_approve_top: "Alt+Shift+Y",
     hotkey_deny_top: "Alt+Shift+N",
     hotkey_toggle_dock: "Alt+Shift+S",
+    clipboard_watch: false,
     language: "system",
   },
   hook_exe_path: null,
@@ -64,30 +68,101 @@ const INITIAL_SNAPSHOT: HudSnapshot = {
   hotkeys: [],
 };
 
+function previewSnapshot(): HudSnapshot {
+  const now = Date.now();
+  const examples: Pick<SessionView, "id" | "agent" | "status" | "model">[] = [
+    {id: "preview-1", agent: "codex", status: "running", model: "••••"},
+    {id: "preview-2", agent: "claude_code", status: "done"},
+  ];
+  return {
+    ...INITIAL_SNAPSHOT,
+    accounts: [{
+      id: "preview-quota", agent: "codex", provider: "Codex", account_label: "••••",
+      plan: "••••", status: "ok", balance: null, balance_currency: null, note: null,
+      updated_at_ms: now,
+      windows: [{
+        label: "5h", used_pct: 42, remaining_pct: 58, used: null, limit: null,
+        unit: null, resets_at_ms: now + 3_600_000,
+      }],
+    }, {
+      id: "preview-balance", agent: "deepseek", provider: "DeepSeek", account_label: "••••",
+      plan: null, status: "ok", balance: 12.5, balance_currency: "USD", note: null,
+      updated_at_ms: now, windows: [],
+    }],
+    usage: {
+      ...INITIAL_SNAPSHOT.usage,
+      today_tokens: 4_200, today_cost_usd: 0.42, last_30d_tokens: 24_800, last_30d_cost_usd: 2.48,
+      daily: [3200, 1800, 5200, 3100, 1900, 5400, 4200].map((total, index) => ({
+        date: `2026-01-0${index + 1}`, total_tokens: total, input_tokens: total,
+        output_tokens: 0, cache_tokens: 0, cost_usd: total / 10_000,
+      })),
+    },
+    sessions: examples.map((session) => ({
+      ...session,
+      title: "Session ••••",
+      activity: "••••••••••••",
+      cwd: null,
+      pid: null,
+      source: "simulated",
+      started_at_ms: now,
+      updated_at_ms: now,
+      pending_approval_count: 0,
+    })),
+  };
+}
+
 export function App() {
-  const [snapshot, setSnapshot] = useState<HudSnapshot>(INITIAL_SNAPSHOT);
-  const view = new URLSearchParams(window.location.search).get("view") || "rail";
+  const query = new URLSearchParams(window.location.search);
+  const view = query.get("view") || "rail";
+  const preview = view === "hud-preview";
+  const drawer = view === "drawer" || (preview && query.get("surface") === "drawer");
+  const captureKey = query.get("capture");
+  const design = useHudDesign();
+  const [serverSnapshot, setSnapshot] = useState<HudSnapshot>(() => preview ? previewSnapshot() : INITIAL_SNAPSHOT);
 
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-
-    void api.getSnapshot().then(setSnapshot).catch(() => {});
-    void api.subscribeSnapshot(setSnapshot).then((fn) => {
-      unlisten = fn;
+    if (preview) return;
+    let mounted = true;
+    let receivedEvent = false;
+    const subscriber = api.subscribeSnapshot((snapshot) => {
+      receivedEvent = true;
+      if (mounted) setSnapshot(snapshot);
     });
 
+    void subscriber.then(() => api.getSnapshot()).then((snapshot) => {
+      if (mounted && !receivedEvent) setSnapshot(snapshot);
+    }).catch(() => {});
+
     return () => {
-      if (unlisten) unlisten();
+      mounted = false;
+      void subscriber.then((off) => off()).catch(() => {});
     };
-  }, []);
+  }, [preview]);
+
+  useEffect(() => {
+    if (!preview || !captureKey || !design) return;
+    let nextFrame = 0;
+    const frame = requestAnimationFrame(() => {
+      nextFrame = requestAnimationFrame(() => void agentTools.captureReady(captureKey).catch(() => {}));
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      cancelAnimationFrame(nextFrame);
+    };
+  }, [preview, captureKey, design]);
+
+  const opacity = design?.layout.surfaceOpacity;
+  const snapshot = opacity == null ? serverSnapshot : {
+    ...serverSnapshot,
+    config: {...serverSnapshot.config, surface_opacity: opacity},
+  };
 
   return (
     <I18nProvider language={snapshot.config.language}>
-      {view === "drawer" ? (
-        <DrawerView snapshot={snapshot} />
-      ) : (
-        <RailView snapshot={snapshot} />
-      )}
+      <HudDesignFrame design={design} redact={preview}>
+        {drawer ? <DrawerView snapshot={snapshot} preview={preview} previewTab={query.get("tab")} /> : <RailView snapshot={snapshot} />}
+        {!preview && <FlightLayer motion={snapshot.config.motion_level} />}
+      </HudDesignFrame>
     </I18nProvider>
   );
 }

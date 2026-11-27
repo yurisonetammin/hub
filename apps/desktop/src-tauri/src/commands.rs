@@ -11,7 +11,6 @@ use hud_platform_win::{
     autostart,
     http_ipc::check_http_bridge_health,
     ipc::send_ipc_request,
-    jump_back::jump_to_session,
     notify::show_windows_toast,
     process::configure_no_window_tokio,
     window::{enumerate_monitors, snap_rail_y_ratio, work_area_for_monitor},
@@ -24,6 +23,8 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, State};
 use tokio::io::AsyncWriteExt;
+
+pub mod interaction;
 
 #[tauri::command]
 pub fn get_snapshot(state: State<'_, AppSharedState>) -> HudSnapshot {
@@ -42,24 +43,28 @@ pub async fn refresh_account_quotas(state: State<'_, AppSharedState>) -> Result<
 }
 
 #[tauri::command]
+pub fn configure_relay(
+    state: State<'_, AppSharedState>,
+    host: String,
+    settings: hud_core::agents::eco::plans_relays::RelaySettings,
+) -> Result<HudSnapshot, String> {
+    use hud_core::agents::eco::plans_relays::validate_relay_settings;
+    if !validate_relay_settings(&host, &settings) {
+        return Err(tr!("quota.relay_invalid"));
+    }
+    state.manager.update_config(|config| {
+        config.relay_settings.insert(host, settings);
+    });
+    Ok(state.manager.snapshot())
+}
+
+#[tauri::command]
 pub fn resolve_approval(
     state: State<'_, AppSharedState>,
     approval_id: String,
     decision: ApprovalDecision,
 ) -> bool {
     state.manager.resolve_approval(&approval_id, decision)
-}
-
-#[tauri::command]
-pub fn jump_to_session_cmd(
-    state: State<'_, AppSharedState>,
-    session_id: String,
-) -> Result<String, String> {
-    let session = state
-        .manager
-        .get_session(&session_id)
-        .ok_or_else(|| tr!("session.not_found"))?;
-    jump_to_session(session.pid, session.cwd.as_deref(), session.agent)
 }
 
 #[tauri::command]
@@ -159,7 +164,7 @@ pub fn set_drawer_visible(
             position_windows(&app, &cfg, false);
             let _ = drawer.show();
         } else {
-            let _ = drawer.hide();
+            crate::drawer_focus::hide(&drawer);
         }
     }
 }
@@ -225,6 +230,11 @@ pub fn set_hover_state(
         let app_handle = app.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_millis(480)).await;
+            while hover_gen.load(Ordering::Relaxed) == gen
+                && crate::drawer_focus::is_active(&app_handle)
+            {
+                tokio::time::sleep(Duration::from_millis(480)).await;
+            }
             if hover_gen.load(Ordering::Relaxed) == gen
                 && !rail_hovered.load(Ordering::Relaxed)
                 && !drawer_hovered.load(Ordering::Relaxed)
@@ -232,7 +242,7 @@ pub fn set_hover_state(
                 let snap = mgr.snapshot();
                 if !snap.config.drawer_pinned && snap.approvals.is_empty() {
                     if let Some(drawer) = app_handle.get_webview_window("hud-drawer") {
-                        let _ = drawer.hide();
+                        crate::drawer_focus::hide(&drawer);
                     }
                     if snap.config.rail_auto_hide {
                         tokio::time::sleep(Duration::from_millis(180)).await;
@@ -663,6 +673,15 @@ pub async fn run_e2e_hook_test(
         }),
         AgentKind::Codex => json!({
             "session_id": "e2e-codex",
+            "turn_id": "e2e-turn",
+            "approvals_reviewer": "user",
+            "hook_event_name": "PermissionRequest",
+            "cwd": r"E:\agentgongztai\Agent HUD",
+            "tool_name": "Bash",
+            "tool_input": { "command": "echo agent-hud-e2e-ok" }
+        }),
+        AgentKind::ClaudeCode => json!({
+            "session_id": "e2e-claude",
             "hook_event_name": "PermissionRequest",
             "cwd": r"E:\agentgongztai\Agent HUD",
             "tool_name": "Bash",
@@ -727,7 +746,8 @@ pub async fn run_e2e_hook_test(
     let exit_code = output.status.code().unwrap_or(-1);
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    let passed = exit_code == 0 && (!stdout.is_empty() || agent == AgentKind::Codex);
+    let passed = exit_code == 0
+        && (!stdout.is_empty() || matches!(agent, AgentKind::Codex | AgentKind::ClaudeCode));
 
     Ok(E2eHookTestResult {
         agent,

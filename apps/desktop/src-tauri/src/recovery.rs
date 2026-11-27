@@ -87,7 +87,11 @@ fn handle_lost(
                 return;
             };
             if let Some(win) = app.get_webview_window(label) {
-                let _ = win.hide();
+                if label == "hud-drawer" {
+                    crate::drawer_focus::hide(&win);
+                } else {
+                    let _ = win.hide();
+                }
             }
             wait
         };

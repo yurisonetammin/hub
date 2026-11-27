@@ -14,8 +14,7 @@ use windows_sys::Win32::{
     },
     UI::WindowsAndMessaging::{
         GetWindowLongW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-        WS_EX_TOPMOST,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     },
 };
 
@@ -63,6 +62,11 @@ pub fn apply_hud_window_style(hwnd_raw: isize) {
 
 #[cfg(not(windows))]
 pub fn apply_hud_window_style(_hwnd_raw: isize) {}
+
+#[cfg(windows)]
+mod focus;
+#[cfg(windows)]
+pub use focus::{foreground_window, set_hud_passive, ForegroundWindow};
 
 #[cfg(windows)]
 unsafe extern "system" fn enum_monitors_cb(

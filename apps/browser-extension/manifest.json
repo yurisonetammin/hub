@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Agent HUD Inspector",
+  "version": "0.1.0",
+  "description": "Capture a page element and review it in the Agent HUD drawer.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA+D/aNyMDcRm4zqQ7IQoYrNwvt1GM29EADH8yXXxl1XRsRItqtKO6gdox80OPawxhJuN0bNYXbjFlVV6S9eNd/AgqwSiOnsSh79LtkTHOwhwWtUg/fjpx4nQo+qomKwT/hOnh6CrtrqqL7GxLmQIcApYQjk7APwmbbjqzKh+3LWOebN1A5fM3SUjiP7OT3m9jPkphMf8MOT9b86Xu9Lr/Z/2pjBlYVbYnmE0Lnz813uYFgYwPCk4Mf+xAf2Su1pCDWG+vs742nKQ5XwDykByVCqeH7hH71uUfDqY9FqLQYb5DR9E6cpTr2Zraej/IXfWA83H6J+D7H+1WPhFegM6KgwIDAQAB",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": {"service_worker": "background.js", "type": "module"},
+  "action": {"default_title": "Capture an element for Agent HUD"},
+  "options_page": "options.html"
+}

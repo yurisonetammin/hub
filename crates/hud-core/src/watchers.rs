@@ -1,3 +1,4 @@
+use crate::account_monitor::status;
 use crate::agents::{
     self,
     types::{AccountQuotaView, ScanContext, ScanOutput, SessionDelta, TrackerState},
@@ -32,6 +33,24 @@ pub fn start_watchers(
         }
     });
 
+    let status_state = state.clone();
+    tokio::spawn(async move {
+        loop {
+            let mut checks = tokio::task::JoinSet::new();
+            for page in status::STATUS_PAGES {
+                checks.spawn_blocking(move || (page.agent, status::check(page)));
+            }
+            while let Some(result) = checks.join_next().await {
+                match result {
+                    Ok((agent, Ok(incident))) => status_state.set_service_incident(agent, incident),
+                    Ok((agent, Err(()))) => status_state.expire_service_incident(agent),
+                    Err(_) => {}
+                }
+            }
+            tokio::time::sleep(status::INTERVAL).await;
+        }
+    });
+
     let quota_state = state;
     let quota_wsl = wsl_homes_probe;
     tokio::spawn(async move {
@@ -43,7 +62,10 @@ pub fn start_watchers(
                 Vec::new()
             };
             let _ = refresh_account_quotas_now(&quota_state, extra_homes).await;
-            tokio::time::sleep(Duration::from_secs(60)).await;
+            let active = quota_state.snapshot().sessions.iter().any(|session| session.status == SessionStatus::Running && session.source != SessionSource::Process);
+            let interval = if active { 120 } else { 180 };
+            let jitter = uuid::Uuid::new_v4().as_bytes()[0] as u64 % 31;
+            tokio::time::sleep(Duration::from_secs(interval + jitter)).await;
         }
     });
 }
@@ -93,15 +115,15 @@ fn scan_once(
     }
 }
 
-/// Polls official account quotas across all 8 agent groups in parallel blocking tasks
-/// and updates `HudStateManager`. Safe to invoke on-demand from Tauri commands.
+/// Serializes refreshes. Each provider group reads independently of the session watcher.
 pub async fn refresh_account_quotas_now(
     state: &HudStateManager,
     extra_homes: Vec<PathBuf>,
 ) -> Vec<AccountQuotaView> {
+    let _refresh = state.lock_account_refresh().await;
     let ctx = Arc::new(build_scan_context(extra_homes));
     type PollFn = fn(&ScanContext) -> Vec<AccountQuotaView>;
-    let pollers: [PollFn; 8] = [
+    let pollers: [PollFn; 7] = [
         agents::codex::poll_accounts,
         agents::antigravity::poll_accounts,
         agents::workbuddy::poll_accounts,
@@ -109,32 +131,54 @@ pub async fn refresh_account_quotas_now(
         agents::cursor::poll_accounts,
         agents::opencode::poll_accounts,
         agents::gemini_cli::poll_accounts,
-        agents::eco::poll_accounts,
     ];
 
-    let mut handles = Vec::with_capacity(pollers.len());
-    for poller in pollers {
+    let mut handles = tokio::task::JoinSet::new();
+    for poller in pollers.into_iter().chain(agents::eco::ACCOUNT_POLLERS.iter().copied()) {
         let ctx_clone = Arc::clone(&ctx);
-        handles.push(tokio::task::spawn_blocking(move || poller(&ctx_clone)));
+        handles.spawn_blocking(move || poller(&ctx_clone));
+    }
+    if let Some(cookie) = state.cursor_web_cookie() {
+        let now_ms = ctx.now_ms;
+        handles.spawn_blocking(move || vec![agents::cursor::account::poll_web_account(&cookie, now_ms)]);
     }
 
+    let relay_context = Arc::clone(&ctx);
+    let relay_settings = state.config().relay_settings;
+    let manual_relays = state.manual_relays();
+    let relay_poll = tokio::task::spawn_blocking(move || {
+        agents::eco::plans_relays::poll(&relay_context, &relay_settings, &manual_relays)
+    });
+
     let mut accounts = Vec::new();
-    for handle in handles {
-        if let Ok(Ok(mut list)) = tokio::time::timeout(Duration::from_secs(20), handle).await {
+    while let Some(handle) = handles.join_next().await {
+        if let Ok(mut list) = handle {
             accounts.append(&mut list);
         }
     }
+    let mut relays = relay_poll.await.unwrap_or_default();
+    accounts.append(&mut relays.accounts);
 
     accounts.sort_by(|a, b| {
         a.agent
             .cli_arg()
             .cmp(b.agent.cli_arg())
             .then_with(|| a.id.cmp(&b.id))
+            .then_with(|| quota_status_rank(a.status).cmp(&quota_status_rank(b.status)))
+            .then_with(|| a.provider.cmp(&b.provider))
     });
     accounts.dedup_by(|a, b| a.id == b.id);
 
-    state.set_account_quotas(accounts.clone());
-    accounts
+    state.set_account_quotas(accounts, relays)
+}
+
+fn quota_status_rank(status: crate::agents::types::QuotaStatus) -> u8 {
+    use crate::agents::types::QuotaStatus::{AuthRequired, Error, Ok, RateLimited, Unavailable};
+    match status {
+        Ok | RateLimited => 0,
+        Unavailable => 1,
+        AuthRequired | Error => 2,
+    }
 }
 
 #[cfg(test)]

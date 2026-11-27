@@ -9,7 +9,8 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::time::Duration;
 
-const USAGE_SUMMARY_URL: &str = "https://cursor.com/api/usage-summary";
+pub const USAGE_SUMMARY_URL: &str = "https://cursor.com/api/usage-summary";
+pub const USAGE_COOKIE_NAME: &str = "WorkosCursorSessionToken";
 const DASHBOARD_PERIOD_URL: &str =
     "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage";
 const MERGED_PLAN: &str = "super";
@@ -100,14 +101,19 @@ fn format_plan_name(raw: &str) -> String {
 }
 
 fn fetch_usage_summary(sign_in: &CursorSignIn) -> Result<Value, String> {
+    let cookie = format!("{}%3A%3A{}", sign_in.user, sign_in.token);
+    fetch_summary_with_cookie(&cookie)
+}
+
+fn fetch_summary_with_cookie(cookie: &str) -> Result<Value, String> {
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| format!("http client: {e}"))?;
-    let cookie = format!("WorkosCursorSessionToken={}%3A%3A{}", sign_in.user, sign_in.token);
     let resp = client
         .get(USAGE_SUMMARY_URL)
-        .header("Cookie", cookie)
+        .header("Cookie", format!("{USAGE_COOKIE_NAME}={cookie}"))
         .header("Accept", "application/json")
         .send()
         .map_err(|e| format!("usage-summary unreachable: {e}"))?;
@@ -122,6 +128,35 @@ fn fetch_usage_summary(sign_in: &CursorSignIn) -> Result<Value, String> {
         return Err("unsupported summary format".into());
     }
     Ok(body)
+}
+
+/// Read the same-origin usage endpoint with the session from HUD's own login window.
+pub fn poll_web_account(cookie: &str, now_ms: i64) -> AccountQuotaView {
+    let (user, _) = cookie.split_once("%3A%3A").or_else(|| cookie.split_once("::")).unwrap_or_default();
+    let user = if user.is_empty() || user.len() > 160 || !user.bytes().all(|b| b.is_ascii_graphic()) {
+        "web"
+    } else {
+        user
+    };
+    let mut view = match fetch_summary_with_cookie(cookie) {
+        Ok(body) => build_account_quota(
+            &CursorSignIn { user: user.to_owned(), token: String::new(), email: None },
+            &body,
+            &parse_summary_period(&body),
+            now_ms,
+        ),
+        Err(error) => {
+            let status = match error.as_str() {
+                "HTTP 401" | "HTTP 403" | "HTTP 302" | "HTTP 303" => QuotaStatus::AuthRequired,
+                _ => QuotaStatus::Unavailable,
+            };
+            status_view(status, error, now_ms)
+        }
+    };
+    view.id = format!("cursor:{user}");
+    view.provider = "Cursor Web".to_owned();
+    view.account_label = None;
+    view
 }
 
 fn fetch_current_period(token: &str) -> Result<Value, String> {

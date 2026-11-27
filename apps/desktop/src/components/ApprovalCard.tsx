@@ -41,6 +41,7 @@ export function ApprovalCard({ approval, onResolve }: Props) {
   const remainSecs = Math.ceil(remainingMs / 1000);
   const meta = getAgentMeta(approval.agent);
   const isHighRisk = approval.risk_level === "high";
+  const sessionOnly = approval.allows_session_rule === true && approval.tool_name === "computer_use_app";
 
   const submitDeny = (reasonText?: string) => {
     const finalReason = (reasonText ?? denyReason).trim();
@@ -186,9 +187,9 @@ export function ApprovalCard({ approval, onResolve }: Props) {
             className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-500/90 hover:bg-emerald-400 px-2.5 py-1.5 text-xs font-semibold text-slate-950 transition cursor-pointer"
           >
             <Check className="h-3.5 w-3.5" />
-            {t("approval.allow_once")}
+            {t(sessionOnly ? "interaction.allow_session" : "approval.allow_once")}
           </button>
-          {!isHighRisk && (
+          {!isHighRisk && approval.allows_session_rule !== false && !sessionOnly && (
             <button
               type="button"
               onClick={() =>
@@ -203,6 +204,7 @@ export function ApprovalCard({ approval, onResolve }: Props) {
           )}
           <button
             type="button"
+            data-drawer-activate
             onClick={() => setDenying(true)}
             className="inline-flex items-center justify-center gap-1 rounded-lg border border-rose-400/30 bg-rose-500/15 hover:bg-rose-500/25 px-2 py-1.5 text-[11px] font-medium text-rose-200 transition cursor-pointer"
           >

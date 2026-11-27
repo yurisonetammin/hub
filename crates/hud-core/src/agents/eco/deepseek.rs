@@ -1,4 +1,6 @@
 //! DeepSeek Harness (`~/.dsh/sessions/*.jsonl`) scanner and official balance reader.
+mod accounts;
+
 use crate::agents::common::{
     file_mtime_ms, is_local_provider_url, is_recently_modified, make_event_key, parse_rfc3339_ms,
     project_from_cwd, read_jsonl_incremental,
@@ -9,6 +11,7 @@ use crate::agents::types::{
 use crate::protocol::{AgentKind, SessionStatus};
 use reqwest::blocking::Client;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -33,13 +36,19 @@ pub fn scan(ctx: &ScanContext, tracker: &mut TrackerState) -> ScanOutput {
 }
 
 pub fn poll_accounts(ctx: &ScanContext) -> Vec<AccountQuotaView> {
-    let Some((endpoint, api_key)) = read_deepseek_route(ctx) else {
-        return Vec::new();
-    };
-    if !endpoint.contains("deepseek.com") || api_key.trim().is_empty() {
-        return Vec::new();
-    }
-    fetch_deepseek_balance(&api_key, ctx.now_ms).into_iter().collect()
+    let keys = accounts::routed_keys(ctx);
+    if keys.is_empty() { return Vec::new(); }
+    let Ok(client) = Client::builder().timeout(Duration::from_secs(6))
+        .redirect(reqwest::redirect::Policy::none()).build()
+    else { return Vec::new() };
+    keys.into_iter().filter_map(|(key, agents)| {
+        let mut balance = fetch_deepseek_balance(&client, &key, ctx.now_ms)?;
+        let scope = format!("{:x}", Sha256::digest(key.as_bytes()));
+        let clients: Vec<_> = agents.iter().map(AgentKind::label).collect();
+        balance.id = format!("deepseek:api:{}", &scope[..24]);
+        balance.account_label = Some(format!("DeepSeek API · {}", clients.join(" / ")));
+        Some(balance)
+    }).collect()
 }
 
 fn dsh_roots(ctx: &ScanContext) -> Vec<PathBuf> {
@@ -228,40 +237,34 @@ pub(crate) fn scan_session_file(
     }
 }
 
-fn read_deepseek_route(ctx: &ScanContext) -> Option<(String, String)> {
-    let mut endpoint = std::env::var("DEEPSEEK_BASE_URL")
+pub(super) fn read_deepseek_route(ctx: &ScanContext) -> Option<(String, String)> {
+    let default_endpoint = std::env::var("DEEPSEEK_BASE_URL")
         .ok()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "https://api.deepseek.com".to_string());
-    let mut env_name = "DEEPSEEK_API_KEY".to_string();
     for root in dsh_roots(ctx) {
-        if let Ok(yaml) = fs::read_to_string(root.join("settings.yaml")) {
-            for line in yaml.lines().map(str::trim) {
-                if let Some(v) = line.strip_prefix("baseURL:") {
-                    let v = v.trim().trim_matches(['"', '\'']);
-                    if !v.is_empty() { endpoint = v.to_string(); }
-                } else if let Some(v) = line.strip_prefix("apiKeyEnv:") {
-                    let v = v.trim().trim_matches(['"', '\'']);
-                    if !v.is_empty() { env_name = v.to_string(); }
-                }
+        if !root.is_dir() { continue; }
+        let settings = accounts::yaml(&root.join("settings.yaml"))?;
+        let route = &settings["llm-deepseek"];
+        let endpoint = route["baseURL"].as_str().filter(|url| !url.trim().is_empty()).unwrap_or(&default_endpoint);
+        let env_name = route["apiKeyEnv"].as_str().filter(|name| !name.trim().is_empty()).unwrap_or("DEEPSEEK_API_KEY");
+        if let Ok(key) = std::env::var(env_name) {
+            if !key.trim().is_empty() { return Some((endpoint.to_owned(), key)); }
+        }
+        let credentials = accounts::yaml(&root.join(".credentials.yaml"))?;
+        if credentials["version"] == 1 {
+            if let Some(key) = credentials["refs"][env_name].as_str().filter(|key| !key.trim().is_empty()) {
+                return Some((endpoint.to_owned(), key.to_owned()));
             }
         }
-        if let Ok(creds) = fs::read_to_string(root.join(".credentials.yaml")) {
-            let prefix = format!("{env_name}:");
-            for line in creds.lines().map(str::trim) {
-                if let Some(v) = line.strip_prefix(&prefix) {
-                    let key = v.trim().trim_matches(['"', '\'']);
-                    if !key.is_empty() { return Some((endpoint, key.to_string())); }
-                }
-            }
-        }
+        // A configured custom route with missing credentials cannot inherit a different home's key.
+        if !route.is_null() { return None; }
     }
-    let key = std::env::var(&env_name).ok().filter(|s| !s.trim().is_empty())?;
-    Some((endpoint, key))
+    let key = std::env::var("DEEPSEEK_API_KEY").ok().filter(|s| !s.trim().is_empty())?;
+    Some((default_endpoint, key))
 }
 
-fn fetch_deepseek_balance(api_key: &str, now_ms: i64) -> Option<AccountQuotaView> {
-    let client = Client::builder().timeout(Duration::from_secs(6)).build().ok()?;
+fn fetch_deepseek_balance(client: &Client, api_key: &str, now_ms: i64) -> Option<AccountQuotaView> {
     let resp = client.get(BALANCE_URL).bearer_auth(api_key).send().ok()?;
     if resp.status().as_u16() == 401 || resp.status().as_u16() == 403 {
         return Some(AccountQuotaView {
@@ -271,7 +274,7 @@ fn fetch_deepseek_balance(api_key: &str, now_ms: i64) -> Option<AccountQuotaView
             note: Some("DeepSeek API key rejected (401/403).".into()), updated_at_ms: now_ms,
         });
     }
-    let body: Value = resp.json().ok()?;
+    let body: Value = resp.error_for_status().ok()?.json().ok()?;
     parse_balance_json(&body, now_ms)
 }
 
@@ -283,7 +286,8 @@ pub(crate) fn parse_balance_json(body: &Value, now_ms: i64) -> Option<AccountQuo
     let balance = preferred["total_balance"]
         .as_str()
         .and_then(|s| s.parse::<f64>().ok())
-        .or_else(|| preferred["total_balance"].as_f64())?;
+        .or_else(|| preferred["total_balance"].as_f64())
+        .filter(|amount| amount.is_finite())?;
     Some(AccountQuotaView {
         id: "deepseek:api".into(), agent: AgentKind::DeepSeek, provider: "DeepSeek".into(),
         account_label: Some("DeepSeek API".into()), plan: Some("Pay-as-you-go".into()),

@@ -3,17 +3,25 @@ import { Download, Play, Trash2 } from "lucide-react";
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import type {
+  AccountAnalytics,
   AccountQuotaView,
   DailyUsageBucket,
+  RelaySettings,
+  SessionView,
   UsageBreakdownItem,
   UsageSummary,
 } from "../types";
 import { AccountQuotaSection } from "./AccountQuotaSection";
+import { RelaySettingsSection } from "./RelaySettingsSection";
 import { getAgentMeta } from "./AgentBadge";
+import { HudPanel } from "./HudPanel";
 
 interface Props {
+  sessions: SessionView[];
   usage: UsageSummary;
   accounts: AccountQuotaView[];
+  analytics?: AccountAnalytics;
+  relaySettings?: Record<string, RelaySettings>;
   warnPct: number;
   dangerPct: number;
   onToast: (msg: string) => void;
@@ -28,8 +36,11 @@ function fmtTokens(n: number): string {
 }
 
 export function LedgerPanel({
+  sessions,
   usage,
   accounts,
+  analytics,
+  relaySettings,
   warnPct,
   dangerPct,
   onToast,
@@ -79,8 +90,8 @@ export function LedgerPanel({
 
   return (
     <div className="space-y-3">
-      {/* KPI Cards */}
-      <div className="grid grid-cols-3 gap-2">
+      <HudPanel panel="ledger" sessions={sessions} accounts={accounts} usage={usage} slots={{
+      summary: <div className="grid grid-cols-3 gap-2">
         <div className="rounded-xl border border-slate-800 bg-slate-900/75 p-2.5">
           <div className="text-[10px] text-slate-400">{t("ledger.today_spend")}</div>
           <div className="mt-1 tabular-nums text-sm font-bold text-slate-100">
@@ -108,13 +119,10 @@ export function LedgerPanel({
             {fmtTokens(usage.last_30d_tokens)} tok
           </div>
         </div>
-      </div>
-
-      {/* Official Account Quotas & Credits */}
-      <AccountQuotaSection accounts={accounts} onToast={onToast} />
-
-      {/* Daily Budget Gauge */}
-      <section className="rounded-xl border border-slate-800 bg-slate-900/75 p-3 space-y-2">
+      </div>,
+      accounts: <AccountQuotaSection accounts={accounts.filter((a) => !a.id.startsWith("relay:"))} analytics={analytics} onToast={onToast} />,
+      relays: <RelaySettingsSection relays={analytics?.relays ?? []} settings={relaySettings ?? {}} accounts={accounts} onToast={onToast} />,
+      budget: <section className="rounded-xl border border-slate-800 bg-slate-900/75 p-3 space-y-2">
         <div className="flex items-center justify-between text-[11px]">
           <span className="font-semibold text-slate-200">
             {t("ledger.budget_gauge", { pct: pct.toFixed(0) })}
@@ -160,10 +168,8 @@ export function LedgerPanel({
             style={{ width: `${pct}%` }}
           />
         </div>
-      </section>
-
-      {/* 30-Day Trend Bar Chart */}
-      <section className="rounded-xl border border-slate-800 bg-slate-900/75 p-3 space-y-2">
+      </section>,
+      trend: <section className="rounded-xl border border-slate-800 bg-slate-900/75 p-3 space-y-2">
         <div className="flex items-center justify-between text-[11px]">
           <span className="font-semibold text-slate-200">{t("ledger.trend_30d")}</span>
           <span className="tabular-nums text-[10.5px] text-slate-400">
@@ -210,10 +216,8 @@ export function LedgerPanel({
             );
           })}
         </svg>
-      </section>
-
-      {/* Breakdown */}
-      <section className="rounded-xl border border-slate-800 bg-slate-900/75 p-3 space-y-2">
+      </section>,
+      breakdown: <section className="rounded-xl border border-slate-800 bg-slate-900/75 p-3 space-y-2">
         <div className="flex items-center justify-between">
           <span className="text-xs font-semibold text-slate-100">{t("ledger.breakdown")}</span>
           <div className="flex items-center gap-1">
@@ -271,7 +275,8 @@ export function LedgerPanel({
             {t("ledger.empty")}
           </div>
         )}
-      </section>
+      </section>,
+      }} />
 
       {/* Actions */}
       <div className="flex items-center justify-between gap-2">

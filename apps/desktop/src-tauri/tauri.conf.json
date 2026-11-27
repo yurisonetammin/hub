@@ -24,7 +24,8 @@
         "resizable": false,
         "shadow": false,
         "visible": true,
-        "focus": false
+        "focus": false,
+        "focusable": false
       },
       {
         "label": "hud-drawer",
@@ -39,7 +40,8 @@
         "resizable": false,
         "shadow": false,
         "visible": false,
-        "focus": false
+        "focus": false,
+        "focusable": false
       }
     ],
     "security": {

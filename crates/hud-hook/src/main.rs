@@ -1,10 +1,13 @@
+mod client;
+mod response;
+mod stop_delivery;
+
 use hud_core::{
-    AgentKind, ApprovalDecision, IpcRequest, IpcResponse, SessionSource, DEFAULT_APPROVAL_TIMEOUT_SECS,
+    AgentKind, ApprovalDecision, IpcRequest, IpcResponse, SessionSource, SessionStatus,
+    DEFAULT_APPROVAL_TIMEOUT_SECS,
 };
-use hud_platform_win::{
-    ipc::{default_ipc_pipe_name, send_ipc_request},
-    jump_back::get_parent_pid,
-};
+use hud_platform_win::ipc::{default_ipc_pipe_name, send_ipc_request};
+use response::format_stdout_for_agent;
 use serde_json::{json, Value};
 use std::io::Read;
 use std::str::FromStr;
@@ -230,118 +233,6 @@ fn truncate_chars(s: &str, max_chars: usize) -> String {
     out
 }
 
-fn format_stdout_for_agent(
-    agent: AgentKind,
-    event_name: &str,
-    decision: Option<&ApprovalDecision>,
-) -> Option<String> {
-    match agent {
-        AgentKind::Antigravity => match event_name {
-            "PreToolUse" => {
-                let val = match decision {
-                    Some(ApprovalDecision::AllowOnce | ApprovalDecision::AlwaysAllowSession) => {
-                        json!({"decision": "allow"})
-                    }
-                    Some(ApprovalDecision::Deny { reason }) => json!({
-                        "decision": "deny",
-                        "reason": reason.clone().unwrap_or_else(|| "在 Agent HUD 中被拒绝".to_string())
-                    }),
-                    Some(ApprovalDecision::Fallback) | None => json!({"decision": "ask"}),
-                };
-                Some(val.to_string())
-            }
-            "Stop" => Some(json!({"decision": ""}).to_string()),
-            _ => Some("{}".to_string()),
-        },
-        AgentKind::Codex => match event_name {
-            "PermissionRequest" => match decision {
-                Some(ApprovalDecision::AllowOnce | ApprovalDecision::AlwaysAllowSession) => {
-                    Some(json!({"decision": "allow"}).to_string())
-                }
-                Some(ApprovalDecision::Deny { reason }) => Some(
-                    json!({
-                        "decision": "deny",
-                        "reason": reason.clone().unwrap_or_else(|| "在 Agent HUD 中被拒绝".to_string())
-                    })
-                    .to_string(),
-                ),
-                Some(ApprovalDecision::Fallback) | None => None,
-            },
-            "PreToolUse" => match decision {
-                Some(ApprovalDecision::Deny { reason }) => Some(
-                    json!({
-                        "decision": "deny",
-                        "reason": reason.clone().unwrap_or_else(|| "在 Agent HUD 中被拒绝".to_string())
-                    })
-                    .to_string(),
-                ),
-                _ => None,
-            },
-            _ => None,
-        },
-        AgentKind::WorkBuddy => match event_name {
-            "PreToolUse" | "PermissionRequest" => {
-                let val = match decision {
-                    Some(ApprovalDecision::AllowOnce | ApprovalDecision::AlwaysAllowSession) => {
-                        json!({"permissionDecision": "allow"})
-                    }
-                    Some(ApprovalDecision::Deny { reason }) => json!({
-                        "permissionDecision": "deny",
-                        "additionalContext": reason.clone().unwrap_or_else(|| "在 Agent HUD 中被拒绝".to_string())
-                    }),
-                    Some(ApprovalDecision::Fallback) | None => {
-                        json!({"permissionDecision": "ask"})
-                    }
-                };
-                Some(val.to_string())
-            }
-            _ => None,
-        },
-        AgentKind::ClaudeCode | AgentKind::CodeBuddy | AgentKind::Qoder | AgentKind::QoderCn
-        | AgentKind::QoderWork | AgentKind::Qwen | AgentKind::ZCode => match event_name {
-            "PreToolUse" | "PermissionRequest" => {
-                let perm = match decision {
-                    Some(ApprovalDecision::AllowOnce | ApprovalDecision::AlwaysAllowSession) => "allow",
-                    Some(ApprovalDecision::Deny { .. }) => "deny",
-                    Some(ApprovalDecision::Fallback) | None => "ask",
-                };
-                Some(json!({"hookSpecificOutput": {"hookEventName": event_name, "permissionDecision": perm}}).to_string())
-            }
-            _ => None,
-        },
-        AgentKind::Cursor => match event_name {
-            "PreToolUse" | "PermissionRequest" | "beforeShellExecution" => {
-                let val = match decision {
-                    Some(ApprovalDecision::AllowOnce | ApprovalDecision::AlwaysAllowSession) => json!({"permission": "allow"}),
-                    Some(ApprovalDecision::Deny { reason }) => json!({"permission": "deny", "user_message": reason.clone().unwrap_or_else(|| "在 Agent HUD 中被拒绝".into())}),
-                    Some(ApprovalDecision::Fallback) | None => json!({"permission": "ask"}),
-                };
-                Some(val.to_string())
-            }
-            _ => None,
-        },
-        AgentKind::Copilot => match event_name {
-            "PreToolUse" | "PermissionRequest" | "permissionRequest" => match decision {
-                Some(ApprovalDecision::AllowOnce | ApprovalDecision::AlwaysAllowSession) => Some(json!({"behavior": "allow"}).to_string()),
-                Some(ApprovalDecision::Deny { .. }) => Some(json!({"behavior": "deny"}).to_string()),
-                Some(ApprovalDecision::Fallback) | None => None,
-            },
-            _ => None,
-        },
-        _ => match event_name {
-            "PreToolUse" | "PermissionRequest" | "BeforeTool" => {
-                let val = match decision {
-                    Some(ApprovalDecision::AllowOnce | ApprovalDecision::AlwaysAllowSession) => json!({"decision": "allow"}),
-                    Some(ApprovalDecision::Deny { reason }) => json!({"decision": "deny", "reason": reason.clone().unwrap_or_else(|| "在 Agent HUD 中被拒绝".into())}),
-                    Some(ApprovalDecision::Fallback) | None => json!({"decision": "ask"}),
-                };
-                Some(val.to_string())
-            }
-            _ => None,
-        },
-    }
-}
-
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let args = match parse_args(std::env::args().skip(1)) {
@@ -357,13 +248,25 @@ async fn main() {
         serde_json::from_str(&stdin_buf).unwrap_or_else(|_| json!({}))
     };
 
+    let caller = client::hook_caller(std::process::id());
+    if client::is_imported_claude_hook(args.agent, &raw_val, caller.as_ref()) {
+        return;
+    }
     let norm = normalize_payload(args.agent, args.event_override.as_deref(), &raw_val);
-    let ppid = get_parent_pid(std::process::id());
+    let ppid = caller.map(|process| process.pid);
     let is_approval_event = args.mode == HookMode::Approve
         && matches!(
             norm.event_name.as_str(),
-            "PreToolUse" | "PermissionRequest" | "BeforeTool" | "beforeShellExecution"
-        );
+            "PreToolUse" | "PermissionRequest" | "permissionRequest" | "BeforeTool" | "beforeShellExecution"
+        )
+        && (!matches!(args.agent, AgentKind::ClaudeCode | AgentKind::Codex)
+            || norm.event_name == "PermissionRequest");
+
+    if is_approval_event && args.agent == AgentKind::Codex
+        && !client::codex_user_reviewer(&raw_val)
+    {
+        return;
+    }
 
     let decision = if is_approval_event {
         let req = IpcRequest::RequestApproval {
@@ -372,9 +275,9 @@ async fn main() {
             cwd: norm.cwd,
             pid: ppid,
             title_hint: None,
-            tool_name: norm.tool_name.unwrap_or_else(|| "Tool".to_string()),
+            tool_name: norm.tool_name.clone().unwrap_or_else(|| "Tool".to_string()),
             summary: norm.summary.unwrap_or_else(|| "等待审批".to_string()),
-            raw_args: norm.raw_args,
+            raw_args: norm.raw_args.clone(),
             timeout_secs: Some(args.timeout_secs),
         };
         match send_ipc_request(
@@ -389,6 +292,11 @@ async fn main() {
             _ => Some(ApprovalDecision::Fallback),
         }
     } else {
+        let stop = stop_delivery::event(args.agent, &norm.event_name, &norm.session_id, &raw_val);
+        let continued = match stop {
+            Some(stop) => stop_delivery::write_continuation(&stop).await,
+            None => false,
+        };
         let req = IpcRequest::LifecycleEvent {
             agent: args.agent,
             session_id: norm.session_id,
@@ -396,9 +304,10 @@ async fn main() {
             cwd: norm.cwd,
             pid: ppid,
             title_hint: None,
-            tool_name: norm.tool_name,
+            tool_name: norm.tool_name.clone(),
             summary: norm.summary,
-            status_hint: None,
+            reply_preview: if continued { None } else { client::reply_preview(args.agent, &norm.event_name, &raw_val) },
+            status_hint: continued.then_some(SessionStatus::Running),
             source: Some(SessionSource::Hook),
         };
         let _ = send_ipc_request(
@@ -408,10 +317,11 @@ async fn main() {
             Duration::from_millis(250),
         )
         .await;
+        if continued { return; }
         None
     };
 
-    if let Some(out) = format_stdout_for_agent(args.agent, &norm.event_name, decision.as_ref()) {
+    if let Some(out) = format_stdout_for_agent(args.agent, &norm.event_name, decision.as_ref(), &norm.raw_args) {
         println!("{out}");
     }
 }
@@ -419,6 +329,10 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn format_stdout_for_agent(agent: AgentKind, event: &str, decision: Option<&ApprovalDecision>) -> Option<String> {
+        super::format_stdout_for_agent(agent, event, decision, &Value::Null)
+    }
 
     #[test]
     fn normalize_antigravity_and_cursor_payloads() {
@@ -466,7 +380,7 @@ mod tests {
                 Some(&ApprovalDecision::AllowOnce)
             )
             .as_deref(),
-            Some(r#"{"decision":"allow"}"#)
+            Some(r#"{"hookSpecificOutput":{"decision":{"behavior":"allow"},"hookEventName":"PermissionRequest"}}"#)
         );
         assert_eq!(
             format_stdout_for_agent(
@@ -482,8 +396,7 @@ mod tests {
             "PermissionRequest",
             Some(&ApprovalDecision::Fallback)
         )
-        .unwrap()
-        .contains(r#""permissionDecision":"ask""#));
+        .is_none());
         assert_eq!(
             format_stdout_for_agent(
                 AgentKind::Cursor,

@@ -1,5 +1,6 @@
 import type { HudSnapshot, MotionLevel, ThemePreset } from "./types";
 import { STATUS_META } from "./components/AgentBadge";
+import { quotaGlowMetric } from "./quota";
 
 export interface ThemeTokens {
   label: string;
@@ -57,11 +58,11 @@ export function resolveQuotaColor(
   return "#34d399"; // emerald
 }
 
-export function resolveGlowColor(snapshot: HudSnapshot): {
+export function resolveGlowColor(snapshot: HudSnapshot, ratio = quotaGlowMetric(snapshot).ratio): {
   color: string;
   shouldPulse: boolean;
 } {
-  const { config, approvals, sessions, usage } = snapshot;
+  const { config, approvals, sessions } = snapshot;
   const hasHighRisk = approvals.some((a) => a.risk_level === "high");
   const topStatus =
     approvals.length > 0
@@ -74,7 +75,7 @@ export function resolveGlowColor(snapshot: HudSnapshot): {
     ? "#fb7185"
     : STATUS_META[topStatus].glowColor;
   const quotaColor = resolveQuotaColor(
-    usage.budget_ratio,
+    ratio,
     config.glow_warn_pct,
     config.glow_danger_pct
   );
@@ -92,7 +93,7 @@ export function resolveGlowColor(snapshot: HudSnapshot): {
   if (config.glow_mode === "quota") {
     return {
       color: quotaColor,
-      shouldPulse: usage.budget_ratio * 100 >= config.glow_danger_pct,
+      shouldPulse: ratio * 100 >= config.glow_danger_pct,
     };
   }
 
@@ -102,7 +103,7 @@ export function resolveGlowColor(snapshot: HudSnapshot): {
   }
   return {
     color: quotaColor,
-    shouldPulse: usage.budget_ratio * 100 >= config.glow_danger_pct,
+    shouldPulse: ratio * 100 >= config.glow_danger_pct,
   };
 }
 

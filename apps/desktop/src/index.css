@@ -66,3 +66,21 @@ body,
   animation-iteration-count: 1 !important;
   transition-duration: 0.001ms !important;
 }
+
+[data-hud-accent] {
+  color: var(--hud-custom-accent, inherit);
+}
+
+[data-hud-compact] [data-hud-session] {
+  padding-block: 0.25rem;
+}
+
+[data-hud-compact] [data-hud-content] {
+  padding: 0.45rem;
+}
+
+[data-hidden-widgets~="counts"] [data-hud-widget="counts"],
+[data-hidden-widgets~="filters"] [data-hud-widget="filters"],
+[data-hidden-widgets~="quota"] [data-hud-widget="quota"] {
+  display: none;
+}

@@ -14,6 +14,9 @@ use std::time::{Duration, Instant};
 const MAX_DAEMON_JSON_BYTES: u64 = 4096;
 const DISCOVERY_BUDGET: Duration = Duration::from_secs(6);
 
+mod messaging;
+pub use messaging::{local_model_status, send_local_message, start_local_conversation, LocalMessageError};
+
 /// Metadata saved by Antigravity 2.34+ under `<gemini>/<surface>/daemon/*.json`.
 #[derive(Debug, Clone)]
 pub struct SavedDaemonInfo {

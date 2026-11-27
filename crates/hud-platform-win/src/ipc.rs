@@ -12,16 +12,20 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions},
+    net::windows::named_pipe::{NamedPipeServer, ServerOptions},
     sync::watch,
     task::JoinSet,
 };
 use tracing::warn;
-use windows_sys::Win32::{Foundation::ERROR_PIPE_BUSY, Security::SECURITY_ATTRIBUTES};
+use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+
+mod client;
+pub(crate) use client::open_pipe_with_retry;
+pub use client::{send_ipc_request, send_ipc_request_with_limits, send_json_pipe_request};
 
 pub const MAX_IPC_REQUEST_BYTES: usize = 256 * 1024;
 pub const MAX_IPC_RESPONSE_BYTES: usize = 64 * 1024;
@@ -29,6 +33,12 @@ pub const MAX_CONCURRENT_IPC_CONNECTIONS: usize = 63;
 pub const PIPE_IO_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub fn default_data_dir() -> PathBuf {
+    if let Some(directory) = std::env::var_os("AGENT_HUD_DATA_DIR")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+    {
+        return directory;
+    }
     std::env::var_os("APPDATA")
         .or_else(|| std::env::var_os("LOCALAPPDATA"))
         .map(PathBuf::from)
@@ -113,6 +123,21 @@ where
     F: Fn(IpcRequest) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = IpcResponse> + Send + 'static,
 {
+    start_json_pipe_server(pipe_name, request_limit, response_limit, handler)
+}
+
+pub fn start_json_pipe_server<Request, Response, F, Fut>(
+    pipe_name: String,
+    request_limit: usize,
+    response_limit: usize,
+    handler: F,
+) -> Result<PipeServerHandle, String>
+where
+    Request: serde::de::DeserializeOwned + Send + 'static,
+    Response: serde::Serialize + Send + 'static,
+    F: Fn(Request) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Response> + Send + 'static,
+{
     let _ = private_directory(&default_data_dir());
     let handler = Arc::new(handler);
     let mut listener = create_secured_pipe(&pipe_name, true)?;
@@ -189,15 +214,17 @@ pub(crate) async fn read_bounded_line(
     }
 }
 
-async fn handle_client_connection<F, Fut>(
+async fn handle_client_connection<Request, Response, F, Fut>(
     mut stream: NamedPipeServer,
     request_limit: usize,
     response_limit: usize,
     handler: Arc<F>,
     mut stopped: watch::Receiver<bool>,
 ) where
-    F: Fn(IpcRequest) -> Fut + Send + Sync + 'static,
-    Fut: Future<Output = IpcResponse> + Send + 'static,
+    Request: serde::de::DeserializeOwned + Send,
+    Response: serde::Serialize + Send,
+    F: Fn(Request) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Response> + Send + 'static,
 {
     let bytes = tokio::select! {
         _ = stopped.changed() => return,
@@ -207,7 +234,7 @@ async fn handle_client_connection<F, Fut>(
         }
     };
 
-    let Ok(req) = serde_json::from_slice::<IpcRequest>(&bytes) else {
+    let Ok(req) = serde_json::from_slice::<Request>(&bytes) else {
         warn!("Invalid IPC request JSON");
         return;
     };
@@ -230,83 +257,6 @@ async fn handle_client_connection<F, Fut>(
         let _ = stream.flush().await;
     })
     .await;
-}
-
-pub async fn send_ipc_request(
-    pipe_name: &str,
-    req: &IpcRequest,
-    connect_timeout: Duration,
-    response_timeout: Duration,
-) -> Result<IpcResponse, String> {
-    send_ipc_request_with_limits(
-        pipe_name,
-        req,
-        MAX_IPC_REQUEST_BYTES,
-        MAX_IPC_RESPONSE_BYTES,
-        connect_timeout,
-        response_timeout,
-    )
-    .await
-}
-
-pub async fn send_ipc_request_with_limits(
-    pipe_name: &str,
-    req: &IpcRequest,
-    request_limit: usize,
-    response_limit: usize,
-    connect_timeout: Duration,
-    response_timeout: Duration,
-) -> Result<IpcResponse, String> {
-    let mut payload = serde_json::to_vec(req).map_err(|e| format!("serialize failed: {e}"))?;
-    payload.push(b'\n');
-    if payload.len() > request_limit {
-        return Err("IPC request exceeds maximum byte limit".into());
-    }
-
-    let mut client = open_pipe_with_retry(pipe_name, connect_timeout).await?;
-
-    tokio::time::timeout(PIPE_IO_TIMEOUT, async {
-        client
-            .write_all(&payload)
-            .await
-            .map_err(|e| format!("write failed: {e}"))?;
-        client
-            .flush()
-            .await
-            .map_err(|e| format!("flush failed: {e}"))
-    })
-    .await
-    .map_err(|_| "request write timeout".to_string())??;
-
-    let bytes = tokio::time::timeout(
-        response_timeout,
-        read_bounded_line(&mut client, response_limit),
-    )
-    .await
-    .map_err(|_| "response timeout".to_string())?
-    .map_err(|e| format!("read failed: {e}"))?;
-
-    serde_json::from_slice::<IpcResponse>(&bytes)
-        .map_err(|e| format!("invalid response JSON: {e}"))
-}
-
-pub(crate) async fn open_pipe_with_retry(
-    pipe_name: &str,
-    timeout: Duration,
-) -> Result<tokio::net::windows::named_pipe::NamedPipeClient, String> {
-    let deadline = Instant::now() + timeout;
-    loop {
-        match ClientOptions::new().open(pipe_name) {
-            Ok(c) => return Ok(c),
-            Err(e)
-                if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32)
-                    && Instant::now() < deadline =>
-            {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-            Err(e) => return Err(format!("open pipe failed: {e}")),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -359,6 +309,7 @@ mod tests {
             title_hint: None,
             tool_name: None,
             summary: Some("x".repeat(256)),
+            reply_preview: None,
             status_hint: None,
             source: None,
         };

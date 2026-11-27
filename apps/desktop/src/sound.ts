@@ -53,7 +53,7 @@ export function playChime(kind: NotifyKind, highRisk = false) {
         playTone(587.33, 0, 0.12, 0.06);
         playTone(880, 0.1, 0.16, 0.06);
       }
-    } else if (kind === "session_done") {
+    } else if (kind === "session_done" || kind === "quota_early_reset") {
       playTone(523.25, 0, 0.1, 0.05);
       playTone(659.25, 0.09, 0.1, 0.05);
       playTone(783.99, 0.18, 0.16, 0.05);

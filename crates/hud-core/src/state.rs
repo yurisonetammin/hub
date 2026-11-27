@@ -1,13 +1,21 @@
+use crate::account_monitor::{status::ServiceIncident, AccountMonitor};
+use crate::agents::eco::plans_relays::{project_manual_relays, ManualRelay, RelayReadings};
 use crate::agents::types::{SessionDelta, UsageDelta};
 use crate::ledger::UsageLedger;
 use crate::protocol::*;
 use crate::safety::assess_risk;
 use chrono::Utc;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{broadcast, oneshot};
 use uuid::Uuid;
+
+mod approval_resolution;
+mod approval_submission;
+mod lifecycle;
+#[cfg(test)]
+mod interaction_tests;
 
 const MAX_HISTORY_STORED: usize = 200;
 const MAX_HISTORY_SNAPSHOT: usize = 50;
@@ -15,15 +23,22 @@ const MAX_HISTORY_SNAPSHOT: usize = 50;
 struct PendingApprovalEntry {
     request: ApprovalRequest,
     responder: oneshot::Sender<ApprovalDecision>,
+    native: bool,
 }
 
 struct HudStateInner {
     sessions: HashMap<String, SessionView>,
     approvals: HashMap<String, PendingApprovalEntry>,
+    native_receipts: Vec<NativeReceipt>,
+    native_choices: HashMap<String, bool>,
     always_allow: HashSet<(String, String)>,
     history: Vec<ApprovalHistoryEntry>,
     ledger: UsageLedger,
     accounts: Vec<AccountQuotaView>,
+    account_monitor: AccountMonitor,
+    relay_readings: RelayReadings,
+    manual_relays: BTreeMap<String, ManualRelay>,
+    cursor_web_cookie: Option<String>,
     config: HudConfig,
     http_bridge_url: Option<String>,
     http_bridge_token: Option<String>,
@@ -40,6 +55,7 @@ pub struct HudStateManager {
     pipe_name: String,
     config_path: Option<PathBuf>,
     history_path: Option<PathBuf>,
+    account_refresh: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl HudStateManager {
@@ -67,10 +83,16 @@ impl HudStateManager {
             inner: Arc::new(Mutex::new(HudStateInner {
                 sessions: HashMap::new(),
                 approvals: HashMap::new(),
+                native_receipts: Vec::new(),
+                native_choices: HashMap::new(),
                 always_allow: HashSet::new(),
                 history,
                 ledger,
                 accounts: Vec::new(),
+                account_monitor: AccountMonitor::new(base_dir.map(|dir| dir.join("quota-history.json"))),
+                relay_readings: RelayReadings::default(),
+                manual_relays: BTreeMap::new(),
+                cursor_web_cookie: None,
                 config,
                 http_bridge_url: None,
                 http_bridge_token: None,
@@ -83,6 +105,7 @@ impl HudStateManager {
             pipe_name: pipe_name.into(),
             config_path,
             history_path,
+            account_refresh: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
@@ -121,6 +144,9 @@ impl HudStateManager {
             })
             .collect();
         approvals.sort_by_key(|a| a.created_at_ms);
+        let waiting_for_approval: HashSet<_> = approvals.iter().filter(|request| {
+            !matches!(request.interaction, ApprovalInteraction::Question { .. })
+        }).map(|request| request.session_id.as_str()).collect();
 
         let mut child_counts: HashMap<&str, usize> = HashMap::new();
         for s in guard.sessions.values() {
@@ -138,7 +164,11 @@ impl HudStateManager {
                     s.subagent_count = s.subagent_count.max(c);
                 }
                 if s.pending_approval_count > 0 {
-                    s.status = SessionStatus::WaitingApproval;
+                    s.status = if waiting_for_approval.contains(s.id.as_str()) {
+                        SessionStatus::WaitingApproval
+                    } else {
+                        SessionStatus::WaitingInput
+                    };
                 }
                 s
             })
@@ -186,18 +216,28 @@ impl HudStateManager {
             .cloned()
             .collect();
 
-        let usage = guard.ledger.summarize(guard.config.daily_budget_usd);
+        let usage = guard.ledger.summarize_with_relays(guard.config.daily_budget_usd, Some(&guard.relay_readings));
 
+        let mut config = guard.config.clone();
+        config.relay_settings.extend(
+            guard.manual_relays.iter().map(|(host, relay)| (host.clone(), relay.settings.clone())),
+        );
+        let mut account_analytics = guard.account_monitor.snapshot();
+        project_manual_relays(&mut account_analytics.relays, &guard.manual_relays);
         HudSnapshot {
             sessions,
             approvals,
-            config: guard.config.clone(),
+            native_receipts: guard.native_receipts.iter().rev().filter(|receipt| {
+                Utc::now().timestamp_millis() - receipt.decided_at_ms < 120_000
+            }).cloned().collect(),
+            config,
             hook_exe_path: self.hook_exe_path.clone(),
             pipe_name: self.pipe_name.clone(),
             history,
             rules,
             usage,
             accounts: guard.accounts.clone(),
+            account_analytics,
             http_bridge_url: guard.http_bridge_url.clone(),
             http_bridge_token: guard.http_bridge_token.clone(),
             rail_collapsed: guard.rail_collapsed,
@@ -276,10 +316,58 @@ impl HudStateManager {
         self.broadcast_locked(&guard);
     }
 
-    pub fn set_account_quotas(&self, accounts: Vec<AccountQuotaView>) {
+    pub(crate) async fn lock_account_refresh(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.account_refresh.lock().await
+    }
+
+    pub fn replace_manual_relays(&self, entries: BTreeMap<String, ManualRelay>) {
+        let mut inner = self.inner.lock().expect("HudStateInner mutex poisoned");
+        inner.manual_relays = entries;
+        self.broadcast_locked(&inner);
+    }
+
+    pub(crate) fn manual_relays(&self) -> BTreeMap<String, ManualRelay> {
+        self.inner.lock().expect("HudStateInner mutex poisoned").manual_relays.clone()
+    }
+
+    pub fn set_cursor_web_cookie(&self, cookie: Option<String>) -> bool {
+        let mut inner = self.inner.lock().expect("HudStateInner mutex poisoned");
+        if inner.cursor_web_cookie == cookie { return false; }
+        inner.cursor_web_cookie = cookie;
+        true
+    }
+
+    pub(crate) fn cursor_web_cookie(&self) -> Option<String> {
+        self.inner.lock().expect("HudStateInner mutex poisoned").cursor_web_cookie.clone()
+    }
+
+    pub(crate) fn set_service_incident(&self, agent: AgentKind, incident: Option<ServiceIncident>) {
         let mut guard = self.inner.lock().expect("HudStateInner mutex poisoned");
-        guard.accounts = accounts;
+        guard.account_monitor.set_incident(agent, incident);
         self.broadcast_locked(&guard);
+    }
+
+    pub(crate) fn expire_service_incident(&self, agent: AgentKind) {
+        let mut guard = self.inner.lock().expect("HudStateInner mutex poisoned");
+        if guard.account_monitor.expire_incident(agent) {
+            self.broadcast_locked(&guard);
+        }
+    }
+
+    pub(crate) fn set_account_quotas(&self, mut accounts: Vec<AccountQuotaView>, mut relays: RelayReadings) -> Vec<AccountQuotaView> {
+        let mut guard = self.inner.lock().expect("HudStateInner mutex poisoned");
+        let inner = &mut *guard;
+        inner.account_monitor.set_relays(std::mem::take(&mut relays.views));
+        inner.relay_readings = relays;
+        let notifications = inner.account_monitor.update(&mut accounts, &inner.accounts, &inner.ledger);
+        guard.accounts.clone_from(&accounts);
+        self.broadcast_locked(&guard);
+        if !guard.config.dnd {
+            for notification in notifications {
+                self.emit_notification(notification);
+            }
+        }
+        accounts
     }
 
     pub fn record_usage_delta(&self, delta: UsageDelta) -> bool {
@@ -297,6 +385,7 @@ impl HudStateManager {
             guard
                 .approvals
                 .values()
+                .filter(|e| matches!(e.request.interaction, ApprovalInteraction::Tool))
                 .min_by_key(|e| e.request.created_at_ms)
                 .map(|e| e.request.clone())
         };
@@ -366,7 +455,7 @@ impl HudStateManager {
 
     pub fn export_ledger_csv(&self) -> String {
         let guard = self.inner.lock().expect("HudStateInner mutex poisoned");
-        guard.ledger.export_csv()
+        guard.ledger.export_csv_with_relays(Some(&guard.relay_readings))
     }
 
     pub fn revoke_session_rule(&self, session_id: &str, tool_name: &str) -> HudSnapshot {
@@ -437,10 +526,11 @@ impl HudStateManager {
                 title_hint,
                 tool_name,
                 summary,
+                reply_preview,
                 status_hint,
                 source,
             } => {
-                self.handle_lifecycle_event(
+                self.handle_lifecycle_with_reply(
                     agent,
                     session_id,
                     &event_name,
@@ -451,6 +541,7 @@ impl HudStateManager {
                     summary,
                     status_hint,
                     source.unwrap_or(SessionSource::Hook),
+                    reply_preview,
                 );
                 IpcAction::Immediate(IpcResponse::Ack)
             }
@@ -480,374 +571,6 @@ impl HudStateManager {
                 IpcAction::AwaitApproval(rx)
             }
         }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn handle_lifecycle_event(
-        &self,
-        agent: AgentKind,
-        session_id: String,
-        event_name: &str,
-        cwd: Option<String>,
-        pid: Option<u32>,
-        title_hint: Option<String>,
-        tool_name: Option<String>,
-        summary: Option<String>,
-        status_hint: Option<SessionStatus>,
-        source: SessionSource,
-    ) {
-        let now = Utc::now().timestamp_millis();
-        let inferred_status = status_hint.unwrap_or_else(|| infer_status_from_event(event_name));
-        let activity = summary.unwrap_or_else(|| match tool_name.as_deref() {
-            Some(tool) => format!("{event_name}: {tool}"),
-            None => format!("事件: {event_name}"),
-        });
-
-        let mut pending_notify: Option<HudNotificationEvent> = None;
-        {
-            let mut guard = self.inner.lock().expect("HudStateInner mutex poisoned");
-            let has_pending = guard
-                .approvals
-                .values()
-                .any(|a| a.request.session_id == session_id);
-            let prev_status = guard.sessions.get(&session_id).map(|s| s.status);
-
-            let entry = guard
-                .sessions
-                .entry(session_id.clone())
-                .or_insert_with(|| {
-                    SessionView::new_base(
-                        session_id.clone(),
-                        agent,
-                        derive_title(agent, title_hint.as_deref(), cwd.as_deref()),
-                        cwd.clone(),
-                        pid,
-                        inferred_status,
-                        activity.clone(),
-                        source,
-                        now,
-                    )
-                });
-
-            if let Some(new_cwd) = cwd {
-                if !new_cwd.trim().is_empty() {
-                    entry.cwd = Some(new_cwd);
-                }
-            }
-            if let Some(new_pid) = pid {
-                entry.pid = Some(new_pid);
-            }
-            if title_hint.is_some() || entry.cwd.is_some() {
-                entry.title = derive_title(agent, title_hint.as_deref(), entry.cwd.as_deref());
-            }
-            entry.source = source;
-            entry.updated_at_ms = now;
-            entry.activity = activity.clone();
-            entry.status = if has_pending {
-                SessionStatus::WaitingApproval
-            } else {
-                inferred_status
-            };
-
-            if !has_pending
-                && matches!(
-                    prev_status,
-                    Some(SessionStatus::Running | SessionStatus::WaitingApproval)
-                )
-            {
-                if entry.status == SessionStatus::Done {
-                    pending_notify = Some(HudNotificationEvent {
-                        kind: NotifyKind::SessionDone,
-                        agent,
-                        title: format!("{} 任务完成", agent.label()),
-                        body: format!("{} · {}", entry.title, activity),
-                        high_risk: false,
-                    });
-                } else if entry.status == SessionStatus::Error {
-                    pending_notify = Some(HudNotificationEvent {
-                        kind: NotifyKind::SessionError,
-                        agent,
-                        title: format!("{} 执行异常", agent.label()),
-                        body: format!("{} · {}", entry.title, activity),
-                        high_risk: true,
-                    });
-                }
-            }
-
-            self.broadcast_locked(&guard);
-        }
-
-        if let Some(ev) = pending_notify {
-            self.emit_notification(ev);
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn submit_approval(
-        &self,
-        agent: AgentKind,
-        session_id: String,
-        cwd: Option<String>,
-        pid: Option<u32>,
-        title_hint: Option<String>,
-        tool_name: String,
-        summary: String,
-        raw_args: serde_json::Value,
-        timeout_secs: Option<u64>,
-        source: SessionSource,
-    ) -> oneshot::Receiver<ApprovalDecision> {
-        let now = Utc::now().timestamp_millis();
-        let (tx, rx) = oneshot::channel();
-        let (risk_level, risk_reason) = assess_risk(&tool_name, &summary, &raw_args);
-
-        let notify_ev: HudNotificationEvent;
-        let spawn_timeout: (String, u64);
-
-        {
-            let mut guard = self.inner.lock().expect("HudStateInner mutex poisoned");
-            let effective_timeout = timeout_secs
-                .unwrap_or(guard.config.approval_timeout_secs)
-                .clamp(5, 300);
-
-            let can_auto_approve = risk_level == RiskLevel::Normal
-                && (guard
-                    .always_allow
-                    .contains(&(session_id.clone(), tool_name.clone()))
-                    || guard
-                        .config
-                        .global_allow_tools
-                        .iter()
-                        .any(|t| t.eq_ignore_ascii_case(&tool_name))
-                    || guard.config.auto_approve_safe);
-
-            let auto_reason = if guard
-                .always_allow
-                .contains(&(session_id.clone(), tool_name.clone()))
-            {
-                Some("会话白名单自动放行")
-            } else if guard
-                .config
-                .global_allow_tools
-                .iter()
-                .any(|t| t.eq_ignore_ascii_case(&tool_name))
-            {
-                Some("全局工具白名单自动放行")
-            } else if guard.config.auto_approve_safe {
-                Some("安全模式自动放行普通操作")
-            } else {
-                None
-            };
-
-            let session_entry = guard
-                .sessions
-                .entry(session_id.clone())
-                .or_insert_with(|| {
-                    SessionView::new_base(
-                        session_id.clone(),
-                        agent,
-                        derive_title(agent, title_hint.as_deref(), cwd.as_deref()),
-                        cwd.clone(),
-                        pid,
-                        SessionStatus::Running,
-                        String::new(),
-                        source,
-                        now,
-                    )
-                });
-
-            if let Some(new_cwd) = cwd.clone() {
-                if !new_cwd.trim().is_empty() {
-                    session_entry.cwd = Some(new_cwd);
-                }
-            }
-            if let Some(new_pid) = pid {
-                session_entry.pid = Some(new_pid);
-            }
-            session_entry.title =
-                derive_title(agent, title_hint.as_deref(), session_entry.cwd.as_deref());
-            session_entry.source = source;
-            session_entry.updated_at_ms = now;
-
-            if can_auto_approve {
-                let reason_text = auto_reason.unwrap_or("规则自动放行").to_string();
-                session_entry.status = SessionStatus::Running;
-                session_entry.activity = format!("{reason_text}: {tool_name}");
-                let _ = tx.send(ApprovalDecision::AllowOnce);
-
-                self.push_history_locked(
-                    &mut guard,
-                    ApprovalHistoryEntry {
-                        id: Uuid::new_v4().to_string(),
-                        session_id,
-                        agent,
-                        tool_name,
-                        summary,
-                        outcome: ApprovalOutcome::AutoAllowedRule,
-                        reason: Some(reason_text),
-                        risk_level,
-                        decided_at_ms: now,
-                    },
-                );
-                self.broadcast_locked(&guard);
-                return rx;
-            }
-
-            let approval_id = Uuid::new_v4().to_string();
-            let expires_at_ms = now + (effective_timeout as i64) * 1000;
-            let request = ApprovalRequest {
-                id: approval_id.clone(),
-                session_id: session_id.clone(),
-                agent,
-                cwd: session_entry.cwd.clone(),
-                tool_name: tool_name.clone(),
-                summary: summary.clone(),
-                raw_args,
-                risk_level,
-                risk_reason: risk_reason.clone(),
-                created_at_ms: now,
-                expires_at_ms,
-            };
-
-            session_entry.status = SessionStatus::WaitingApproval;
-            session_entry.activity = if risk_level == RiskLevel::High {
-                format!("高危待审 {tool_name}: {summary}")
-            } else {
-                format!("等待审批 {tool_name}: {summary}")
-            };
-
-            let title_prefix = if risk_level == RiskLevel::High {
-                format!("{} 高危操作待审", agent.label())
-            } else {
-                format!("{} 请求权限审批", agent.label())
-            };
-            notify_ev = HudNotificationEvent {
-                kind: NotifyKind::ApprovalRequested,
-                agent,
-                title: title_prefix,
-                body: format!("[{tool_name}] {summary}"),
-                high_risk: risk_level == RiskLevel::High,
-            };
-
-            guard.approvals.insert(
-                approval_id.clone(),
-                PendingApprovalEntry {
-                    request,
-                    responder: tx,
-                },
-            );
-            self.broadcast_locked(&guard);
-            spawn_timeout = (approval_id, effective_timeout);
-        }
-
-        self.emit_notification(notify_ev);
-
-        let (approval_id, effective_timeout) = spawn_timeout;
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            let mgr = self.clone();
-            handle.spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_secs(effective_timeout)).await;
-                mgr.resolve_approval_internal(&approval_id, ApprovalDecision::Fallback, true);
-            });
-        }
-
-        rx
-    }
-
-    pub fn resolve_approval(&self, approval_id: &str, decision: ApprovalDecision) -> bool {
-        self.resolve_approval_internal(approval_id, decision, false)
-    }
-
-    fn resolve_approval_internal(
-        &self,
-        approval_id: &str,
-        decision: ApprovalDecision,
-        is_timeout: bool,
-    ) -> bool {
-        let mut guard = self.inner.lock().expect("HudStateInner mutex poisoned");
-        let Some(entry) = guard.approvals.remove(approval_id) else {
-            return false;
-        };
-
-        let session_id = entry.request.session_id.clone();
-        let tool_name = entry.request.tool_name.clone();
-        let now = Utc::now().timestamp_millis();
-
-        if matches!(decision, ApprovalDecision::AlwaysAllowSession) {
-            guard
-                .always_allow
-                .insert((session_id.clone(), tool_name.clone()));
-        }
-
-        let still_pending = guard
-            .approvals
-            .values()
-            .any(|a| a.request.session_id == session_id);
-
-        if let Some(session) = guard.sessions.get_mut(&session_id) {
-            session.updated_at_ms = now;
-            if still_pending {
-                session.status = SessionStatus::WaitingApproval;
-            } else {
-                match &decision {
-                    ApprovalDecision::AllowOnce => {
-                        session.status = SessionStatus::Running;
-                        session.activity = format!("已允许执行: {tool_name}");
-                    }
-                    ApprovalDecision::AlwaysAllowSession => {
-                        session.status = SessionStatus::Running;
-                        session.activity = format!("已设为本会话始终允许: {tool_name}");
-                    }
-                    ApprovalDecision::Deny { reason } => {
-                        session.status = SessionStatus::WaitingInput;
-                        session.activity = match reason {
-                            Some(r) if !r.trim().is_empty() => format!("已拒绝 {tool_name}: {r}"),
-                            _ => format!("已拒绝执行: {tool_name}"),
-                        };
-                    }
-                    ApprovalDecision::Fallback => {
-                        session.status = SessionStatus::WaitingInput;
-                        session.activity = if is_timeout {
-                            format!("审批超时，已回退原客户端: {tool_name}")
-                        } else {
-                            format!("已回退原客户端处理: {tool_name}")
-                        };
-                    }
-                }
-            }
-        }
-
-        let (outcome, hist_reason) = match &decision {
-            ApprovalDecision::AllowOnce => (ApprovalOutcome::AllowedOnce, None),
-            ApprovalDecision::AlwaysAllowSession => (ApprovalOutcome::AlwaysAllowed, None),
-            ApprovalDecision::Deny { reason } => (ApprovalOutcome::Denied, reason.clone()),
-            ApprovalDecision::Fallback => (
-                if is_timeout {
-                    ApprovalOutcome::TimedOutFallback
-                } else {
-                    ApprovalOutcome::ManualFallback
-                },
-                None,
-            ),
-        };
-
-        self.push_history_locked(
-            &mut guard,
-            ApprovalHistoryEntry {
-                id: entry.request.id.clone(),
-                session_id,
-                agent: entry.request.agent,
-                tool_name,
-                summary: entry.request.summary,
-                outcome,
-                reason: hist_reason,
-                risk_level: entry.request.risk_level,
-                decided_at_ms: now,
-            },
-        );
-
-        let _ = entry.responder.send(decision);
-        self.broadcast_locked(&guard);
-        true
     }
 
     #[allow(clippy::too_many_arguments)]

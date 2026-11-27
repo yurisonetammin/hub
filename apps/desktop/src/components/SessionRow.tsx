@@ -57,6 +57,7 @@ export function SessionRow({ session, onJump, indented = false }: Props) {
 
   return (
     <div
+      data-hud-session={session.id}
       className={`group rounded-xl border transition p-2.5 ${
         indented || isChild
           ? "ml-4 border-l-2 border-l-sky-500/45 border-slate-800/80 bg-slate-900/60 hover:border-slate-700 hover:bg-slate-900/85"

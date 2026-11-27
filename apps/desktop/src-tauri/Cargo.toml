@@ -1,0 +1,38 @@
+[package]
+name = "agent-hud"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "agent_hud_lib"
+crate-type = ["rlib"]
+test = false
+
+[[bin]]
+name = "agent-hud"
+path = "src/main.rs"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+hud-core.workspace = true
+hud-l10n.workspace = true
+hud-platform-win.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+tracing.workspace = true
+webview2-com = "0.39"
+windows = { version = "0.62", default-features = false }
+
+[lints]
+workspace = true

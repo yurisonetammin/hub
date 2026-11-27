@@ -1,0 +1,13 @@
+{
+  "name": "agent-hud-workspace",
+  "private": true,
+  "scripts": {
+    "dev:frontend": "npm --prefix apps/desktop run dev",
+    "build:frontend": "npm --prefix apps/desktop run build",
+    "typecheck": "npm --prefix apps/desktop run typecheck",
+    "build:rust": "cargo build --workspace",
+    "test:rust": "cargo test --workspace",
+    "ensure:dll": "powershell -ExecutionPolicy Bypass -File scripts/ensure-webview2-dll.ps1",
+    "dev": "powershell -ExecutionPolicy Bypass -File scripts/run-dev.ps1"
+  }
+}

@@ -1,0 +1,130 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type {
+  AgentKind,
+  ApprovalDecision,
+  DockSide,
+  E2eHookTestResult,
+  GlowMode,
+  HealthDiagnostics,
+  HookConfigStatus,
+  HudNotificationEvent,
+  HudSnapshot,
+  LanguagePref,
+  MonitorInfoView,
+  MotionLevel,
+  RailSnapMode,
+  SessionStatus,
+  ThemePreset,
+} from "./types";
+
+export const api = {
+  getSnapshot: () => invoke<HudSnapshot>("get_snapshot"),
+  refreshAccountQuotas: () => invoke<HudSnapshot>("refresh_account_quotas"),
+  resolveApproval: (approvalId: string, decision: ApprovalDecision) =>
+    invoke<boolean>("resolve_approval", { approvalId, decision }),
+  jumpToSession: (sessionId: string) =>
+    invoke<string>("jump_to_session_cmd", { sessionId }),
+  setDockSide: (side: DockSide) => invoke<HudSnapshot>("set_dock_side", { side }),
+  listMonitors: () => invoke<MonitorInfoView[]>("list_monitors"),
+  setMonitorIndex: (index: number) =>
+    invoke<HudSnapshot>("set_monitor_index", { index }),
+  nudgeRailY: (deltaYPx: number) =>
+    invoke<HudSnapshot>("nudge_rail_y", { deltaYPx }),
+  snapRailAnchor: (anchor: "top" | "middle" | "bottom") =>
+    invoke<HudSnapshot>("snap_rail_anchor", { anchor }),
+  setDrawerVisible: (visible: boolean) =>
+    invoke<void>("set_drawer_visible", { visible }),
+  setDrawerPinned: (pinned: boolean) =>
+    invoke<HudSnapshot>("set_drawer_pinned", { pinned }),
+  setHoverState: (target: "rail" | "drawer", hovered: boolean) =>
+    invoke<void>("set_hover_state", { target, hovered }),
+  toggleDnd: () => invoke<boolean>("toggle_dnd"),
+  updateHudSettings: (settings: {
+    sound_enabled?: boolean;
+    toast_enabled?: boolean;
+    auto_approve_safe?: boolean;
+    hide_on_fullscreen?: boolean;
+    daily_budget_usd?: number;
+    wsl_scan_enabled?: boolean;
+  }) =>
+    invoke<HudSnapshot>("update_hud_settings", {
+      soundEnabled: settings.sound_enabled,
+      toastEnabled: settings.toast_enabled,
+      autoApproveSafe: settings.auto_approve_safe,
+      hideOnFullscreen: settings.hide_on_fullscreen,
+      dailyBudgetUsd: settings.daily_budget_usd,
+      wslScanEnabled: settings.wsl_scan_enabled,
+    }),
+  updateAppearance: (settings: {
+    theme?: ThemePreset;
+    surface_opacity?: number;
+    motion_level?: MotionLevel;
+    glow_mode?: GlowMode;
+    glow_warn_pct?: number;
+    glow_danger_pct?: number;
+    rail_auto_hide?: boolean;
+    rail_snap_mode?: RailSnapMode;
+  }) =>
+    invoke<HudSnapshot>("update_appearance", {
+      theme: settings.theme,
+      surfaceOpacity: settings.surface_opacity,
+      motionLevel: settings.motion_level,
+      glowMode: settings.glow_mode,
+      glowWarnPct: settings.glow_warn_pct,
+      glowDangerPct: settings.glow_danger_pct,
+      railAutoHide: settings.rail_auto_hide,
+      railSnapMode: settings.rail_snap_mode,
+    }),
+  updateHotkeys: (settings: {
+    hotkeys_enabled?: boolean;
+    hotkey_toggle_drawer?: string;
+    hotkey_approve_top?: string;
+    hotkey_deny_top?: string;
+    hotkey_toggle_dock?: string;
+  }) =>
+    invoke<HudSnapshot>("update_hotkeys", {
+      hotkeysEnabled: settings.hotkeys_enabled,
+      hotkeyToggleDrawer: settings.hotkey_toggle_drawer,
+      hotkeyApproveTop: settings.hotkey_approve_top,
+      hotkeyDenyTop: settings.hotkey_deny_top,
+      hotkeyToggleDock: settings.hotkey_toggle_dock,
+    }),
+  setLanguage: (language: LanguagePref) =>
+    invoke<HudSnapshot>("set_language", { language }),
+  getAutostartStatus: () => invoke<boolean>("get_autostart_status"),
+  setAutostart: (enabled: boolean) =>
+    invoke<boolean>("set_autostart", { enabled }),
+  revokeSessionRule: (sessionId: string, toolName: string) =>
+    invoke<HudSnapshot>("revoke_session_rule", { sessionId, toolName }),
+  addGlobalAllowTool: (toolName: string) =>
+    invoke<HudSnapshot>("add_global_allow_tool", { toolName }),
+  removeGlobalAllowTool: (toolName: string) =>
+    invoke<HudSnapshot>("remove_global_allow_tool", { toolName }),
+  clearHistory: () => invoke<HudSnapshot>("clear_history"),
+  simulateUsageRecord: (agent: AgentKind) =>
+    invoke<HudSnapshot>("simulate_usage_record", { agent }),
+  exportLedgerCsv: () => invoke<string>("export_ledger_csv"),
+  clearLedger: () => invoke<HudSnapshot>("clear_ledger"),
+  simulateApproval: (agent: AgentKind, highRisk = false) =>
+    invoke<void>("simulate_approval", { agent, highRisk }),
+  simulateSessionEvent: (agent: AgentKind, status: SessionStatus) =>
+    invoke<void>("simulate_session_event", { agent, status }),
+  getHookConfigs: () => invoke<HookConfigStatus[]>("get_hook_configs"),
+  installHookConfig: (agent: AgentKind) =>
+    invoke<HookConfigStatus>("install_hook_config", { agent }),
+  uninstallHookConfig: (agent: AgentKind) =>
+    invoke<HookConfigStatus>("uninstall_hook_config", { agent }),
+  getHealthDiagnostics: () =>
+    invoke<HealthDiagnostics>("get_health_diagnostics"),
+  runE2eHookTest: (agent: AgentKind) =>
+    invoke<E2eHookTestResult>("run_e2e_hook_test", { agent }),
+  testToastNotification: () => invoke<void>("test_toast_notification"),
+  repositionWindows: () => invoke<void>("reposition_windows"),
+  subscribeSnapshot: (cb: (snap: HudSnapshot) => void) =>
+    listen<HudSnapshot>("hud://snapshot", (event) => cb(event.payload)),
+  subscribeNotify: (cb: (ev: HudNotificationEvent) => void) =>
+    listen<HudNotificationEvent>("hud://notify", (event) => cb(event.payload)),
+  subscribeToast: (cb: (msg: string) => void) =>
+    listen<string>("hud://toast", (event) => cb(event.payload)),
+};

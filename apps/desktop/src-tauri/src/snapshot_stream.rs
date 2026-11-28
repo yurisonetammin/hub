@@ -15,7 +15,7 @@ pub fn spawn_forwarder(
     position_windows: PositionFn,
     is_fullscreen_busy: fn() -> bool,
 ) {
-    tokio::task::spawn(forward_loop(app_handle, manager, rx, position_windows, is_fullscreen_busy));
+    tauri::async_runtime::spawn(forward_loop(app_handle, manager, rx, position_windows, is_fullscreen_busy));
 }
 
 async fn forward_loop(

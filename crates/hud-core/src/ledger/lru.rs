@@ -18,7 +18,7 @@ impl<V: Clone> LruCache<V> {
         let index = self.entries.iter().position(|(k, _)| k == key)?;
         let entry = self.entries.remove(index);
         self.entries.push(entry);
-        self.entries.last().and_then(|(_, v)| Some(v.clone()))
+        self.entries.last().map(|(_, v)| v.clone())
     }
 
     /// Inserts (or replaces) a value, evicting the least-recently-used entry.

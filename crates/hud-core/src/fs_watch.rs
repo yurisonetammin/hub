@@ -182,15 +182,6 @@ pub use paths::{canonical_key, dedup_roots, owning_root, stat_differs};
 pub(crate) use roots::opencode_data_roots;
 pub use roots::watch_roots;
 
-/// Lists the top-level directories the session scanners read, for watch registration.
-///
-/// Reuses the scanners' own public discovery helpers where available
-/// (`claude::discover_config_dirs`, `codex::providers::discover_codex_homes`,
-/// `antigravity::gemini_roots`) and otherwise mirrors the roots grep'd from the
-/// scanners. Only existing directories are returned; nested duplicates are dropped;
-/// whole home directories are never watched.
-
-
 fn handle_notify_result(
     result: Result<Event, notify::Error>,
     acc: &ChangeAccumulator,

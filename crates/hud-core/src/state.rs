@@ -247,7 +247,7 @@ impl HudStateManager {
                     .filter(|s| s.source != SessionSource::Process)
                     .cloned()
                     .collect();
-                list.sort_by(|a, b| b.updated_at_ms.cmp(&a.updated_at_ms));
+                list.sort_by_key(|a| std::cmp::Reverse(a.updated_at_ms));
                 list.truncate(120);
                 list
             };

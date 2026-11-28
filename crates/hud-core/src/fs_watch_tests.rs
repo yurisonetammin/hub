@@ -188,7 +188,7 @@ fn watch_roots_lists_existing_scanner_dirs_without_watching_home() {
         assert!(r.is_dir(), "root {r:?} must exist");
     }
     assert!(
-        !canon.iter().any(|r| *r == home_path),
+        !canon.contains(&home_path),
         "the whole home dir must never be watched"
     );
 }

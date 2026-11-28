@@ -400,7 +400,7 @@ mod tests {
             ),
         )
         .unwrap();
-        let mut ledger = UsageLedger::load(Some(dir.path().join("ledger.sqlite")));
+        let ledger = UsageLedger::load(Some(dir.path().join("ledger.sqlite")));
         assert_eq!(ledger.summarize(10.0).last_30d_tokens, 1_100);
         assert!(jsonl.with_extension("jsonl.imported").exists());
         // Second load: import marker prevents duplicates.

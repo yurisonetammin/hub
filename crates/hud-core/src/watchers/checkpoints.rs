@@ -108,7 +108,7 @@ pub(super) fn stale_active_files(tracker: &TrackerState, max: usize) -> Vec<Path
                 && now_ms.saturating_sub(cursor.modified_ms) <= LOOK_ACTIVE_WINDOW_MS
         })
         .collect();
-    recent.sort_by(|a, b| b.1.modified_ms.cmp(&a.1.modified_ms));
+    recent.sort_by_key(|a| std::cmp::Reverse(a.1.modified_ms));
     recent.truncate(max);
 
     let mut changed = Vec::new();

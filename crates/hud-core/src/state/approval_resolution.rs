@@ -109,7 +109,7 @@ impl HudStateManager {
             || !delivered_to_owner
             || !matches!(entry.request.interaction, ApprovalInteraction::Tool)
         {
-            self.broadcast_locked(&guard);
+            self.broadcast_locked(&mut guard);
             return delivered_to_owner;
         }
         let (outcome, hist_reason) = match &decision {
@@ -142,7 +142,7 @@ impl HudStateManager {
             },
         );
 
-        self.broadcast_locked(&guard);
+        self.broadcast_locked(&mut guard);
         true
     }
 
@@ -169,7 +169,7 @@ impl HudStateManager {
                 session.status = SessionStatus::WaitingInput;
             }
         }
-        self.broadcast_locked(&guard);
+        self.broadcast_locked(&mut guard);
     }
 
     pub fn take_native_choice(&self, approval_id: &str) -> Option<bool> {
@@ -211,6 +211,6 @@ impl HudStateManager {
                 session.updated_at_ms = now;
             }
         }
-        self.broadcast_locked(&guard);
+        self.broadcast_locked(&mut guard);
     }
 }

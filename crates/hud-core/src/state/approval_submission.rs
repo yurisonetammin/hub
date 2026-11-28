@@ -191,7 +191,7 @@ impl HudStateManager {
                         decided_at_ms: now,
                     },
                 );
-                self.broadcast_locked(&guard);
+                self.broadcast_locked(&mut guard);
                 return rx;
             }
 
@@ -243,7 +243,7 @@ impl HudStateManager {
                     native,
                 },
             );
-            self.broadcast_locked(&guard);
+            self.broadcast_locked(&mut guard);
             spawn_timeout = (approval_id, effective_timeout);
         }
 

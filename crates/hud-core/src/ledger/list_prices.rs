@@ -51,7 +51,7 @@ pub(super) fn observed_call_price(record: &UsageRecord) -> Option<f64> {
     let raw = raw.strip_suffix("[1m]").unwrap_or(&raw);
     let name = catalog.aliases.get(raw).map_or(raw, String::as_str);
     let model = catalog.models.get(name).or_else(|| {
-        let name = without_date(name)?;
+        let name = strip_date_suffix(name)?;
         catalog
             .models
             .get(catalog.aliases.get(name).map_or(name, String::as_str))
@@ -75,7 +75,8 @@ pub(super) fn observed_call_price(record: &UsageRecord) -> Option<f64> {
     Some(amount / PICOS_PER_DOLLAR)
 }
 
-fn without_date(model: &str) -> Option<&str> {
+/// Strips a `-YYYYMMDD` or `-YYYY-MM-DD` suffix from a normalized model name.
+pub(crate) fn strip_date_suffix(model: &str) -> Option<&str> {
     let compact = model.len().checked_sub(9).and_then(|start| {
         let tail = model.get(start..)?.strip_prefix('-')?;
         tail.bytes()

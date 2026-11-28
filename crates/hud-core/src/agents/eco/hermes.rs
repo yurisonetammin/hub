@@ -153,7 +153,7 @@ pub(crate) fn scan_state_db(
                 (in_t.max(prev.0), out_t.max(prev.1), 0, cr_t.max(prev.3), cw_t.max(prev.4)),
             );
             let stable = format!("tot-{}", in_t + out_t + cr_t + cw_t);
-            out.usages.push(UsageDelta {
+            out.usages.push(UsageDelta { tools: Vec::new(),
                 event_key: make_event_key(AgentKind::Hermes, &session_id, Some(&stable), &raw_id, 1),
                 timestamp_ms: updated_ms, agent: AgentKind::Hermes, session_id: session_id.clone(),
                 project: project_from_cwd(AgentKind::Hermes, cwd.as_deref()), model: model.clone(),

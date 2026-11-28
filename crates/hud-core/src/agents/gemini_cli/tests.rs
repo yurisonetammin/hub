@@ -74,6 +74,8 @@ fn gemini_cli_parses_chat_json_tokens_tools_and_dedupes_incremental_growth() {
     assert_eq!(u1.output_tokens, 450);
     assert_eq!(u1.cache_read_tokens, 1200);
     assert_eq!(u1.reasoning_tokens, 300);
+    // Tool names from the message's toolCalls ride on the emitted delta
+    assert_eq!(u1.tools, vec!["read_file".to_string()]);
 
     // Grow file with a second turn; g-1 must NOT be emitted twice!
     let updated = json!({
@@ -115,6 +117,8 @@ fn gemini_cli_parses_chat_json_tokens_tools_and_dedupes_incremental_growth() {
     assert_eq!(out2.usages[0].event_key, "gemini_cli:gem-sess-001:g-2");
     assert_eq!(out2.usages[0].input_tokens, 500);
     assert_eq!(out2.usages[0].reasoning_tokens, 40);
+    // g-2 has no toolCalls, so its delta carries no tool names
+    assert!(out2.usages[0].tools.is_empty());
 }
 
 #[test]

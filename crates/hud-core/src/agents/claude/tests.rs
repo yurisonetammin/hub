@@ -2,7 +2,7 @@ use super::account::{build_account_quota, parse_rate_limits_windows, read_cached
 use super::registry_file::{entrypoint_to_surface, scan_registry, LiveProcessStatus};
 use super::routes::{classify_base_url, detect_route, RouteKind};
 use super::scan_config_dir;
-use crate::agents::types::{QuotaStatus, TrackerState};
+use crate::agents::types::{QuotaStatus, TrackerState, UsageMark};
 use crate::protocol::{AgentKind, SessionStatus};
 use serde_json::json;
 use std::fs;
@@ -167,6 +167,14 @@ fn transcript_parses_five_tokens_subagents_compaction_tools_and_dedupes_blocks()
             }
         })
         .to_string(),
+        // tool_result rows also appear as type "user" but must not emit prompt marks
+        json!({
+            "type": "user",
+            "sessionId": sid,
+            "timestamp": "2026-11-26T10:00:06.000Z",
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu_prev", "content": "ok"}]}
+        })
+        .to_string(),
     ];
     fs::write(&main_log, lines.join("\n") + "\n").unwrap();
 
@@ -219,6 +227,21 @@ fn transcript_parses_five_tokens_subagents_compaction_tools_and_dedupes_blocks()
     assert_eq!(msg1_usages.iter().map(|u| u.cache_read_tokens).sum::<u64>(), 500);
     assert_eq!(msg1_usages.iter().map(|u| u.cache_write_tokens).sum::<u64>(), 100);
     assert!(msg1_usages.iter().all(|u| u.is_local_free && u.model_provider.as_deref() == Some("ollama")));
+
+    // Tool names observed on the API call: first block called Read, final block is text-only
+    assert_eq!(msg1_usages[0].tools, vec!["Read".to_string()]);
+    assert!(msg1_usages[1].tools.is_empty());
+
+    // Turn marks: one prompt (real user text) + one compaction, main session only.
+    // tool_result rows and the subagent transcript must not emit marks.
+    assert_eq!(out.marks.len(), 2);
+    let prompt = out.marks.iter().find(|m| m.kind == UsageMark::PROMPT).unwrap();
+    assert_eq!(prompt.agent, AgentKind::ClaudeCode);
+    assert_eq!(prompt.session_id, sid);
+    assert_eq!(prompt.at_ms, 1_795_687_200_000); // 2026-11-26T10:00:00Z
+    let compaction = out.marks.iter().find(|m| m.kind == UsageMark::COMPACTION).unwrap();
+    assert_eq!(compaction.session_id, sid);
+    assert_eq!(compaction.at_ms, 1_795_687_202_000); // 2026-11-26T10:00:02Z
 
     // Subagent used requestId fallback key
     assert!(out

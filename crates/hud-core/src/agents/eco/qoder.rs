@@ -181,7 +181,7 @@ pub(crate) fn scan_transcript_file(
                     if raw_in + out_t + cache_r + cache_w > 0 {
                         let stable = msg["id"].as_str().or_else(|| v["uuid"].as_str());
                         let event_key = make_event_key(spec.agent, &stem, stable, &stem, line_no);
-                        out.usages.push(UsageDelta {
+                        out.usages.push(UsageDelta { tools: Vec::new(),
                             event_key, timestamp_ms: last_ts, agent: spec.agent,
                             session_id: stem.clone(),
                             project: project_from_cwd(spec.agent, meta.cwd.as_deref()),

@@ -203,7 +203,7 @@ pub(crate) fn scan_session_file(
                         let event_key = make_event_key(
                             AgentKind::DeepSeek, &sid, stable.as_deref(), &stem, line_no,
                         );
-                        out.usages.push(UsageDelta {
+                        out.usages.push(UsageDelta { tools: Vec::new(),
                             event_key, timestamp_ms: at_ms, agent: AgentKind::DeepSeek,
                             session_id: sid.clone(),
                             project: project_from_cwd(AgentKind::DeepSeek, meta.cwd.as_deref()),

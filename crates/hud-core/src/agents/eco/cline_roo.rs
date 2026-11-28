@@ -80,7 +80,7 @@ fn push_usage(
         return;
     }
     let is_local_free = provider.as_deref().is_some_and(is_local_provider_url);
-    out.usages.push(UsageDelta {
+    out.usages.push(UsageDelta { tools: Vec::new(),
         event_key, timestamp_ms: at, agent: kind, session_id: session_id.to_string(),
         project: project_from_cwd(kind, cwd), model, input_tokens: input, output_tokens: output,
         reasoning_tokens: reasoning, cache_read_tokens: read, cache_write_tokens: write,

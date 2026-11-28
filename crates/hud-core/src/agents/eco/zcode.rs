@@ -137,7 +137,7 @@ pub(crate) fn scan_zcode_db(db_path: &Path, tracker: &mut TrackerState, out: &mu
             let event_key = make_event_key(
                 AgentKind::ZCode, &sid, call_id.as_deref(), "zcode", rowid.max(0) as u64,
             );
-            out.usages.push(UsageDelta {
+            out.usages.push(UsageDelta { tools: Vec::new(),
                 event_key, timestamp_ms: at_ms, agent: AgentKind::ZCode,
                 session_id: sid.clone(),
                 project: project_from_cwd(AgentKind::ZCode, cwd.as_deref()),

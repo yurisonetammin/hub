@@ -161,7 +161,7 @@ pub(crate) fn scan_transcript_file(
                 let stable = str_nonempty(&m["responseId"])
                     .map(|r| format!("resp:{r}"))
                     .or_else(|| str_nonempty(&v["id"]).map(|id| format!("entry:{id}")));
-                out.usages.push(UsageDelta {
+                out.usages.push(UsageDelta { tools: Vec::new(),
                     event_key: make_event_key(
                         AgentKind::OpenClaw,
                         &session_id,

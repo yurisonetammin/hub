@@ -201,6 +201,11 @@ export interface HudConfig {
   clipboard_watch: boolean;
   language: LanguagePref;
   relay_settings?: Record<string, RelaySettings>;
+  price_region?: PriceRegion;
+  fx_cny_per_usd?: number;
+  custom_prices?: Record<string, CustomPrice>;
+  relay_multipliers?: Record<string, number>;
+  ledger_retention_days?: number;
 }
 
 export interface SessionView {
@@ -235,37 +240,6 @@ export interface HudNotificationEvent {
   high_risk: boolean;
 }
 
-export interface DailyUsageBucket {
-  date: string;
-  total_tokens: number;
-  input_tokens: number;
-  output_tokens: number;
-  cache_tokens: number;
-  cost_usd: number;
-}
-
-export interface UsageBreakdownItem {
-  key: string;
-  total_tokens: number;
-  cost_usd: number;
-  events_count: number;
-}
-
-export interface UsageSummary {
-  today_tokens: number;
-  today_cost_usd: number;
-  last_5h_tokens: number;
-  last_5h_cost_usd: number;
-  last_30d_tokens: number;
-  last_30d_cost_usd: number;
-  daily_budget_usd: number;
-  budget_ratio: number;
-  daily: DailyUsageBucket[];
-  by_agent: UsageBreakdownItem[];
-  by_model: UsageBreakdownItem[];
-  by_project: UsageBreakdownItem[];
-}
-
 export interface MonitorInfoView {
   index: number;
   name: string;
@@ -278,6 +252,7 @@ export interface MonitorInfoView {
 }
 
 export interface HudSnapshot {
+  generated_at_ms?: number;
   sessions: SessionView[];
   approvals: ApprovalRequest[];
   native_receipts?: NativeReceipt[];
@@ -328,3 +303,29 @@ export interface E2eHookTestResult {
   elapsed_ms: number;
   passed: boolean;
 }
+
+import type { CustomPrice, PriceRegion, UsageSummary } from "./ledgerTypes";
+
+export type {
+  CustomPrice,
+  HeatmapDay,
+  HeatmapResponse,
+  LedgerRange,
+  ModelUsageStat,
+  PriceCurrency,
+  PriceListEntry,
+  PriceListResponse,
+  PriceOrigin,
+  PriceRegion,
+  RelayPriceInfo,
+  SessionUsageDetail,
+  SessionUsageRef,
+  StatisticsBucket,
+  StatisticsQuery,
+  StatisticsResponse,
+  StatisticsTotals,
+  TokenBreakdown,
+  TurnCall,
+  TurnInfo,
+} from "./ledgerTypes";
+export type { DailyUsageBucket, UsageBreakdownItem, UsageSummary } from "./ledgerTypes";

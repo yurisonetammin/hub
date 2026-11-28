@@ -245,7 +245,7 @@ fn build_usage_delta(
             .default_model
             .to_string()
     });
-    Some(UsageDelta {
+    Some(UsageDelta { tools: Vec::new(),
         event_key,
         timestamp_ms: at_ms,
         agent: AgentKind::Antigravity,

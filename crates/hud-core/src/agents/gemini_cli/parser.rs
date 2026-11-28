@@ -115,12 +115,16 @@ pub fn parse_chat_value(
                     latest_model = Some(m.to_string());
                 }
 
+                let mut call_tools: Vec<String> = Vec::new();
                 if let Some(calls) = msg["toolCalls"].as_array() {
                     for call in calls {
                         let tool_name = call["name"]
                             .as_str()
                             .or_else(|| call["displayName"].as_str())
                             .unwrap_or("tool");
+                        if !call_tools.contains(&tool_name.to_string()) {
+                            call_tools.push(tool_name.to_string());
+                        }
                         let call_status = call["status"].as_str().unwrap_or("");
                         match call_status {
                             "awaiting_approval" | "confirming" => {
@@ -172,7 +176,7 @@ pub fn parse_chat_value(
                             let model = latest_model
                                 .clone()
                                 .unwrap_or_else(|| "gemini-2.5-pro".to_string());
-                            out.usages.push(UsageDelta {
+                            out.usages.push(UsageDelta { tools: call_tools.clone(),
                                 event_key,
                                 timestamp_ms: msg_ts.unwrap_or(updated_ms),
                                 agent: AgentKind::GeminiCli,

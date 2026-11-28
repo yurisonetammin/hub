@@ -176,7 +176,7 @@ pub(crate) fn scan_kimi_file(path: &Path, tracker: &mut TrackerState, out: &mut 
                             .or_else(|| meta.model.clone())
                             .unwrap_or_else(|| "kimi-k2".into());
                         let event_key = make_event_key(AgentKind::Kimi, &sid, None, &sid, line_no);
-                        out.usages.push(UsageDelta {
+                        out.usages.push(UsageDelta { tools: Vec::new(),
                             event_key, timestamp_ms: at, agent: AgentKind::Kimi,
                             session_id: sid.clone(),
                             project: project_from_cwd(AgentKind::Kimi, meta.cwd.as_deref()),
@@ -202,7 +202,7 @@ pub(crate) fn scan_kimi_file(path: &Path, tracker: &mut TrackerState, out: &mut 
             if inp + out_t + read + write > 0 {
                 let stable = p["message_id"].as_str();
                 let event_key = make_event_key(AgentKind::Kimi, &sid, stable, &sid, line_no);
-                out.usages.push(UsageDelta {
+                out.usages.push(UsageDelta { tools: Vec::new(),
                     event_key, timestamp_ms: at, agent: AgentKind::Kimi, session_id: sid.clone(),
                     project: project_from_cwd(AgentKind::Kimi, meta.cwd.as_deref()),
                     model: meta.model.clone().unwrap_or_else(|| "kimi-k2".into()),

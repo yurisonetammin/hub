@@ -1,3 +1,4 @@
+pub use super::usage_delta::{ScanOutput, UsageDelta, UsageMark};
 use crate::protocol::{AgentKind, SessionSource, SessionStatus, SessionView};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -104,7 +105,8 @@ pub struct FileCursor {
 }
 
 /// Cached per-session metadata persisted across incremental scans.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SessionMeta {
     pub cwd: Option<String>,
     pub title: Option<String>,
@@ -263,44 +265,5 @@ impl SessionDelta {
         existing.activity = self.activity;
         existing.status = effective_status;
         changed
-    }
-}
-
-/// Token usage record emitted by an agent scanner.
-///
-/// Convention: `output_tokens` and `reasoning_tokens` are additive (if an upstream
-/// API reports total output including reasoning, subtract reasoning from `output_tokens`
-/// before emitting `UsageDelta`). `is_local_free = true` zeroes cost estimation.
-#[derive(Debug, Clone)]
-pub struct UsageDelta {
-    pub event_key: String,
-    pub timestamp_ms: i64,
-    pub agent: AgentKind,
-    pub session_id: String,
-    pub project: String,
-    pub model: String,
-    pub input_tokens: u64,
-    pub output_tokens: u64,
-    pub reasoning_tokens: u64,
-    pub cache_read_tokens: u64,
-    pub cache_write_tokens: u64,
-    pub model_provider: Option<String>,
-    pub is_local_free: bool,
-    pub duration_ms: Option<u64>,
-    pub context_window: Option<u64>,
-    pub compacted: bool,
-}
-
-/// Combined output returned by each agent module's `scan` function.
-#[derive(Debug, Default)]
-pub struct ScanOutput {
-    pub sessions: Vec<SessionDelta>,
-    pub usages: Vec<UsageDelta>,
-}
-
-impl ScanOutput {
-    pub fn extend(&mut self, other: ScanOutput) {
-        self.sessions.extend(other.sessions);
-        self.usages.extend(other.usages);
     }
 }

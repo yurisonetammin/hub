@@ -3,6 +3,14 @@ import { listen } from "@tauri-apps/api/event";
 import type {
   AgentKind,
   ApprovalDecision,
+  CustomPrice,
+  HeatmapResponse,
+  PriceListResponse,
+  PriceRegion,
+  SessionUsageDetail,
+  SessionUsageRef,
+  StatisticsQuery,
+  StatisticsResponse,
   DockSide,
   E2eHookTestResult,
   GlowMode,
@@ -117,6 +125,32 @@ export const api = {
     invoke<HudSnapshot>("simulate_usage_record", { agent }),
   exportLedgerCsv: () => invoke<string>("export_ledger_csv"),
   clearLedger: () => invoke<HudSnapshot>("clear_ledger"),
+  // Ledger analytics (SQLite-backed)
+  ledgerStatistics: (query: StatisticsQuery = {}) =>
+    invoke<StatisticsResponse>("ledger_statistics", { query }),
+  ledgerSessionUsage: (limit = 60) =>
+    invoke<SessionUsageRef[]>("ledger_session_usage", { limit }),
+  ledgerSessionDetail: (agent: AgentKind, sessionId: string) =>
+    invoke<SessionUsageDetail | null>("ledger_session_detail", {
+      agent,
+      sessionId,
+    }),
+  ledgerHeatmap: () => invoke<HeatmapResponse>("ledger_heatmap"),
+  ledgerPriceList: () => invoke<PriceListResponse>("ledger_price_list"),
+  setLedgerPricing: (settings: {
+    custom_prices?: Record<string, CustomPrice>;
+    relay_multipliers?: Record<string, number>;
+    price_region?: PriceRegion;
+    fx_cny_per_usd?: number;
+    ledger_retention_days?: number;
+  }) =>
+    invoke<HudSnapshot>("set_ledger_pricing", {
+      customPrices: settings.custom_prices,
+      relayMultipliers: settings.relay_multipliers,
+      priceRegion: settings.price_region,
+      fxCnyPerUsd: settings.fx_cny_per_usd,
+      ledgerRetentionDays: settings.ledger_retention_days,
+    }),
   simulateApproval: (agent: AgentKind, highRisk = false) =>
     invoke<void>("simulate_approval", { agent, highRisk }),
   simulateSessionEvent: (agent: AgentKind, status: SessionStatus) =>
@@ -134,6 +168,9 @@ export const api = {
   repositionWindows: () => invoke<void>("reposition_windows"),
   subscribeSnapshot: (cb: (snap: HudSnapshot) => void) =>
     listen<HudSnapshot>("hud://snapshot", (event) => cb(event.payload)),
+  /** Quiet-round heartbeat: fires instead of hud://snapshot when no facts changed. */
+  subscribeClock: (cb: (generatedAtMs: number) => void) =>
+    listen<number>("hud://clock", (event) => cb(event.payload)),
   subscribeNotify: (cb: (ev: HudNotificationEvent) => void) =>
     listen<HudNotificationEvent>("hud://notify", (event) => cb(event.payload)),
   subscribeToast: (cb: (msg: string) => void) =>

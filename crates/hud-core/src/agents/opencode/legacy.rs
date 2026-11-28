@@ -139,7 +139,7 @@ fn parse_legacy_message(
     let cache_read = num(&msg.tokens["cache"]["read"]);
     let cache_write = num(&msg.tokens["cache"]["write"]);
 
-    let usage = (input + output + reasoning + cache_read + cache_write > 0).then(|| UsageDelta {
+    let usage = (input + output + reasoning + cache_read + cache_write > 0).then(|| UsageDelta { tools: Vec::new(),
         event_key: make_event_key(AgentKind::OpenCode, &session_id, Some(&msg.id), "opencode", 0),
         timestamp_ms: at_ms,
         agent: AgentKind::OpenCode,

@@ -240,7 +240,7 @@ fn emit_usage(
     let stable = str_nonempty(&call["responseId"])
         .map(|r| format!("resp:{r}"))
         .or_else(|| str_nonempty(&entry["id"]).map(|id| format!("entry:{id}")));
-    Some(UsageDelta {
+    Some(UsageDelta { tools: Vec::new(),
         event_key: make_event_key(agent, session_id, stable.as_deref(), stem, line_no),
         timestamp_ms: at,
         agent,

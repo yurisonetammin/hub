@@ -6,10 +6,12 @@ use super::transcript::{
 };
 use super::usage::{meter_token_count, CallTiming, MeterContext};
 use crate::agents::common::{file_mtime_ms, parse_rfc3339_ms};
-use crate::agents::types::{ScanOutput, SessionDelta, TrackerState};
+use crate::agents::types::{ScanOutput, SessionDelta, TrackerState, UsageMark};
+
+mod support;
+use support::{attach_subagent_counts, is_usage_limit_error};
 use crate::protocol::{AgentKind, SessionSource, SessionStatus};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 const SCAN_MAX_DAYS: usize = 14;
@@ -81,6 +83,10 @@ pub fn scan_rollout_file(
     let mut open_tools: Vec<(Option<String>, String)> = Vec::new();
     let mut saw_meaningful = false;
 
+    let mut emit_marks = support::marks_enabled(tracker, &session_id, is_internal);
+    let pend_kv = support::pending_tools_key(&file_key);
+    let mut pending_tools = support::load_pending_tools(tracker, &pend_kv);
+
     for (line_no, _offset, raw) in lines {
         let Ok(val) = serde_json::from_str::<Value>(&raw) else {
             continue;
@@ -121,6 +127,9 @@ pub fn scan_rollout_file(
             if parsed.parent_session_id.is_some() {
                 meta.parent_session_id = parsed.parent_session_id;
             }
+            if parsed.is_subagent || meta.parent_session_id.is_some() {
+                emit_marks = false;
+            }
             if meta.title.is_none() {
                 if let Some(agent_name) = parsed.agent_name {
                     meta.title = Some(agent_name);
@@ -139,6 +148,11 @@ pub fn scan_rollout_file(
             let meta = tracker.session_meta.entry(session_id.clone()).or_default();
             meta.compacted = true;
             activity = "上下文已压缩 (compacted)".to_string();
+            if emit_marks {
+                if let Some(ts) = val["timestamp"].as_str().and_then(parse_rfc3339_ms) {
+                    output.marks.push(UsageMark::compaction(AgentKind::Codex, session_id.clone(), ts));
+                }
+            }
             saw_meaningful = true;
             continue;
         }
@@ -175,7 +189,8 @@ pub fn scan_rollout_file(
                             SessionStatus::Running
                         };
                         activity = format!("调用工具: {name}");
-                        open_tools.push((call_id, name));
+                        open_tools.push((call_id, name.clone()));
+                        pending_tools.push(name);
                     }
                     ToolEvent::End { call_id } => {
                         if let Some(cid) = call_id {
@@ -213,7 +228,17 @@ pub fn scan_rollout_file(
                 if outcome.duration_ms.is_some() {
                     meta.last_duration_ms = outcome.duration_ms;
                 }
-                if let Some(delta) = outcome.usage {
+                if let Some(mut delta) = outcome.usage {
+                    if !pending_tools.is_empty() {
+                        // Dedupe while preserving first-seen order.
+                        let mut tools: Vec<String> = Vec::new();
+                        for name in std::mem::take(&mut pending_tools) {
+                            if !tools.contains(&name) {
+                                tools.push(name);
+                            }
+                        }
+                        delta.tools = tools;
+                    }
                     output.usages.push(delta);
                 }
                 saw_meaningful = true;
@@ -227,6 +252,11 @@ pub fn scan_rollout_file(
                     status = SessionStatus::Running;
                     activity = "Codex 开始执行回合".to_string();
                     open_tools.clear();
+                    if emit_marks {
+                        if let Some(ts) = val["timestamp"].as_str().and_then(parse_rfc3339_ms) {
+                            output.marks.push(UsageMark::prompt(AgentKind::Codex, session_id.clone(), ts));
+                        }
+                    }
                     saw_meaningful = true;
                 }
                 "task_complete" => {
@@ -260,6 +290,11 @@ pub fn scan_rollout_file(
     }
 
     timing.save(tracker, &file_key);
+    if pending_tools.is_empty() {
+        tracker.custom_kv.remove(&pend_kv);
+    } else if let Ok(s) = serde_json::to_string(&pending_tools) {
+        tracker.custom_kv.insert(pend_kv, s);
+    }
     if is_internal || !saw_meaningful {
         return;
     }
@@ -294,27 +329,3 @@ pub fn scan_rollout_file(
     output.sessions.push(delta);
 }
 
-fn is_usage_limit_error(error: &Value) -> bool {
-    let info = &error["codex_error_info"];
-    info == "usage_limit_exceeded"
-        || info
-            .as_object()
-            .is_some_and(|m| m.contains_key("usage_limit_exceeded"))
-}
-
-fn attach_subagent_counts(tracker: &TrackerState, sessions: &mut [SessionDelta]) {
-    let mut children_by_parent: HashMap<String, HashSet<String>> = HashMap::new();
-    for (sid, meta) in &tracker.session_meta {
-        if let Some(parent) = &meta.parent_session_id {
-            children_by_parent
-                .entry(parent.clone())
-                .or_default()
-                .insert(sid.clone());
-        }
-    }
-    for delta in sessions {
-        if let Some(children) = children_by_parent.get(&delta.session_id) {
-            delta.subagent_count = Some(children.len());
-        }
-    }
-}

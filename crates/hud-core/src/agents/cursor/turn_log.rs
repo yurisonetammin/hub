@@ -1,7 +1,7 @@
 use crate::agents::common::{
     is_local_provider_url, make_event_key, project_from_cwd, read_jsonl_incremental,
 };
-use crate::agents::types::{ScanOutput, SessionDelta, TrackerState, UsageDelta};
+use crate::agents::types::{ScanOutput, SessionDelta, TrackerState, UsageDelta, UsageMark};
 use crate::protocol::{AgentKind, SessionStatus};
 use serde_json::Value;
 use std::fs;
@@ -28,7 +28,7 @@ pub fn scan_turn_logs_dir(dir: &Path, tracker: &mut TrackerState) -> ScanOutput 
             let Ok(v) = serde_json::from_str::<Value>(&raw) else {
                 continue;
             };
-            parse_turn_log_line(&v, stem, line_no, &mut out);
+            parse_turn_log_line(&v, stem, line_no, tracker, &mut out);
         }
     }
     out
@@ -51,7 +51,13 @@ fn is_turn_log_name(name: &str) -> bool {
 }
 
 /// Parses one JSONL record written by Cursor's `stop` hook turn log.
-pub fn parse_turn_log_line(v: &Value, file_stem: &str, line_no: u64, out: &mut ScanOutput) {
+pub fn parse_turn_log_line(
+    v: &Value,
+    file_stem: &str,
+    line_no: u64,
+    tracker: &mut TrackerState,
+    out: &mut ScanOutput,
+) {
     let Some(session_id) = v["session"]
         .as_str()
         .or_else(|| v["conversation_id"].as_str())
@@ -93,6 +99,14 @@ pub fn parse_turn_log_line(v: &Value, file_stem: &str, line_no: u64, out: &mut S
         .filter(|s| !s.is_empty())
         .map(|t| format!("turn:{t}"));
 
+    // One prompt mark per new turn id so the UI can draw per-turn token bars.
+    if let Some(turn) = &turn_id {
+        let mark_key = format!("cursor:mark:{normalized_sid}:{turn}");
+        if tracker.seen_ids.insert(mark_key) {
+            out.marks.push(UsageMark::prompt(AgentKind::Cursor, normalized_sid.clone(), at_ms));
+        }
+    }
+
     if input_tokens + output_tokens + reasoning_tokens + cache_read + cache_write > 0 {
         let event_key = make_event_key(
             AgentKind::Cursor,
@@ -102,7 +116,7 @@ pub fn parse_turn_log_line(v: &Value, file_stem: &str, line_no: u64, out: &mut S
             line_no,
         );
         let provider = infer_cursor_model_provider(&model);
-        out.usages.push(UsageDelta {
+        out.usages.push(UsageDelta { tools: Vec::new(),
             event_key,
             timestamp_ms: at_ms,
             agent: AgentKind::Cursor,

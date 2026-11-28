@@ -166,7 +166,7 @@ pub(crate) fn scan_qwen_file(path: &Path, tracker: &mut TrackerState, out: &mut 
         if inp + raw_out + thought > 0 {
             let stable = v["uuid"].as_str();
             let event_key = make_event_key(AgentKind::Qwen, &sid, stable, &stem, line_no);
-            out.usages.push(UsageDelta {
+            out.usages.push(UsageDelta { tools: Vec::new(),
                 event_key, timestamp_ms: at_ms, agent: AgentKind::Qwen,
                 session_id: sid.clone(),
                 project: project_from_cwd(AgentKind::Qwen, meta.cwd.as_deref()),

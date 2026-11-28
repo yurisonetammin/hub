@@ -180,7 +180,7 @@ pub fn parse_grok_updates(
                         let ev_id = meta["eventId"].as_str().filter(|s| !s.is_empty());
                         let event_key = make_event_key(AgentKind::GrokCli, &session_id, ev_id, file_stem, *line_no);
                         if tracker.seen_ids.insert(event_key.clone()) {
-                            out.usages.push(UsageDelta {
+                            out.usages.push(UsageDelta { tools: Vec::new(),
                                 event_key,
                                 timestamp_ms: at_ms,
                                 agent: AgentKind::GrokCli,

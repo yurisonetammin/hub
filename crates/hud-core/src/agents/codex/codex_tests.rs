@@ -6,7 +6,7 @@ use super::providers::{classify_provider, parse_config_providers, parse_default_
 use super::scanner::{scan_codex_home, scan_rollout_file};
 use super::session_limits::{parse_rate_limits_to_view, read_home_session_limits};
 use super::transcript::rollout_segment;
-use crate::agents::types::{QuotaStatus, ScanOutput, TrackerState};
+use crate::agents::types::{QuotaStatus, ScanOutput, TrackerState, UsageMark};
 use crate::protocol::{AgentKind, SessionStatus};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde_json::json;
@@ -74,9 +74,20 @@ fn scans_rollout_5_tokens_timing_context_window_compaction_and_zstd_parity() {
             "payload": { "model": "gpt-5.3-codex" }
         }),
         json!({
+            "timestamp": "2026-10-26T05:00:01Z",
+            "type": "event_msg",
+            "payload": { "type": "task_started" }
+        }),
+        json!({
             "timestamp": "2026-10-26T05:00:02Z",
             "type": "event_msg",
             "payload": { "type": "user_message", "message": "Upgrade Codex telemetry" }
+        }),
+        // Tool call observed between the request and the next token_count event
+        json!({
+            "timestamp": "2026-10-26T05:00:04Z",
+            "type": "response_item",
+            "payload": { "type": "function_call", "call_id": "call_1", "name": "shell" }
         }),
         json!({
             "timestamp": "2026-10-26T05:00:05Z",
@@ -155,12 +166,24 @@ fn scans_rollout_5_tokens_timing_context_window_compaction_and_zstd_parity() {
     assert_eq!(u.duration_ms, Some(3000));
     assert_eq!(u.context_window, Some(272000));
     assert!(!u.is_local_free);
+    // Tool name from the response_item function_call rides on the next token_count delta
+    assert_eq!(u.tools, vec!["shell".to_string()]);
     let plain_key = u.event_key.clone();
+
+    // Turn marks: task_started (prompt) + compacted (compaction), main thread only
+    assert_eq!(out.marks.len(), 2);
+    assert_eq!(out.marks[0].agent, AgentKind::Codex);
+    assert_eq!(out.marks[0].session_id, "thread-main-1");
+    assert_eq!(out.marks[0].kind, UsageMark::PROMPT);
+    assert_eq!(out.marks[0].at_ms, 1_792_990_801_000); // 2026-10-26T05:00:01Z
+    assert_eq!(out.marks[1].kind, UsageMark::COMPACTION);
+    assert_eq!(out.marks[1].at_ms, 1_792_990_808_000); // 2026-10-26T05:00:08Z
 
     // Re-scanning unchanged plain file emits zero duplicate records.
     let mut dup = ScanOutput::default();
     scan_codex_home(dir.path(), NOW_MS, &mut tracker, &mut dup);
     assert!(dup.usages.is_empty());
+    assert!(dup.marks.is_empty());
 
     // Compressing the exact same rollout into `.jsonl.zst` produces the IDENTICAL `event_key`!
     let zst_path = day.join("rollout-2026-10-26T05-00-00-thread-main-1_1.jsonl.zst");
@@ -276,6 +299,12 @@ fn links_thread_spawn_subagents_skips_inherited_and_suppresses_guardian() {
     assert_eq!(out.usages.len(), 1);
     assert_eq!(out.usages[0].input_tokens, 200);
     assert_eq!(out.usages[0].output_tokens, 30);
+
+    // Turn marks only come from the main parent thread: the thread-spawn child and
+    // guardian rollouts must not emit any (the child has no task_started anyway).
+    assert_eq!(out.marks.len(), 1);
+    assert_eq!(out.marks[0].session_id, "parent-1");
+    assert_eq!(out.marks[0].kind, UsageMark::PROMPT);
 }
 
 #[test]

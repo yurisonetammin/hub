@@ -5,6 +5,7 @@ mod drawer_focus;
 mod hud_design;
 mod inspector;
 mod local_services;
+mod snapshot_stream;
 pub mod mcp;
 mod recovery;
 
@@ -15,7 +16,7 @@ use hud_core::{
     state::IpcAction,
     watchers::{start_watchers, WslHomesProbeFn},
     AgentKind, ApprovalDecision, DockSide, HotkeyAction, HudConfig, HudStateManager, IpcResponse,
-    NotifyKind, SessionSource, SessionStatus,
+    NotifyKind, SessionSource,
 };
 use hud_l10n::tr;
 use hud_platform_win::{
@@ -346,64 +347,8 @@ pub fn run() {
             // Snapshot broadcast -> Tauri events, tray tooltip, and attention cards.
             let app_handle = app.handle().clone();
             let mgr_sub = manager.clone();
-            let mut rx = manager.subscribe();
-            tauri::async_runtime::spawn(async move {
-                let mut prev_approval_count = 0usize;
-                let mut previous_replies = std::collections::HashSet::new();
-                while let Ok(snapshot) = rx.recv().await {
-                    let cur_count = snapshot.approvals.len();
-                    let replies = snapshot.sessions.iter().filter_map(|session| {
-                        session.reply_preview.as_ref().filter(|reply| !reply.dismissed)
-                            .map(|reply| reply.id.clone())
-                    }).collect::<std::collections::HashSet<_>>();
-                    let new_reply = replies.iter().any(|id| !previous_replies.contains(id));
-                    previous_replies = replies;
-                    if (cur_count > 0 || snapshot.config.drawer_pinned) && snapshot.rail_collapsed {
-                        let _ = mgr_sub.set_rail_collapsed(false);
-                        position_windows(&app_handle, &snapshot.config, false);
-                    }
-
-                    if (cur_count > prev_approval_count || new_reply)
-                        && !snapshot.config.dnd
-                        && !(snapshot.config.hide_on_fullscreen && is_fullscreen_busy())
-                    {
-                        let _ = mgr_sub.set_rail_collapsed(false);
-                        if let Some(drawer) = app_handle.get_webview_window("hud-drawer") {
-                            let cfg = mgr_sub.config();
-                            position_windows(&app_handle, &cfg, false);
-                            let _ = drawer.show();
-                        }
-                    }
-                    prev_approval_count = cur_count;
-
-                    if let Some(tray) = app_handle.tray_by_id("main-tray") {
-                        let running = snapshot
-                            .sessions
-                            .iter()
-                            .filter(|s| s.status == SessionStatus::Running)
-                            .count();
-                        let cost_str = format!("{:.2}", snapshot.usage.today_cost_usd);
-                        let tooltip = if snapshot.config.dnd {
-                            tr!(
-                                "tray.tooltip_dnd",
-                                running = running,
-                                pending = cur_count,
-                                cost = cost_str
-                            )
-                        } else {
-                            tr!(
-                                "tray.tooltip",
-                                running = running,
-                                pending = cur_count,
-                                cost = cost_str
-                            )
-                        };
-                        let _ = tray.set_tooltip(Some(&tooltip));
-                    }
-
-                    let _ = app_handle.emit("hud://snapshot", &snapshot);
-                }
-            });
+            let rx = manager.subscribe();
+            snapshot_stream::spawn_forwarder(app_handle, mgr_sub, rx, position_windows, is_fullscreen_busy);
 
             // Notification broadcast -> Frontend chimes & native Windows Toast
             let app_notify = app.handle().clone();
@@ -565,6 +510,12 @@ pub fn run() {
             commands::simulate_usage_record,
             commands::export_ledger_csv,
             commands::clear_ledger,
+            commands::ledger::ledger_statistics,
+            commands::ledger::ledger_session_usage,
+            commands::ledger::ledger_session_detail,
+            commands::ledger::ledger_heatmap,
+            commands::ledger::ledger_price_list,
+            commands::ledger::set_ledger_pricing,
             commands::simulate_approval,
             commands::simulate_session_event,
             commands::get_hook_configs,

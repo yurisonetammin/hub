@@ -159,7 +159,7 @@ impl HudStateManager {
                 }
             }
 
-            self.broadcast_locked(&guard);
+            self.broadcast_locked(&mut guard);
         }
 
         if let Some(ev) = pending_notify {
@@ -178,7 +178,7 @@ impl HudStateManager {
             return false;
         };
         preview.dismissed = true;
-        self.broadcast_locked(&guard);
+        self.broadcast_locked(&mut guard);
         true
     }
 

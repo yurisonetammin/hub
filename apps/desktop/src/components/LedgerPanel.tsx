@@ -15,6 +15,10 @@ import { AccountQuotaSection } from "./AccountQuotaSection";
 import { RelaySettingsSection } from "./RelaySettingsSection";
 import { getAgentMeta } from "./AgentBadge";
 import { HudPanel } from "./HudPanel";
+import { AnalyticsSection } from "./ledger/AnalyticsSection";
+import { HeatmapSection } from "./ledger/HeatmapSection";
+import { PricingSettings } from "./ledger/PricingSettings";
+import { SessionsSection } from "./ledger/SessionsSection";
 
 interface Props {
   sessions: SessionView[];
@@ -277,6 +281,11 @@ export function LedgerPanel({
         )}
       </section>,
       }} />
+
+      <AnalyticsSection />
+      <SessionsSection />
+      <HeatmapSection />
+      <PricingSettings onToast={onToast} />
 
       {/* Actions */}
       <div className="flex items-center justify-between gap-2">

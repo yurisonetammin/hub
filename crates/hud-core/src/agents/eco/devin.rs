@@ -98,7 +98,7 @@ pub(crate) fn scan_sessions_db(db_path: &Path, tracker: &mut TrackerState, out: 
                 let event_key = make_event_key(
                     AgentKind::Devin, &session_id, stable, "sessions", row_id.max(0) as u64,
                 );
-                out.usages.push(UsageDelta {
+                out.usages.push(UsageDelta { tools: Vec::new(),
                     event_key, timestamp_ms: ts_ms, agent: AgentKind::Devin,
                     session_id: session_id.clone(),
                     project: project_from_cwd(AgentKind::Devin, cwd.as_deref()),

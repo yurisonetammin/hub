@@ -264,7 +264,7 @@ pub fn meter_token_count(
     };
 
     Some(MeterOutcome {
-        usage: Some(UsageDelta {
+        usage: Some(UsageDelta { tools: Vec::new(),
             event_key,
             timestamp_ms,
             agent: AgentKind::Codex,

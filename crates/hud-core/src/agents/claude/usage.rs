@@ -63,6 +63,7 @@ pub fn extract_usage_delta(
     route: &RouteInfo,
     duration_ms: Option<u64>,
     compacted: bool,
+    tools: Vec<String>,
     tracker: &mut TrackerState,
 ) -> Option<UsageDelta> {
     let message = &val["message"];
@@ -104,7 +105,7 @@ pub fn extract_usage_delta(
         return None;
     }
     let used_model = model.unwrap_or("claude-sonnet-4").to_string();
-    Some(UsageDelta {
+    Some(UsageDelta { tools,
         event_key,
         timestamp_ms,
         agent: AgentKind::ClaudeCode,

@@ -17,14 +17,12 @@ use hud_platform_win::{
     wsl::{discover_running_wsl_homes, list_running_wsl_distros},
 };
 use serde_json::json;
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::{path::{Path, PathBuf}, process::Stdio, sync::atomic::Ordering, time::{Duration, Instant}};
 use tauri::{AppHandle, Manager, State};
 use tokio::io::AsyncWriteExt;
 
 pub mod interaction;
+pub mod ledger;
 
 #[tauri::command]
 pub fn get_snapshot(state: State<'_, AppSharedState>) -> HudSnapshot {

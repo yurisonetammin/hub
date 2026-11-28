@@ -252,7 +252,7 @@ fn record_parsed_usage(
         stem,
         line_no,
     );
-    out.usages.push(UsageDelta {
+    out.usages.push(UsageDelta { tools: Vec::new(),
         event_key,
         timestamp_ms: ts,
         agent,

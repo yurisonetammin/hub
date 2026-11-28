@@ -89,7 +89,7 @@ fn make_usage(
     write: u64,
 ) -> UsageDelta {
     let is_local_free = provider.as_deref().is_some_and(is_local_provider_url);
-    UsageDelta {
+    UsageDelta { tools: Vec::new(),
         event_key: make_event_key(AgentKind::Goose, &sid, Some(key_id), "sessions", 0),
         timestamp_ms: at_ms,
         agent: AgentKind::Goose,

@@ -170,7 +170,7 @@ pub fn read_from_conn(
                 if input + output + reasoning + cache_read + cache_write > 0 {
                     let event_key =
                         make_event_key(store.kind, &session_id, Some(&msg_id), store.id_prefix, 0);
-                    out.usages.push(UsageDelta {
+                    out.usages.push(UsageDelta { tools: Vec::new(),
                         event_key,
                         timestamp_ms: at_ms,
                         agent: store.kind,

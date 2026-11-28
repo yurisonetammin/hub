@@ -1,7 +1,7 @@
 use super::account::{build_account_quota, read_sign_in_from_conn, CursorSignIn, SignInError};
 use super::periods::{parse_current_period, parse_summary_period};
 use super::sessions::{read_sessions_from_conn, scan_state_db, scan_turn_logs_dir};
-use crate::agents::types::{QuotaStatus, TrackerState};
+use crate::agents::types::{QuotaStatus, TrackerState, UsageMark};
 use crate::protocol::{AgentKind, SessionStatus};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -170,6 +170,19 @@ fn cursor_turn_logs_parse_tokens_and_deterministic_event_key() {
     assert_eq!(out.usages[1].input_tokens, 2000);
     assert_eq!(out.usages[1].cache_read_tokens, 8000);
     assert_eq!(out.usages[1].model_provider.as_deref(), Some("openai"));
+
+    // One prompt mark per new turn id, using the event timestamp
+    assert_eq!(out.marks.len(), 2);
+    assert_eq!(out.marks[0].agent, AgentKind::Cursor);
+    assert_eq!(out.marks[0].session_id, "cursor:c1");
+    assert_eq!(out.marks[0].kind, UsageMark::PROMPT);
+    assert_eq!(out.marks[0].at_ms, NOW);
+    assert_eq!(out.marks[1].session_id, "cursor:c2");
+    assert_eq!(out.marks[1].at_ms, NOW + 1000);
+
+    // Re-scanning unchanged logs emits no duplicate usages or marks
+    let dup = scan_turn_logs_dir(dir.path(), &mut tracker);
+    assert!(dup.usages.is_empty() && dup.marks.is_empty());
 }
 
 #[test]

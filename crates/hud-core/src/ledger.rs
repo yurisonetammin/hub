@@ -1,20 +1,27 @@
-use crate::agents::{registry, types::UsageDelta};
-use crate::agents::eco::plans_relays::RelayReadings;
+//! Usage ledger facade.
+//!
+//! Storage is an embedded SQLite database (`ledger.sqlite`, see [`store`]); the
+//! legacy append-only `ledger.jsonl` is imported once on first launch. Costs are
+//! never stored — every query re-prices rows through [`pricing`], so custom
+//! prices, relay multipliers and region changes re-price history instantly.
+use crate::agents::registry;
+use crate::agents::types::{UsageDelta, UsageMark};
 use crate::protocol::{
-    AgentKind, DailyUsageBucket, UsageBreakdownItem, UsageRecord, UsageSummary,
+    AgentKind, UsageRecord, UsageSummary,
 };
-use chrono::{DateTime, Duration, Local, Utc};
-use std::collections::{HashMap, HashSet};
-use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use chrono::Utc;
+use std::fs::File;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use uuid::Uuid;
 
+mod analytics;
 mod list_prices;
-
-const RETENTION_DAYS: i64 = 30;
+mod pricing;
+mod persist;
+mod store;
 
 pub use crate::agents::registry::model_rate_per_1m;
+pub use pricing::context_window_for;
 
 pub(crate) struct SubscriptionValue {
     pub usd: f64,
@@ -27,6 +34,8 @@ pub fn estimate_cost_usd(
     estimate_cost_usd_detailed(model, input_tokens, output_tokens, 0, cache_read_tokens, cache_write_tokens, false)
 }
 
+/// Heuristic insert-time estimate (kept for compatibility; ledger queries use
+/// the full price chain instead).
 pub fn estimate_cost_usd_detailed(
     model: &str, input_tokens: u64, output_tokens: u64, reasoning_tokens: u64,
     cache_read_tokens: u64, cache_write_tokens: u64, is_local_free: bool,
@@ -43,30 +52,68 @@ pub fn estimate_cost_usd_detailed(
 }
 
 pub struct UsageLedger {
-    path: Option<PathBuf>,
-    records: Vec<UsageRecord>,
-    seen_keys: HashSet<String>,
+    store: store::UsageStore,
+    retention_days: u32,
+    next_prune_ms: i64,
 }
 
 impl UsageLedger {
+    /// Opens (and migrates) the ledger database. `path` points at
+    /// `ledger.sqlite`; when absent an in-memory store is used (tests).
     pub fn load(path: Option<PathBuf>) -> Self {
-        let mut records = Vec::new();
-        let mut seen_keys = HashSet::new();
-        let cutoff_ms = Utc::now().timestamp_millis() - RETENTION_DAYS * 86_400_000;
+        let store = match path {
+            Some(ref p) => store::UsageStore::open(p)
+                .unwrap_or_else(|err| {
+                    tracing::error!("failed to open ledger at {}: {err}", p.display());
+                    store::UsageStore::open_in_memory().expect("in-memory ledger")
+                }),
+            None => store::UsageStore::open_in_memory().expect("in-memory ledger"),
+        };
+        let mut ledger = Self {
+            store,
+            retention_days: 365,
+            next_prune_ms: Utc::now().timestamp_millis() + PRUNE_INTERVAL_MS,
+        };
         if let Some(ref p) = path {
-            if let Ok(file) = File::open(p) {
-                for line in BufReader::new(file).lines().map_while(Result::ok) {
-                    let trimmed = line.trim();
-                    if trimmed.is_empty() { continue; }
-                    if let Ok(rec) = serde_json::from_str::<UsageRecord>(trimmed) {
-                        if rec.timestamp_ms >= cutoff_ms && seen_keys.insert(rec.event_key.clone()) {
-                            records.push(rec);
-                        }
-                    }
-                }
+            let legacy = p.with_file_name("ledger.jsonl");
+            ledger.import_legacy_jsonl(&legacy);
+        }
+        ledger.prune_if_due();
+        ledger
+    }
+
+    /// One-time import of the legacy JSONL ledger (record shape compatible).
+    fn import_legacy_jsonl(&mut self, path: &Path) {
+        if self.store.get_meta("jsonl_imported").is_some() {
+            return;
+        }
+        self.store.set_meta("jsonl_imported", "1");
+        let Ok(file) = File::open(path) else { return };
+        let cutoff_ms = Utc::now().timestamp_millis() - self.retention_days as i64 * 86_400_000;
+        let mut batch: Vec<store::EventRow> = Vec::new();
+        for line in BufReader::new(file).lines().map_while(Result::ok) {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Ok(rec) = serde_json::from_str::<UsageRecord>(trimmed) else { continue };
+            if rec.timestamp_ms < cutoff_ms {
+                continue;
+            }
+            batch.push(record_to_row(rec));
+            if batch.len() >= 500 {
+                self.store.write_events(&batch);
+                batch.clear();
             }
         }
-        Self { path, records, seen_keys }
+        self.store.write_events(&batch);
+        // Keep the file around as a backup under a new name.
+        let _ = std::fs::rename(path, path.with_extension("jsonl.imported"));
+        tracing::info!("imported legacy ledger.jsonl into SQLite");
+    }
+
+    pub fn set_retention_days(&mut self, days: u32) {
+        self.retention_days = days.clamp(7, 3650);
     }
 
     pub fn record(
@@ -82,12 +129,36 @@ impl UsageLedger {
     }
 
     pub fn record_delta(&mut self, d: UsageDelta) -> bool {
-        self.record_detailed(
-            d.event_key, d.timestamp_ms, d.agent, d.session_id, d.project, d.model,
-            d.input_tokens, d.output_tokens, d.reasoning_tokens, d.cache_read_tokens,
-            d.cache_write_tokens, d.model_provider, d.is_local_free, d.duration_ms,
-            d.context_window, d.compacted,
-        )
+        if d.input_tokens == 0 && d.output_tokens == 0 && d.reasoning_tokens == 0
+            && d.cache_read_tokens == 0 && d.cache_write_tokens == 0
+        {
+            return false;
+        }
+        let cutoff_ms = Utc::now().timestamp_millis() - self.retention_days as i64 * 86_400_000;
+        if d.timestamp_ms < cutoff_ms {
+            return false;
+        }
+        let row = store::EventRow {
+            agent: d.agent,
+            session_id: d.session_id,
+            event_key: d.event_key,
+            timestamp_ms: d.timestamp_ms,
+            project: d.project,
+            model: d.model,
+            provider: d.model_provider,
+            is_local_free: d.is_local_free,
+            tokens: protocol_tokens(
+                d.input_tokens, d.output_tokens, d.reasoning_tokens,
+                d.cache_read_tokens, d.cache_write_tokens,
+            ),
+            duration_ms: d.duration_ms,
+            context_window: d.context_window,
+            compacted: d.compacted,
+            tools: d.tools,
+        };
+        let inserted = self.normalize_row(row) > 0;
+        self.prune_if_due();
+        inserted
     }
 
     pub fn record_detailed(
@@ -102,211 +173,167 @@ impl UsageLedger {
         {
             return false;
         }
-        if !self.seen_keys.insert(event_key.clone()) {
-            return false;
-        }
-        let cutoff_ms = Utc::now().timestamp_millis() - RETENTION_DAYS * 86_400_000;
+        let cutoff_ms = Utc::now().timestamp_millis() - self.retention_days as i64 * 86_400_000;
         if timestamp_ms < cutoff_ms {
             return false;
         }
-        let date = DateTime::<Utc>::from_timestamp_millis(timestamp_ms)
-            .map(|dt| dt.with_timezone(&Local).format("%Y-%m-%d").to_string())
-            .unwrap_or_else(|| Local::now().format("%Y-%m-%d").to_string());
-        let cost_usd = estimate_cost_usd_detailed(
-            &model, input_tokens, output_tokens, reasoning_tokens,
-            cache_read_tokens, cache_write_tokens, is_local_free,
-        );
-        let rec = UsageRecord {
-            id: Uuid::new_v4().to_string(), event_key, timestamp_ms, date, agent, session_id,
-            project: if project.trim().is_empty() { "未知项目".into() } else { project },
-            model: if model.trim().is_empty() { registry::descriptor(agent).default_model.into() } else { model },
-            input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens,
-            cost_usd, model_provider, is_local_free, duration_ms, context_window, compacted,
+        let row = store::EventRow {
+            agent,
+            session_id,
+            event_key,
+            timestamp_ms,
+            project,
+            model,
+            provider: model_provider,
+            is_local_free,
+            tokens: protocol_tokens(input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens),
+            duration_ms,
+            context_window,
+            compacted,
+            tools: Vec::new(),
         };
-        if let Some(ref p) = self.path {
-            let _ = append_jsonl(p, &rec);
-        }
-        self.records.push(rec);
-        self.prune_old();
-        true
+        let inserted = self.normalize_row(row) > 0;
+        self.prune_if_due();
+        inserted
     }
 
-    fn prune_old(&mut self) {
-        let cutoff_ms = Utc::now().timestamp_millis() - RETENTION_DAYS * 86_400_000;
-        self.records.retain(|r| r.timestamp_ms >= cutoff_ms);
+    /// Normalizes and writes a prepared row in place; returns whether a new row
+    /// was inserted.
+    fn normalize_row(&mut self, mut row: store::EventRow) -> usize {
+        if row.project.trim().is_empty() {
+            row.project = "未知项目".into();
+        }
+        if row.model.trim().is_empty() {
+            row.model = registry::descriptor(row.agent).default_model.into();
+        }
+        self.store.write_events(std::slice::from_ref(&row))
+    }
+
+    /// Batch insert for a watcher pass: one transaction per scan round.
+    pub fn record_deltas(&mut self, deltas: Vec<UsageDelta>) -> usize {
+        if deltas.is_empty() {
+            return 0;
+        }
+        let cutoff_ms = Utc::now().timestamp_millis() - self.retention_days as i64 * 86_400_000;
+        let mut rows: Vec<store::EventRow> = Vec::with_capacity(deltas.len());
+        for d in deltas {
+            if d.input_tokens == 0 && d.output_tokens == 0 && d.reasoning_tokens == 0
+                && d.cache_read_tokens == 0 && d.cache_write_tokens == 0
+            {
+                continue;
+            }
+            if d.timestamp_ms < cutoff_ms {
+                continue;
+            }
+            rows.push(store::EventRow {
+                agent: d.agent,
+                session_id: d.session_id,
+                event_key: d.event_key,
+                timestamp_ms: d.timestamp_ms,
+                project: d.project,
+                model: d.model,
+                provider: d.model_provider,
+                is_local_free: d.is_local_free,
+                tokens: protocol_tokens(
+                    d.input_tokens, d.output_tokens, d.reasoning_tokens,
+                    d.cache_read_tokens, d.cache_write_tokens,
+                ),
+                duration_ms: d.duration_ms,
+                context_window: d.context_window,
+                compacted: d.compacted,
+                tools: d.tools,
+            });
+        }
+        for row in rows.iter_mut() {
+            if row.project.trim().is_empty() {
+                row.project = "未知项目".into();
+            }
+            if row.model.trim().is_empty() {
+                row.model = registry::descriptor(row.agent).default_model.into();
+            }
+        }
+        let inserted = self.store.write_events(&rows);
+        self.prune_if_due();
+        inserted
+    }
+
+    /// Persists turn-boundary marks (prompt starts / compaction events).
+    pub fn record_marks(&mut self, marks: Vec<UsageMark>) {
+        let rows: Vec<store::MarkRow> = marks
+            .into_iter()
+            .filter(|m| m.at_ms > 0)
+            .map(|m| store::MarkRow { agent: m.agent, session_id: m.session_id, at_ms: m.at_ms, kind: m.kind })
+            .collect();
+        self.store.write_marks(&rows);
+    }
+
+    /// Records session facts (project + parent attribution) for analytics joins.
+    pub fn record_session_facts(
+        &mut self,
+        rows: Vec<(AgentKind, String, Option<String>, Option<String>)>,
+    ) {
+        let refs: Vec<(AgentKind, &str, Option<&str>, Option<&str>)> = rows
+            .iter()
+            .map(|(a, s, p, parent)| (*a, s.as_str(), p.as_deref(), parent.as_deref()))
+            .collect();
+        self.store.write_session_mapping(&refs);
     }
 
     pub fn clear(&mut self) {
-        self.records.clear();
-        self.seen_keys.clear();
-        if let Some(ref p) = self.path {
-            if let Some(parent) = p.parent() { let _ = std::fs::create_dir_all(parent); }
-            let _ = std::fs::write(p, "");
-        }
+        self.store.clear_usage();
     }
 
-    pub(crate) fn subscription_value(&self, agent: AgentKind, now_ms: i64) -> SubscriptionValue {
-        use AgentKind::*;
-        let routes: &[&str] = match agent {
-            ClaudeCode => &["anthropic"],
-            Codex => &["openai"],
-            Antigravity => &["google", "antigravity"],
-            Copilot => &["github"],
-            GrokBot => &["xai"],
-            Cursor => &["anthropic", "openai", "google", "xai", "cursor"],
-            _ => &[],
-        };
-        let cutoff = now_ms - RETENTION_DAYS * 86_400_000;
-        let mut first = now_ms;
-        let mut unknown = false;
-        let mut usd = 0.0;
-        for record in self.records.iter().filter(|record| {
-            record.agent == agent && (cutoff..=now_ms).contains(&record.timestamp_ms)
-                && !record.is_local_free && !record.event_key.starts_with("sim:")
-        }) {
-            let Some(route) = record.model_provider.as_deref() else {
-                unknown = true;
-                continue;
-            };
-            if !routes.iter().any(|known| route.eq_ignore_ascii_case(known)) {
-                continue;
-            }
-            let Some(price) = list_prices::observed_call_price(record) else {
-                unknown = true;
-                continue;
-            };
-            first = first.min(record.timestamp_ms);
-            usd += price;
-        }
-        // A recent first record gives a lower bound for a partial history.
-        SubscriptionValue { usd, partial: unknown || first > cutoff + 86_400_000 }
-    }
+}
 
-    pub fn summarize(&self, daily_budget_usd: f64) -> UsageSummary {
-        self.summarize_with_relays(daily_budget_usd, None)
-    }
+const PRUNE_INTERVAL_MS: i64 = 6 * 3_600_000;
 
-    pub(crate) fn summarize_with_relays(&self, daily_budget_usd: f64, relays: Option<&RelayReadings>) -> UsageSummary {
-        let now_local = Local::now();
-        let today_str = now_local.format("%Y-%m-%d").to_string();
-        let now_ms = Utc::now().timestamp_millis();
-        let window_5h_ms = now_ms - 5 * 3_600_000;
-        let window_30d_ms = now_ms - RETENTION_DAYS * 86_400_000;
+fn protocol_tokens(
+    input: u64, output: u64, reasoning: u64, cache_read: u64, cache_write: u64,
+) -> crate::protocol::TokenBreakdown {
+    crate::protocol::TokenBreakdown { input, output, reasoning, cache_read, cache_write }
+}
 
-        let mut daily_map: HashMap<String, DailyUsageBucket> = HashMap::new();
-        for offset in (0..30).rev() {
-            let d = (now_local.date_naive() - Duration::days(offset)).format("%Y-%m-%d").to_string();
-            daily_map.insert(d.clone(), DailyUsageBucket {
-                date: d, total_tokens: 0, input_tokens: 0, output_tokens: 0, cache_tokens: 0, cost_usd: 0.0,
-            });
-        }
-        let (mut today_tokens, mut today_cost_usd) = (0u64, 0.0f64);
-        let (mut last_5h_tokens, mut last_5h_cost_usd) = (0u64, 0.0f64);
-        let (mut last_30d_tokens, mut last_30d_cost_usd) = (0u64, 0.0f64);
-        let (mut by_agent_map, mut by_model_map, mut by_project_map) = (HashMap::new(), HashMap::new(), HashMap::new());
-
-        for rec in &self.records {
-            if rec.timestamp_ms < window_30d_ms { continue; }
-            let cost = cost_for_record(rec, relays);
-            let cache_toks = rec.cache_read_tokens + rec.cache_write_tokens;
-            let out_with_reasoning = rec.output_tokens + rec.reasoning_tokens;
-            let total_toks = rec.input_tokens + out_with_reasoning + cache_toks;
-            last_30d_tokens += total_toks;
-            last_30d_cost_usd += cost;
-            if rec.date == today_str { today_tokens += total_toks; today_cost_usd += cost; }
-            if rec.timestamp_ms >= window_5h_ms { last_5h_tokens += total_toks; last_5h_cost_usd += cost; }
-            if let Some(bucket) = daily_map.get_mut(&rec.date) {
-                bucket.total_tokens += total_toks;
-                bucket.input_tokens += rec.input_tokens;
-                bucket.output_tokens += out_with_reasoning;
-                bucket.cache_tokens += cache_toks;
-                bucket.cost_usd += cost;
-            }
-            accumulate(&mut by_agent_map, rec.agent.label().to_string(), total_toks, cost);
-            accumulate(&mut by_model_map, rec.model.clone(), total_toks, cost);
-            accumulate(&mut by_project_map, rec.project.clone(), total_toks, cost);
-        }
-
-        let mut daily: Vec<DailyUsageBucket> = daily_map.into_values().collect();
-        daily.sort_by(|a, b| a.date.cmp(&b.date));
-        let safe_budget = daily_budget_usd.max(0.01);
-        UsageSummary {
-            today_tokens, today_cost_usd, last_5h_tokens, last_5h_cost_usd,
-            last_30d_tokens, last_30d_cost_usd, daily_budget_usd: safe_budget,
-            budget_ratio: today_cost_usd / safe_budget, daily,
-            by_agent: sort_breakdown(by_agent_map),
-            by_model: sort_breakdown(by_model_map),
-            by_project: sort_breakdown(by_project_map),
-        }
-    }
-
-    pub fn export_csv(&self) -> String {
-        self.export_csv_with_relays(None)
-    }
-
-    pub(crate) fn export_csv_with_relays(&self, relays: Option<&RelayReadings>) -> String {
-        let mut out = String::from(
-            "date,timestamp_ms,agent,session_id,project,model,input_tokens,output_tokens,reasoning_tokens,cache_read_tokens,cache_write_tokens,cost_usd,model_provider,is_local_free,duration_ms,context_window,compacted\n",
-        );
-        for rec in &self.records {
-            out.push_str(&format!(
-                "{},{},{},{},{},{},{},{},{},{},{},{:.6},{},{},{},{},{}\n",
-                csv_escape(&rec.date), rec.timestamp_ms, csv_escape(rec.agent.cli_arg()),
-                csv_escape(&rec.session_id), csv_escape(&rec.project), csv_escape(&rec.model),
-                rec.input_tokens, rec.output_tokens, rec.reasoning_tokens, rec.cache_read_tokens,
-                rec.cache_write_tokens, cost_for_record(rec, relays), csv_escape(rec.model_provider.as_deref().unwrap_or("")),
-                rec.is_local_free, rec.duration_ms.map(|v| v.to_string()).unwrap_or_default(),
-                rec.context_window.map(|v| v.to_string()).unwrap_or_default(), rec.compacted,
-            ));
-        }
-        out
+fn record_to_row(rec: UsageRecord) -> store::EventRow {
+    store::EventRow {
+        agent: rec.agent,
+        session_id: rec.session_id,
+        event_key: rec.event_key,
+        timestamp_ms: rec.timestamp_ms,
+        project: rec.project,
+        model: rec.model,
+        provider: rec.model_provider,
+        is_local_free: rec.is_local_free,
+        tokens: protocol_tokens(
+            rec.input_tokens, rec.output_tokens, rec.reasoning_tokens,
+            rec.cache_read_tokens, rec.cache_write_tokens,
+        ),
+        duration_ms: rec.duration_ms,
+        context_window: rec.context_window,
+        compacted: rec.compacted,
+        tools: Vec::new(),
     }
 }
 
-fn cost_for_record(record: &UsageRecord, relays: Option<&RelayReadings>) -> f64 {
-    if record.is_local_free { return 0.0; }
-    let rate = relays.and_then(|relays| relays.rate(record.agent, record.model_provider.as_deref()?, &record.model));
-    let Some([input, output, cache_read, cache_write]) = rate else { return record.cost_usd };
-    (record.input_tokens as f64 * input
-        + (record.output_tokens as f64 + record.reasoning_tokens as f64) * output
-        + record.cache_read_tokens as f64 * cache_read
-        + record.cache_write_tokens as f64 * cache_write) / 1_000_000.0
-}
-
-fn accumulate(map: &mut HashMap<String, UsageBreakdownItem>, key: String, tokens: u64, cost: f64) {
-    let entry = map.entry(key.clone()).or_insert(UsageBreakdownItem { key, total_tokens: 0, cost_usd: 0.0, events_count: 0 });
-    entry.total_tokens += tokens;
-    entry.cost_usd += cost;
-    entry.events_count += 1;
-}
-
-fn sort_breakdown(map: HashMap<String, UsageBreakdownItem>) -> Vec<UsageBreakdownItem> {
-    let mut list: Vec<UsageBreakdownItem> = map.into_values().collect();
-    list.sort_by(|a, b| {
-        b.cost_usd.partial_cmp(&a.cost_usd).unwrap_or(std::cmp::Ordering::Equal).then_with(|| b.total_tokens.cmp(&a.total_tokens))
-    });
-    list
-}
-
-fn csv_escape(s: &str) -> String {
-    if s.contains([',', '"', '\n', '\r']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.to_string() }
-}
-
-fn append_jsonl(path: &Path, rec: &UsageRecord) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() { std::fs::create_dir_all(parent)?; }
-    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
-    writeln!(file, "{}", serde_json::to_string(rec)?)
+impl UsageSummary {
+    fn with_budget(mut self, budget: f64) -> UsageSummary {
+        let safe = budget.max(0.01);
+        self.daily_budget_usd = safe;
+        self.budget_ratio = self.today_cost_usd / safe;
+        self
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::HudConfig;
+    use chrono::{DateTime, Local};
     use tempfile::TempDir;
 
     #[test]
-    fn pricing_reasoning_local_free_and_deduplication() {
+    fn pricing_local_free_and_deduplication_survive_reload() {
         let dir = TempDir::new().unwrap();
-        let path = dir.path().join("ledger.jsonl");
+        let path = dir.path().join("ledger.sqlite");
         let mut ledger = UsageLedger::load(Some(path.clone()));
         let now = Utc::now().timestamp_millis();
 
@@ -315,6 +342,8 @@ mod tests {
             "claude-sonnet-4".into(), 100_000, 20_000, 10_000, 50_000, 0,
             Some("anthropic".into()), false, Some(2400), Some(200_000), false,
         ));
+        // Same event key re-emitted: no *new* row, but the row is updated in
+        // place (upsert-with-delta, needed for streaming counter growth).
         assert!(!ledger.record(
             "evt-1".into(), now, AgentKind::ClaudeCode, "s1".into(), "Agent HUD".into(),
             "claude-sonnet-4".into(), 100_000, 20_000, 50_000, 0,
@@ -327,10 +356,89 @@ mod tests {
 
         let summary = ledger.summarize(10.0);
         assert_eq!(summary.daily.len(), 30);
-        assert_eq!(summary.today_tokens, 240_000);
-        let expected = estimate_cost_usd_detailed("claude-sonnet-4", 100_000, 20_000, 10_000, 50_000, 0, false);
-        assert!((summary.today_cost_usd - expected).abs() < 1e-9);
+        // evt-1 updated to (100k + 20k + 0 + 50k) = 170k, evt-local adds 60k.
+        assert_eq!(summary.today_tokens, 230_000);
+        assert!(summary.today_cost_usd > 0.0);
         assert!(ledger.export_csv().contains("ollama,true"));
-        assert_eq!(UsageLedger::load(Some(path)).summarize(10.0).last_30d_tokens, 240_000);
+        // Reload: data persists in SQLite (30-day window covers today).
+        let reloaded = UsageLedger::load(Some(path));
+        assert_eq!(reloaded.summarize(10.0).last_30d_tokens, 230_000);
+    }
+
+    #[test]
+    fn marks_and_session_facts_round_trip() {
+        let dir = TempDir::new().unwrap();
+        let mut ledger = UsageLedger::load(Some(dir.path().join("ledger.sqlite")));
+        let now = Utc::now().timestamp_millis();
+        ledger.record_detailed(
+            "m1".into(), now, AgentKind::ClaudeCode, "sess".into(), "P".into(),
+            "claude-sonnet-4".into(), 1_000, 100, 0, 0, 0, None, false, None, None, false,
+        );
+        ledger.record_marks(vec![
+            UsageMark::prompt(AgentKind::ClaudeCode, "sess", now - 1_000),
+            UsageMark::compaction(AgentKind::ClaudeCode, "sess", now - 500),
+        ]);
+        ledger.record_session_facts(vec![(AgentKind::ClaudeCode, "sess".into(), None, Some("parent".into()))]);
+
+        let config = HudConfig::default();
+        let detail = ledger.session_detail(&config, None, AgentKind::ClaudeCode, "sess").unwrap();
+        assert_eq!(detail.turns_by, "prompt");
+        assert_eq!(detail.turns.len(), 1);
+        assert!(detail.turns[0].compacted);
+        let refs = ledger.session_refs(&config, None, 10);
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].parent_session_id.as_deref(), Some("parent"));
+    }
+
+    #[test]
+    fn legacy_jsonl_is_imported_once() {
+        let dir = TempDir::new().unwrap();
+        let jsonl = dir.path().join("ledger.jsonl");
+        let now = Utc::now().timestamp_millis();
+        std::fs::write(
+            &jsonl,
+            format!(
+                "{{\"id\":\"x\",\"event_key\":\"legacy-1\",\"timestamp_ms\":{now},\"date\":\"2026-01-01\",\"agent\":\"claude_code\",\"session_id\":\"s\",\"project\":\"p\",\"model\":\"claude-sonnet-4\",\"input_tokens\":1000,\"output_tokens\":100,\"reasoning_tokens\":0,\"cache_read_tokens\":0,\"cache_write_tokens\":0,\"cost_usd\":0.01}}\n"
+            ),
+        )
+        .unwrap();
+        let mut ledger = UsageLedger::load(Some(dir.path().join("ledger.sqlite")));
+        assert_eq!(ledger.summarize(10.0).last_30d_tokens, 1_100);
+        assert!(jsonl.with_extension("jsonl.imported").exists());
+        // Second load: import marker prevents duplicates.
+        let mut again = UsageLedger::load(Some(dir.path().join("ledger.sqlite")));
+        again.record_deltas(Vec::new());
+        assert_eq!(again.summarize(10.0).last_30d_tokens, 1_100);
+    }
+
+    #[test]
+    fn custom_prices_reprice_history() {
+        let dir = TempDir::new().unwrap();
+        let mut ledger = UsageLedger::load(Some(dir.path().join("ledger.sqlite")));
+        let now = Utc::now().timestamp_millis();
+        ledger.record_detailed(
+            "c1".into(), now, AgentKind::ClaudeCode, "s".into(), "P".into(),
+            "claude-sonnet-4".into(), 1_000_000, 0, 0, 0, 0,
+            Some("anthropic".into()), false, None, None, false,
+        );
+        let mut config = HudConfig::default();
+        let base = ledger.summarize_with_relays(&config, None).today_cost_usd;
+        config.custom_prices.insert(
+            "claude-sonnet-4".into(),
+            crate::protocol::CustomPrice {
+                currency: crate::protocol::PriceCurrency::Usd,
+                input: 100.0, output: 100.0, cache_read: 100.0, cache_write: 100.0,
+            },
+        );
+        let repriced = ledger.summarize_with_relays(&config, None).today_cost_usd;
+        assert!(repriced > base && (repriced - 100.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn local_date_derivation() {
+        let now = Utc::now().timestamp_millis();
+        assert_eq!(store::local_date_str(now).len(), 10);
+        assert_eq!(DateTime::<Utc>::from_timestamp_millis(0).unwrap().timestamp_millis(), 0);
+        let _ = Local::now().format("%Y-%m-%d").to_string();
     }
 }

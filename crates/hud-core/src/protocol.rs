@@ -6,6 +6,10 @@ use std::str::FromStr;
 
 mod interactions;
 pub use interactions::*;
+mod usage_analytics;
+pub use usage_analytics::*;
+mod price_views;
+pub use price_views::*;
 
 pub const DEFAULT_PIPE_NAME: &str = r"\\.\pipe\agent-hud-v1";
 pub const DEFAULT_APPROVAL_TIMEOUT_SECS: u64 = 60;
@@ -197,6 +201,8 @@ fn default_hotkey_approve_top() -> String { "Alt+Shift+Y".to_string() }
 fn default_hotkey_deny_top() -> String { "Alt+Shift+N".to_string() }
 fn default_hotkey_toggle_dock() -> String { "Alt+Shift+S".to_string() }
 fn default_language() -> String { "system".to_string() }
+fn default_fx_cny_per_usd() -> f64 { 7.2 }
+fn default_ledger_retention_days() -> u32 { 365 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HudConfig {
@@ -262,6 +268,19 @@ pub struct HudConfig {
     pub language: String,
     #[serde(default)]
     pub relay_settings: std::collections::BTreeMap<String, crate::agents::eco::plans_relays::RelaySettings>,
+    #[serde(default)]
+    pub price_region: PriceRegion,
+    #[serde(default = "default_fx_cny_per_usd")]
+    pub fx_cny_per_usd: f64,
+    /// Custom unit prices keyed by `model` (or `model#provider`), per 1M tokens.
+    #[serde(default)]
+    pub custom_prices: std::collections::BTreeMap<String, CustomPrice>,
+    /// Per-provider price multipliers for relayed traffic (0 < x <= 100).
+    #[serde(default)]
+    pub relay_multipliers: std::collections::BTreeMap<String, f64>,
+    /// Ledger retention window in days (usage events are pruned beyond it).
+    #[serde(default = "default_ledger_retention_days")]
+    pub ledger_retention_days: u32,
 }
 
 impl Default for HudConfig {
@@ -298,6 +317,11 @@ impl Default for HudConfig {
             clipboard_watch: false,
             language: default_language(),
             relay_settings: Default::default(),
+            price_region: PriceRegion::International,
+            fx_cny_per_usd: default_fx_cny_per_usd(),
+            custom_prices: Default::default(),
+            relay_multipliers: Default::default(),
+            ledger_retention_days: default_ledger_retention_days(),
         }
     }
 }
@@ -362,68 +386,6 @@ pub struct HudNotificationEvent {
     pub high_risk: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UsageRecord {
-    pub id: String,
-    pub event_key: String,
-    pub timestamp_ms: i64,
-    pub date: String,
-    pub agent: AgentKind,
-    pub session_id: String,
-    pub project: String,
-    pub model: String,
-    pub input_tokens: u64,
-    pub output_tokens: u64,
-    #[serde(default)]
-    pub reasoning_tokens: u64,
-    pub cache_read_tokens: u64,
-    pub cache_write_tokens: u64,
-    pub cost_usd: f64,
-    #[serde(default)]
-    pub model_provider: Option<String>,
-    #[serde(default)]
-    pub is_local_free: bool,
-    #[serde(default)]
-    pub duration_ms: Option<u64>,
-    #[serde(default)]
-    pub context_window: Option<u64>,
-    #[serde(default)]
-    pub compacted: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DailyUsageBucket {
-    pub date: String,
-    pub total_tokens: u64,
-    pub input_tokens: u64,
-    pub output_tokens: u64,
-    pub cache_tokens: u64,
-    pub cost_usd: f64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UsageBreakdownItem {
-    pub key: String,
-    pub total_tokens: u64,
-    pub cost_usd: f64,
-    pub events_count: usize,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct UsageSummary {
-    pub today_tokens: u64,
-    pub today_cost_usd: f64,
-    pub last_5h_tokens: u64,
-    pub last_5h_cost_usd: f64,
-    pub last_30d_tokens: u64,
-    pub last_30d_cost_usd: f64,
-    pub daily_budget_usd: f64,
-    pub budget_ratio: f64,
-    pub daily: Vec<DailyUsageBucket>,
-    pub by_agent: Vec<UsageBreakdownItem>,
-    pub by_model: Vec<UsageBreakdownItem>,
-    pub by_project: Vec<UsageBreakdownItem>,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MonitorInfoView {
@@ -478,6 +440,10 @@ pub enum IpcResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HudSnapshot {
+    /// UTC build time of this snapshot; excluded from fact-change comparisons
+    /// (quiet rounds publish only a clock heartbeat instead of the full snapshot).
+    #[serde(default)]
+    pub generated_at_ms: i64,
     pub sessions: Vec<SessionView>,
     pub approvals: Vec<ApprovalRequest>,
     #[serde(default)]

@@ -2,7 +2,7 @@ use crate::agents::claude::registry_file::{entrypoint_to_surface, RegistryEntry}
 use crate::agents::claude::routes::RouteInfo;
 use crate::agents::claude::usage::extract_usage_delta;
 use crate::agents::common::parse_rfc3339_ms;
-use crate::agents::types::{ScanOutput, SessionDelta, TrackerState};
+use crate::agents::types::{ScanOutput, SessionDelta, TrackerState, UsageMark};
 use crate::protocol::{AgentKind, SessionStatus};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -45,6 +45,15 @@ pub fn is_claude_prompt(value: &Value) -> bool {
             || s.starts_with("<wake")
             || s.starts_with("[Request interrupted")
     })
+}
+
+/// Returns the line timestamp when a turn-boundary mark may be emitted from this
+/// line: only main-session transcripts count, and sidechain rows are skipped.
+fn mark_ts(is_subagent: bool, value: &Value, line_ts: Option<i64>) -> Option<i64> {
+    if is_subagent || value["isSidechain"] == true {
+        return None;
+    }
+    line_ts
 }
 
 /// Parses newly appended JSONL lines for a Claude Code main or subagent transcript.
@@ -142,6 +151,9 @@ pub fn parse_transcript_lines(
                 if sub == "compact_boundary" {
                     compacted = true;
                     activity = "上下文已压缩 (compacted)".to_string();
+                    if let Some(ts) = mark_ts(is_subagent, &val, line_ts) {
+                        out.marks.push(UsageMark::compaction(AgentKind::ClaudeCode, session_id.clone(), ts));
+                    }
                 } else if matches!(sub, "turn_duration" | "stop_hook_summary") {
                     if let Some(ms) = val["durationMs"].as_u64() {
                         last_duration_ms = Some(ms);
@@ -155,7 +167,13 @@ pub fn parse_transcript_lines(
                 if let Some(ts) = line_ts {
                     request_at_ms[chain] = Some(ts);
                 }
-                if title_priority >= 2 && is_claude_prompt(&val) {
+                let is_prompt = is_claude_prompt(&val);
+                if is_prompt {
+                    if let Some(ts) = mark_ts(is_subagent, &val, line_ts) {
+                        out.marks.push(UsageMark::prompt(AgentKind::ClaudeCode, session_id.clone(), ts));
+                    }
+                }
+                if title_priority >= 2 && is_prompt {
                     if let Some(prompt_text) = extract_user_text(&val) {
                         let snippet: String = prompt_text.chars().take(60).collect();
                         if !snippet.is_empty() {
@@ -197,6 +215,7 @@ pub fn parse_transcript_lines(
                     model = Some(m.to_string());
                 }
                 let mut asked_user = false;
+                let mut call_tools: Vec<String> = Vec::new();
                 if let Some(blocks) = message["content"].as_array() {
                     for block in blocks.iter().filter(|b| b["type"] == "tool_use") {
                         let name = block["name"].as_str().unwrap_or("tool").to_string();
@@ -207,6 +226,9 @@ pub fn parse_transcript_lines(
                             open_tool_ids.push((id.to_string(), name.clone()));
                         }
                         active_tools.insert(name.clone());
+                        if !call_tools.contains(&name) {
+                            call_tools.push(name.clone());
+                        }
                         activity = format!("调用工具: {name}");
                     }
                 }
@@ -240,6 +262,7 @@ pub fn parse_transcript_lines(
                     route,
                     duration_ms,
                     compacted,
+                    call_tools,
                     tracker,
                 ) {
                     out.usages.push(usage);

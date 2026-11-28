@@ -122,7 +122,7 @@ fn scan_one_session(settings_path: &Path, raw_id: &str, tracker: &mut TrackerSta
             (cur.0.max(prev.0), cur.1.max(prev.1), cur.2.max(prev.2), cur.3.max(prev.3), cur.4.max(prev.4)),
         );
         let stable = format!("tot-{}", cur.0 + cur.1 + cur.2 + cur.3 + cur.4);
-        out.usages.push(UsageDelta {
+        out.usages.push(UsageDelta { tools: Vec::new(),
             event_key: make_event_key(AgentKind::Droid, &session_id, Some(&stable), raw_id, 1),
             timestamp_ms: updated_ms, agent: AgentKind::Droid, session_id: session_id.clone(),
             project: project_from_cwd(AgentKind::Droid, cwd.as_deref()), model: model.clone(),

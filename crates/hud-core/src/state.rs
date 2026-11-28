@@ -1,6 +1,6 @@
 use crate::account_monitor::{status::ServiceIncident, AccountMonitor};
 use crate::agents::eco::plans_relays::{project_manual_relays, ManualRelay, RelayReadings};
-use crate::agents::types::{SessionDelta, UsageDelta};
+use crate::agents::types::SessionDelta;
 use crate::ledger::UsageLedger;
 use crate::protocol::*;
 use crate::safety::assess_risk;
@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 mod approval_resolution;
 mod approval_submission;
+mod ledger_queries;
 mod lifecycle;
 #[cfg(test)]
 mod interaction_tests;
@@ -44,6 +45,8 @@ struct HudStateInner {
     http_bridge_token: Option<String>,
     rail_collapsed: bool,
     hotkeys: Vec<HotkeyBindingStatus>,
+    /// Throttle for persisting the session cache into the ledger DB.
+    sessions_saved_at_ms: i64,
 }
 
 #[derive(Clone)]
@@ -70,18 +73,31 @@ impl HudStateManager {
             .unwrap_or_default();
         let base_dir = config_path.as_deref().and_then(|p| p.parent());
         let history_path = base_dir.map(|dir| dir.join("history.json"));
-        let ledger_path = base_dir.map(|dir| dir.join("ledger.jsonl"));
+        let ledger_path = base_dir.map(|dir| dir.join("ledger.sqlite"));
         let history = history_path
             .as_deref()
             .and_then(load_history_from_path)
             .unwrap_or_default();
-        let ledger = UsageLedger::load(ledger_path);
+        let mut ledger = UsageLedger::load(ledger_path);
+        ledger.set_retention_days(config.ledger_retention_days);
+        // Rebuild the recent-session list instantly after a restart; scanner
+        // deltas merge into these on the next pass.
+        let now_ms = Utc::now().timestamp_millis();
+        let restored_sessions: HashMap<String, SessionView> = ledger
+            .load_sessions()
+            .into_iter()
+            .filter(|s| {
+                s.source != SessionSource::Process
+                    && now_ms - s.updated_at_ms < 2 * 3_600_000
+            })
+            .map(|s| (s.id.clone(), s))
+            .collect();
 
         let (notify_tx, _) = broadcast::channel(64);
         let (notify_event_tx, _) = broadcast::channel(64);
         Self {
             inner: Arc::new(Mutex::new(HudStateInner {
-                sessions: HashMap::new(),
+                sessions: restored_sessions,
                 approvals: HashMap::new(),
                 native_receipts: Vec::new(),
                 native_choices: HashMap::new(),
@@ -98,6 +114,7 @@ impl HudStateManager {
                 http_bridge_token: None,
                 rail_collapsed: false,
                 hotkeys: Vec::new(),
+                sessions_saved_at_ms: 0,
             })),
             notify_tx,
             notify_event_tx,
@@ -113,7 +130,7 @@ impl HudStateManager {
         let mut guard = self.inner.lock().expect("HudStateInner mutex poisoned");
         guard.http_bridge_url = url;
         guard.http_bridge_token = token;
-        self.broadcast_locked(&guard);
+        self.broadcast_locked(&mut guard);
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<HudSnapshot> {
@@ -129,11 +146,11 @@ impl HudStateManager {
     }
 
     pub fn snapshot(&self) -> HudSnapshot {
-        let guard = self.inner.lock().expect("HudStateInner mutex poisoned");
-        self.build_snapshot_locked(&guard)
+        let mut guard = self.inner.lock().expect("HudStateInner mutex poisoned");
+        self.build_snapshot_locked(&mut guard)
     }
 
-    fn build_snapshot_locked(&self, guard: &HudStateInner) -> HudSnapshot {
+    fn build_snapshot_locked(&self, guard: &mut HudStateInner) -> HudSnapshot {
         let mut counts: HashMap<&str, usize> = HashMap::new();
         let mut approvals: Vec<ApprovalRequest> = guard
             .approvals
@@ -216,7 +233,26 @@ impl HudStateManager {
             .cloned()
             .collect();
 
-        let usage = guard.ledger.summarize_with_relays(guard.config.daily_budget_usd, Some(&guard.relay_readings));
+        let usage = guard.ledger.summarize_with_relays(&guard.config, Some(&guard.relay_readings));
+
+        // Throttled persistence of the session cache: scanner deltas rebuild the
+        // HUD instantly after a restart without re-reading unchanged transcripts.
+        let now_ms = Utc::now().timestamp_millis();
+        if now_ms - guard.sessions_saved_at_ms > 10_000 && !guard.sessions.is_empty() {
+            guard.sessions_saved_at_ms = now_ms;
+            let cache: Vec<SessionView> = {
+                let mut list: Vec<SessionView> = guard
+                    .sessions
+                    .values()
+                    .filter(|s| s.source != SessionSource::Process)
+                    .cloned()
+                    .collect();
+                list.sort_by(|a, b| b.updated_at_ms.cmp(&a.updated_at_ms));
+                list.truncate(120);
+                list
+            };
+            guard.ledger.save_sessions(&cache);
+        }
 
         let mut config = guard.config.clone();
         config.relay_settings.extend(
@@ -225,6 +261,7 @@ impl HudStateManager {
         let mut account_analytics = guard.account_monitor.snapshot();
         project_manual_relays(&mut account_analytics.relays, &guard.manual_relays);
         HudSnapshot {
+            generated_at_ms: Utc::now().timestamp_millis(),
             sessions,
             approvals,
             native_receipts: guard.native_receipts.iter().rev().filter(|receipt| {
@@ -245,7 +282,7 @@ impl HudStateManager {
         }
     }
 
-    fn broadcast_locked(&self, guard: &HudStateInner) {
+    fn broadcast_locked(&self, guard: &mut HudStateInner) {
         let snap = self.build_snapshot_locked(guard);
         let _ = self.notify_tx.send(snap);
     }
@@ -285,11 +322,27 @@ impl HudStateManager {
         guard.config.glow_warn_pct = guard.config.glow_warn_pct.clamp(20, 90);
         let min_danger = (guard.config.glow_warn_pct + 5).min(100);
         guard.config.glow_danger_pct = guard.config.glow_danger_pct.clamp(min_danger, 100);
+        // Ledger pricing + retention limits.
+        guard.config.fx_cny_per_usd = guard.config.fx_cny_per_usd.clamp(0.5, 100.0);
+        guard.config.ledger_retention_days = guard.config.ledger_retention_days.clamp(7, 3650);
+        guard
+            .config
+            .custom_prices
+            .retain(|_, price| price.input.max(price.output).max(price.cache_read).max(price.cache_write) <= 100_000.0);
+        if guard.config.custom_prices.len() > 500 {
+            guard.config.custom_prices.clear();
+        }
+        guard
+            .config
+            .relay_multipliers
+            .retain(|_, mult| (0.01..=100.0).contains(mult));
+        let retention_days = guard.config.ledger_retention_days;
+        guard.ledger.set_retention_days(retention_days);
         let updated = guard.config.clone();
         if let Some(path) = self.config_path.as_deref() {
             let _ = save_config_to_path(path, &updated);
         }
-        self.broadcast_locked(&guard);
+        self.broadcast_locked(&mut guard);
         updated
     }
 
@@ -299,7 +352,7 @@ impl HudStateManager {
             return false;
         }
         guard.rail_collapsed = collapsed;
-        self.broadcast_locked(&guard);
+        self.broadcast_locked(&mut guard);
         true
     }
 
@@ -313,7 +366,7 @@ impl HudStateManager {
     pub fn set_hotkey_statuses(&self, statuses: Vec<HotkeyBindingStatus>) {
         let mut guard = self.inner.lock().expect("HudStateInner mutex poisoned");
         guard.hotkeys = statuses;
-        self.broadcast_locked(&guard);
+        self.broadcast_locked(&mut guard);
     }
 
     pub(crate) async fn lock_account_refresh(&self) -> tokio::sync::MutexGuard<'_, ()> {
@@ -323,7 +376,7 @@ impl HudStateManager {
     pub fn replace_manual_relays(&self, entries: BTreeMap<String, ManualRelay>) {
         let mut inner = self.inner.lock().expect("HudStateInner mutex poisoned");
         inner.manual_relays = entries;
-        self.broadcast_locked(&inner);
+        self.broadcast_locked(&mut inner);
     }
 
     pub(crate) fn manual_relays(&self) -> BTreeMap<String, ManualRelay> {
@@ -344,13 +397,13 @@ impl HudStateManager {
     pub(crate) fn set_service_incident(&self, agent: AgentKind, incident: Option<ServiceIncident>) {
         let mut guard = self.inner.lock().expect("HudStateInner mutex poisoned");
         guard.account_monitor.set_incident(agent, incident);
-        self.broadcast_locked(&guard);
+        self.broadcast_locked(&mut guard);
     }
 
     pub(crate) fn expire_service_incident(&self, agent: AgentKind) {
         let mut guard = self.inner.lock().expect("HudStateInner mutex poisoned");
         if guard.account_monitor.expire_incident(agent) {
-            self.broadcast_locked(&guard);
+            self.broadcast_locked(&mut guard);
         }
     }
 
@@ -361,7 +414,7 @@ impl HudStateManager {
         inner.relay_readings = relays;
         let notifications = inner.account_monitor.update(&mut accounts, &inner.accounts, &inner.ledger);
         guard.accounts.clone_from(&accounts);
-        self.broadcast_locked(&guard);
+        self.broadcast_locked(&mut guard);
         if !guard.config.dnd {
             for notification in notifications {
                 self.emit_notification(notification);
@@ -370,101 +423,13 @@ impl HudStateManager {
         accounts
     }
 
-    pub fn record_usage_delta(&self, delta: UsageDelta) -> bool {
-        let mut guard = self.inner.lock().expect("HudStateInner mutex poisoned");
-        let inserted = guard.ledger.record_delta(delta);
-        if inserted {
-            self.broadcast_locked(&guard);
-        }
-        inserted
-    }
-
-    pub fn resolve_top_approval_via_hotkey(&self, approve: bool) -> Result<String, String> {
-        let target = {
-            let guard = self.inner.lock().expect("HudStateInner mutex poisoned");
-            guard
-                .approvals
-                .values()
-                .filter(|e| matches!(e.request.interaction, ApprovalInteraction::Tool))
-                .min_by_key(|e| e.request.created_at_ms)
-                .map(|e| e.request.clone())
-        };
-
-        let Some(req) = target else {
-            return Err("当前没有待审批请求".to_string());
-        };
-
-        if approve && req.risk_level == RiskLevel::High {
-            return Err("高危操作禁止快捷键直接放行，请在面板人工确认".to_string());
-        }
-
-        let decision = if approve {
-            ApprovalDecision::AllowOnce
-        } else {
-            ApprovalDecision::Deny {
-                reason: Some("全局快捷键快速拒绝".to_string()),
-            }
-        };
-
-        if self.resolve_approval(&req.id, decision) {
-            Ok(format!("[{}] {}", req.tool_name, req.summary))
-        } else {
-            Err("审批已被处理".to_string())
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn record_usage(
-        &self,
-        event_key: String,
-        timestamp_ms: i64,
-        agent: AgentKind,
-        session_id: String,
-        project: String,
-        model: String,
-        input_tokens: u64,
-        output_tokens: u64,
-        cache_read_tokens: u64,
-        cache_write_tokens: u64,
-    ) -> bool {
-        let mut guard = self.inner.lock().expect("HudStateInner mutex poisoned");
-        let inserted = guard.ledger.record(
-            event_key,
-            timestamp_ms,
-            agent,
-            session_id,
-            project,
-            model,
-            input_tokens,
-            output_tokens,
-            cache_read_tokens,
-            cache_write_tokens,
-        );
-        if inserted {
-            self.broadcast_locked(&guard);
-        }
-        inserted
-    }
-
-    pub fn clear_ledger(&self) -> HudSnapshot {
-        let mut guard = self.inner.lock().expect("HudStateInner mutex poisoned");
-        guard.ledger.clear();
-        self.broadcast_locked(&guard);
-        self.build_snapshot_locked(&guard)
-    }
-
-    pub fn export_ledger_csv(&self) -> String {
-        let guard = self.inner.lock().expect("HudStateInner mutex poisoned");
-        guard.ledger.export_csv_with_relays(Some(&guard.relay_readings))
-    }
-
     pub fn revoke_session_rule(&self, session_id: &str, tool_name: &str) -> HudSnapshot {
         let mut guard = self.inner.lock().expect("HudStateInner mutex poisoned");
         guard
             .always_allow
             .remove(&(session_id.to_string(), tool_name.to_string()));
-        self.broadcast_locked(&guard);
-        self.build_snapshot_locked(&guard)
+        self.broadcast_locked(&mut guard);
+        self.build_snapshot_locked(&mut guard)
     }
 
     pub fn add_global_allow_tool(&self, tool_name: &str) -> HudSnapshot {
@@ -481,9 +446,9 @@ impl HudStateManager {
             if let Some(path) = self.config_path.as_deref() {
                 let _ = save_config_to_path(path, &guard.config);
             }
-            self.broadcast_locked(&guard);
+            self.broadcast_locked(&mut guard);
         }
-        self.build_snapshot_locked(&guard)
+        self.build_snapshot_locked(&mut guard)
     }
 
     pub fn remove_global_allow_tool(&self, tool_name: &str) -> HudSnapshot {
@@ -497,9 +462,9 @@ impl HudStateManager {
             if let Some(path) = self.config_path.as_deref() {
                 let _ = save_config_to_path(path, &guard.config);
             }
-            self.broadcast_locked(&guard);
+            self.broadcast_locked(&mut guard);
         }
-        self.build_snapshot_locked(&guard)
+        self.build_snapshot_locked(&mut guard)
     }
 
     pub fn clear_history(&self) -> HudSnapshot {
@@ -508,8 +473,8 @@ impl HudStateManager {
         if let Some(path) = self.history_path.as_deref() {
             let _ = save_history_to_path(path, &guard.history);
         }
-        self.broadcast_locked(&guard);
-        self.build_snapshot_locked(&guard)
+        self.broadcast_locked(&mut guard);
+        self.build_snapshot_locked(&mut guard)
     }
 
     pub fn handle_ipc_request(&self, req: IpcRequest) -> IpcAction {
@@ -597,6 +562,9 @@ impl HudStateManager {
     pub fn apply_session_delta(&self, delta: SessionDelta) {
         let mut guard = self.inner.lock().expect("HudStateInner mutex poisoned");
         let has_pending = guard.approvals.values().any(|a| a.request.session_id == delta.session_id);
+        let parent = delta.parent_session_id.clone();
+        let agent = delta.agent;
+        let session_id = delta.session_id.clone();
         let changed = if let Some(existing) = guard.sessions.get_mut(&delta.session_id) {
             if existing.source == SessionSource::Hook
                 && delta.source != SessionSource::Hook
@@ -611,8 +579,14 @@ impl HudStateManager {
             guard.sessions.insert(sid, delta.into_session_view(title, has_pending));
             true
         };
+        // Persist parent attribution for the per-session analytics joins.
+        if let Some(parent) = parent {
+            guard
+                .ledger
+                .record_session_facts(vec![(agent, session_id, None, Some(parent))]);
+        }
         if changed {
-            self.broadcast_locked(&guard);
+            self.broadcast_locked(&mut guard);
         }
     }
 
@@ -652,7 +626,7 @@ impl HudStateManager {
         }
 
         if changed {
-            self.broadcast_locked(&guard);
+            self.broadcast_locked(&mut guard);
         }
     }
 

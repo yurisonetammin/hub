@@ -121,7 +121,7 @@ pub fn parse_copilot_events(
                         } else {
                             raw_model.clone()
                         };
-                        out.usages.push(UsageDelta {
+                        out.usages.push(UsageDelta { tools: Vec::new(),
                             event_key,
                             timestamp_ms: at_ms,
                             agent: AgentKind::Copilot,

@@ -46,7 +46,7 @@ impl UsageStore {
             ))
         });
         let Ok(rows) = rows else { return out };
-        let rate_cache = RateCache::new(*pricing);
+        let rate_cache = RateCache::new(*pricing, super::largest_contexts(&self.conn));
         for row in rows.flatten() {
             let (
                 date, at_ms, agent, session_id, project, model, provider, is_local_free,
@@ -56,7 +56,7 @@ impl UsageStore {
             let Ok(agent_kind) = AgentKind::from_str(&agent) else { continue };
             let mut sums = Sums::default();
             sums.add(input, output, reasoning, cache_read, cache_write);
-            let rates = rate_cache.rates(&agent_kind, &provider, &model);
+            let rates = rate_cache.rates(&agent_kind, &provider, &model, is_local_free != 0);
             let cost = pricing::cost_usd(&rates, pricing.fx_cny_per_usd, &sums.tokens());
             out.push_str(&format!(
                 "{},{},{},{},{},{},{},{},{},{},{},{:.6},{},{},{},{},{}\n",
@@ -100,7 +100,7 @@ impl UsageStore {
         let cutoff = now_ms - 30 * 86_400_000;
         let Ok(mut stmt) = self.conn.prepare(
             "SELECT at_ms, model, COALESCE(provider,''), input, output, reasoning, cache_read, cache_write, event_key
-             FROM usage_event WHERE agent = ?1 AND at_ms >= ?2 AND provider IS NOT NULL
+             FROM usage_event WHERE agent = ?1 AND at_ms >= ?2 AND provider IS NOT NULL AND is_local_free = 0
              ORDER BY at_ms ASC",
         ) else {
             return SubscriptionValue { usd: 0.0, partial: true };

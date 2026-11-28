@@ -119,6 +119,7 @@ export interface WindowOutlook {
   exhaustion_at_ms: number | null;
   cycle_estimate: boolean;
   early_reset_at_ms: number | null;
+  history?: { at_ms: number; used_pct: number }[];
 }
 
 export interface PlanValue {

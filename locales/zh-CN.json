@@ -235,6 +235,11 @@
   "ledger.origin_multiplier": "倍率",
   "ledger.origin_custom": "自定义",
   "ledger.origin_local": "本地",
+  "ledger.rate_unset": "未设置",
+  "ledger.price_list_custom_only": "近 30 天无该模型用量，以下为自定义价目（可编辑/删除）",
+  "ledger.sub_agent": "子 Agent",
+  "ledger.sub_agents_count": "含 {{n}} 个子 Agent",
+  "ledger.quota_history": "配额历史",
 
   "drawer.dnd_on": "已开启免打扰",
   "drawer.dnd_off": "开启免打扰",

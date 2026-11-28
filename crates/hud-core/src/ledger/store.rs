@@ -9,7 +9,7 @@ use chrono::{DateTime, Local, Utc};
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 
-pub const SCHEMA_VERSION: i32 = 1;
+pub const SCHEMA_VERSION: i32 = 2;
 /// Alignment of `usage_bucket` rows: 15-minute UTC buckets.
 pub const BUCKET_MS: i64 = 900_000;
 
@@ -90,19 +90,6 @@ CREATE INDEX IF NOT EXISTS usage_event_at ON usage_event(at_ms);
 CREATE INDEX IF NOT EXISTS usage_event_session ON usage_event(agent, session_id, at_ms);
 CREATE INDEX IF NOT EXISTS usage_event_model ON usage_event(model, at_ms);
 CREATE INDEX IF NOT EXISTS usage_event_date ON usage_event(date);
-CREATE TABLE IF NOT EXISTS usage_bucket(
-    agent TEXT NOT NULL,
-    model TEXT NOT NULL,
-    at_ms INTEGER NOT NULL,
-    input INTEGER NOT NULL DEFAULT 0,
-    output INTEGER NOT NULL DEFAULT 0,
-    reasoning INTEGER NOT NULL DEFAULT 0,
-    cache_read INTEGER NOT NULL DEFAULT 0,
-    cache_write INTEGER NOT NULL DEFAULT 0,
-    updated_at_ms INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY(agent, model, at_ms)
-) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS usage_bucket_at ON usage_bucket(at_ms);
 CREATE TABLE IF NOT EXISTS usage_mark(
     agent TEXT NOT NULL,
     session_id TEXT NOT NULL,
@@ -136,6 +123,34 @@ CREATE TABLE IF NOT EXISTS ingestion_checkpoint(
 CREATE TABLE IF NOT EXISTS ledger_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 "#;
 
+/// 15-minute rollups keyed down to (session, project, provider, free-tier, model)
+/// so every summary/statistics/heatmap query reads pre-aggregated rows instead of
+/// scanning `usage_event`. Calls counts move with new events; token deltas keep
+/// re-emitted events from double-counting.
+const BUCKET_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS usage_bucket(
+    agent TEXT NOT NULL,
+    session_id TEXT NOT NULL DEFAULT '',
+    project TEXT NOT NULL DEFAULT '',
+    provider TEXT NOT NULL DEFAULT '',
+    is_local_free INTEGER NOT NULL DEFAULT 0,
+    model TEXT NOT NULL,
+    at_ms INTEGER NOT NULL,
+    date TEXT NOT NULL DEFAULT '',
+    input INTEGER NOT NULL DEFAULT 0,
+    output INTEGER NOT NULL DEFAULT 0,
+    reasoning INTEGER NOT NULL DEFAULT 0,
+    cache_read INTEGER NOT NULL DEFAULT 0,
+    cache_write INTEGER NOT NULL DEFAULT 0,
+    calls INTEGER NOT NULL DEFAULT 0,
+    updated_at_ms INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(agent, session_id, project, provider, is_local_free, model, at_ms)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS usage_bucket_at ON usage_bucket(at_ms);
+CREATE INDEX IF NOT EXISTS usage_bucket_date ON usage_bucket(date);
+"#;
+
+mod bucket_delta;
 mod persist;
 mod writes;
 
@@ -188,21 +203,29 @@ impl UsageStore {
              PRAGMA synchronous=OFF;",
         )?;
         conn.execute_batch(SCHEMA_SQL)?;
+        conn.execute_batch(BUCKET_SQL)?;
         migrate(&conn)?;
         Ok(Self { conn })
     }
 
     // ------------------------------------------------------------- maintenance
 
-    // ---------------------------------------------------------------- maintenance
-
-    /// Removes usage rows older than `cutoff_ms`. Returns pruned row counts.
+    /// Removes usage rows older than `cutoff_ms`. Returns pruned row counts per
+    /// table: (events, buckets, marks).
     pub fn prune_older_than(&self, cutoff_ms: i64) -> (usize, usize, usize) {
-        let _ = self.conn.execute("DELETE FROM usage_event WHERE at_ms < ?1", rusqlite::params![cutoff_ms]);
-        let _ = self.conn.execute("DELETE FROM usage_bucket WHERE at_ms < ?1", rusqlite::params![cutoff_ms]);
-        let _ = self.conn.execute("DELETE FROM usage_mark WHERE at_ms < ?1", rusqlite::params![cutoff_ms]);
-        let events = self.conn.changes() as usize;
-        (events, 0, 0)
+        let events = self
+            .conn
+            .execute("DELETE FROM usage_event WHERE at_ms < ?1", rusqlite::params![cutoff_ms])
+            .unwrap_or(0);
+        let buckets = self
+            .conn
+            .execute("DELETE FROM usage_bucket WHERE at_ms < ?1", rusqlite::params![cutoff_ms])
+            .unwrap_or(0);
+        let marks = self
+            .conn
+            .execute("DELETE FROM usage_mark WHERE at_ms < ?1", rusqlite::params![cutoff_ms])
+            .unwrap_or(0);
+        (events, buckets, marks)
     }
 
     pub fn vacuum(&self) {
@@ -218,21 +241,6 @@ impl UsageStore {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct TokenDelta {
-    pub input: i64,
-    pub output: i64,
-    pub reasoning: i64,
-    pub cache_read: i64,
-    pub cache_write: i64,
-}
-
-impl TokenDelta {
-    fn any(&self) -> bool {
-        self.input != 0 || self.output != 0 || self.reasoning != 0 || self.cache_read != 0 || self.cache_write != 0
-    }
-}
-
 fn is_corruption(err: &rusqlite::Error) -> bool {
     matches!(
         err,
@@ -245,8 +253,22 @@ fn is_corruption(err: &rusqlite::Error) -> bool {
 
 fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version < 2 {
+        // v2 rebuilt usage_bucket with session/project/provider/free-tier dims
+        // and a calls counter: derived data, so drop + rebuild from events.
+        conn.execute_batch("DROP TABLE IF EXISTS usage_bucket;")?;
+        conn.execute_batch(BUCKET_SQL)?;
+        conn.execute_batch(&format!(
+            "INSERT INTO usage_bucket(agent, session_id, project, provider, is_local_free, model,
+                                        at_ms, date, input, output, reasoning, cache_read, cache_write, calls, updated_at_ms)
+             SELECT agent, session_id, project, COALESCE(provider,''), is_local_free, model,
+                    (at_ms/{BUCKET_MS})*{BUCKET_MS}, MAX(date), SUM(input), SUM(output), SUM(reasoning),
+                    SUM(cache_read), SUM(cache_write), COUNT(*), 0
+             FROM usage_event
+             GROUP BY agent, session_id, project, provider, is_local_free, model, (at_ms/{BUCKET_MS})*{BUCKET_MS};"
+        ))?;
+    }
     if version < SCHEMA_VERSION {
-        // v1 is the initial schema; future migrations chain here.
         conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
     }
     Ok(())
@@ -289,6 +311,50 @@ mod tests {
         let mut stmt = store.conn.prepare("SELECT input,output,cache_read FROM usage_bucket").unwrap();
         let b: (i64, i64, i64) = stmt.query_row([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
         assert_eq!(b, (150, 12, 60));
+    }
+
+    #[test]
+    fn v1_database_migrates_and_rebuilds_buckets() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("ledger.sqlite");
+        {
+            // A hand-built v1 database: old bucket schema + one event + one junk row.
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE usage_event(agent TEXT NOT NULL, session_id TEXT NOT NULL, event_key TEXT NOT NULL,
+                    at_ms INTEGER NOT NULL, date TEXT NOT NULL DEFAULT '', project TEXT NOT NULL DEFAULT '',
+                    model TEXT NOT NULL DEFAULT '', provider TEXT, is_local_free INTEGER NOT NULL DEFAULT 0,
+                    input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0, reasoning INTEGER NOT NULL DEFAULT 0,
+                    cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0,
+                    duration_ms INTEGER, context_window INTEGER, compacted INTEGER NOT NULL DEFAULT 0,
+                    tools TEXT NOT NULL DEFAULT '[]', PRIMARY KEY(agent, session_id, event_key)) WITHOUT ROWID;
+                 CREATE TABLE usage_bucket(agent TEXT NOT NULL, model TEXT NOT NULL, at_ms INTEGER NOT NULL,
+                    input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0, reasoning INTEGER NOT NULL DEFAULT 0,
+                    cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0,
+                    updated_at_ms INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(agent, model, at_ms)) WITHOUT ROWID;
+                 INSERT INTO usage_event(agent,session_id,event_key,at_ms,date,project,model,provider,is_local_free,input,output)
+                    VALUES('claude_code','s1','k1',1700000000000,'2026-01-01','proj','m1','anthropic',0,1000,50);
+                 INSERT INTO usage_bucket VALUES('claude_code','junk',0,999,0,0,0,0,0);
+                 PRAGMA user_version = 1;",
+            )
+            .unwrap();
+        }
+        let store = UsageStore::open(&path).unwrap();
+        let total: i64 = store
+            .conn
+            .query_row("SELECT COUNT(*) FROM usage_bucket", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(total, 1, "junk v1 bucket dropped, event-derived bucket rebuilt");
+        let input: i64 = store
+            .conn
+            .query_row("SELECT input FROM usage_bucket", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(input, 1000);
+        let calls: i64 = store
+            .conn
+            .query_row("SELECT calls FROM usage_bucket", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(calls, 1);
     }
 
     #[test]

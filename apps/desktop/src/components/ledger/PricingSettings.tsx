@@ -5,6 +5,8 @@ import { useI18n } from "../../i18n";
 import type {
   CustomPrice,
   HudConfig,
+  PriceCurrency,
+  PriceListEntry,
   PriceListResponse,
   PriceRegion,
 } from "../../types";
@@ -59,6 +61,28 @@ export function PricingSettings({ onToast }: { onToast: (msg: string) => void })
   const region: PriceRegion = config?.price_region ?? data?.region ?? "international";
   const customMap: Record<string, CustomPrice> = config?.custom_prices ?? {};
   const entries = data?.entries ?? [];
+  // Custom-priced models with no usage in the last 30 days never appear in the
+  // backend list — merge them in so they stay visible, editable and deletable.
+  const listed = new Set(entries.map((e) => e.model.toLowerCase()));
+  const fallbackCurrency: PriceCurrency = region === "china" ? "cny" : "usd";
+  const customOnly: PriceListEntry[] = Object.entries(customMap)
+    .filter(([model]) => !listed.has(model.toLowerCase()))
+    .map(([model, c]) => ({
+      model,
+      currency: c.currency ?? fallbackCurrency,
+      input: c.input ?? 0,
+      output: c.output ?? 0,
+      cache_read: c.cache_read ?? 0,
+      cache_write: c.cache_write ?? 0,
+      origin: "custom" as const,
+      is_custom: true,
+      tokens_30d: 0,
+      cost_30d_usd: 0,
+    }));
+  const rows = [...entries, ...customOnly].sort(
+    (a, b) => b.cost_30d_usd - a.cost_30d_usd || a.model.localeCompare(b.model),
+  );
+  const customOnlySet = new Set(customOnly.map((e) => e.model));
   const relayHosts = [
     ...(data?.relays ?? []).map((r) => r.host),
     ...Object.keys(config?.relay_multipliers ?? {}).filter(
@@ -147,8 +171,14 @@ export function PricingSettings({ onToast }: { onToast: (msg: string) => void })
             <span className="text-[10px] font-medium text-slate-400">{t("ledger.price_list")}</span>
             {loading && <span className="text-[9px] text-slate-500">{t("ledger.loading")}</span>}
           </div>
-          {entries.map((e) => {
+          {entries.length === 0 && customOnly.length > 0 && (
+            <div className="text-[9px] text-slate-500">{t("ledger.price_list_custom_only")}</div>
+          )}
+          {rows.map((e) => {
             const sym = e.currency === "cny" ? "¥" : "$";
+            const isCustomOnly = customOnlySet.has(e.model);
+            const rate = (v: number) =>
+              isCustomOnly && !(v > 0) ? t("ledger.rate_unset") : fmtRate(v);
             return (
               <div
                 key={e.model}
@@ -191,10 +221,10 @@ export function PricingSettings({ onToast }: { onToast: (msg: string) => void })
                 ) : (
                   <div className="truncate text-[9px] tabular-nums text-slate-500">
                     {t("ledger.tok_input")} {sym}
-                    {fmtRate(e.input)} · {t("ledger.tok_output")} {sym}
-                    {fmtRate(e.output)} · {t("ledger.tok_cache_read")} {sym}
-                    {fmtRate(e.cache_read)} · {t("ledger.tok_cache_write")} {sym}
-                    {fmtRate(e.cache_write)}
+                    {rate(e.input)} · {t("ledger.tok_output")} {sym}
+                    {rate(e.output)} · {t("ledger.tok_cache_read")} {sym}
+                    {rate(e.cache_read)} · {t("ledger.tok_cache_write")} {sym}
+                    {rate(e.cache_write)}
                   </div>
                 )}
               </div>

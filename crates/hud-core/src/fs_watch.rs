@@ -179,6 +179,7 @@ mod roots;
 
 pub use paths::{canonical_key, dedup_roots, owning_root, stat_differs};
 
+pub(crate) use roots::opencode_data_roots;
 pub use roots::watch_roots;
 
 /// Lists the top-level directories the session scanners read, for watch registration.

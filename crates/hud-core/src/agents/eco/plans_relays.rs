@@ -70,6 +70,8 @@ pub(crate) struct RelayReadings {
     pub(crate) views: Vec<RelayView>,
     pub(crate) accounts: Vec<AccountQuotaView>,
     prices: Vec<(Vec<Route>, RelayPrices)>,
+    /// Set whenever readings are replaced; feeds query-cache fingerprints.
+    pub(crate) updated_at_ms: i64,
 }
 
 impl RelayReadings {

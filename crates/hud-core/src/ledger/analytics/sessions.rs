@@ -1,32 +1,37 @@
 use super::{
-    hit_rate, row_sums, turn_index, PriceCtx, Sums, SELECT_SUMS,
+    hit_rate, largest_contexts, row_sums, turn_index, PriceCtx, Sums,
 };
+/// Bucket rollups: calls counter instead of COUNT(*).
+const SELECT_BUCKET_SUMS: &str =
+    "SUM(input), SUM(output), SUM(reasoning), SUM(cache_read), SUM(cache_write), SUM(calls)";
 use crate::agents::types::UsageMark;
 use crate::ledger::pricing;
-use crate::ledger::store::{bucket_start, EventRow, MarkRow, UsageStore};
+use crate::ledger::store::{bucket_start, UsageStore};
 use crate::protocol::{
     AgentKind, SessionUsageDetail,
     SessionUsageRef, StatisticsTotals,
     TokenBreakdown, TurnCall, TurnInfo,
 };
+mod rows;
+
 use chrono::Utc;
 use std::str::FromStr;
 
 impl UsageStore {
     // ---------------------------------------------------------- session views
 
-    /// Top sessions by total tokens within the last 30 days.
+    /// Top sessions by total tokens within the last 30 days (bucket rollups).
     pub fn session_refs(&self, limit: usize, pricing: &PriceCtx<'_>) -> Vec<SessionUsageRef> {
         let since_ms = Utc::now().timestamp_millis() - 30 * 86_400_000;
         let sql = format!(
             "SELECT e.agent, e.session_id, COALESCE(sm.parent_id, ''), e.project, e.model,
-                    COALESCE(e.provider,''), {SELECT_SUMS}, MIN(e.at_ms), MAX(e.at_ms)
-             FROM usage_event e
+                    COALESCE(e.provider,''), e.is_local_free, {SELECT_BUCKET_SUMS}, MIN(e.at_ms), MAX(e.at_ms)
+             FROM usage_bucket e
              LEFT JOIN session_mapping sm ON sm.agent = e.agent AND sm.session_id = e.session_id
              WHERE e.at_ms >= ?1
-             GROUP BY e.agent, e.session_id, e.provider, e.model
+             GROUP BY e.agent, e.session_id, e.provider, e.model, e.is_local_free
              ORDER BY SUM(e.input + e.output + e.reasoning + e.cache_read + e.cache_write) DESC
-             LIMIT {limit}"
+             LIMIT 400"
         );
         let Ok(mut stmt) = self.conn.prepare(&sql) else {
             return Vec::new();
@@ -39,17 +44,18 @@ impl UsageStore {
                 r.get::<_, String>(3)?,
                 r.get::<_, String>(4)?,
                 r.get::<_, String>(5)?,
-                row_sums(r, 6)?,
-                r.get::<_, i64>(12)?,
+                r.get::<_, i64>(6)? != 0,
+                row_sums(r, 7)?,
                 r.get::<_, i64>(13)?,
+                r.get::<_, i64>(14)?,
             ))
         }) else {
             return Vec::new();
         };
         let mut refs: Vec<SessionUsageRef> = Vec::new();
-        for (agent, session_id, parent, project, model, provider, sums, first, last) in rows.flatten() {
+        for (agent, session_id, parent, project, model, provider, is_local_free, sums, first, last) in rows.flatten() {
             let Ok(agent) = AgentKind::from_str(&agent) else { continue };
-            let cost = pricing.cost(agent, &provider, &model, false, &sums.tokens());
+            let cost = pricing.cost(agent, &provider, &model, is_local_free, &sums.tokens());
             if let Some(existing) = refs
                 .iter_mut()
                 .find(|r| r.session_id == session_id && r.agent == agent)
@@ -81,6 +87,7 @@ impl UsageStore {
                 });
             }
         }
+        refs.truncate(limit);
         refs.sort_by(|a, b| {
             b.total_tokens
                 .cmp(&a.total_tokens)
@@ -173,6 +180,9 @@ impl UsageStore {
             turn.total_tokens += tokens.total();
             turn.cost_usd += cost;
             turn.calls += 1;
+            if row.compacted {
+                turn.compacted = true;
+            }
             turn.context_used = tokens.prompt(); // latest call wins
             if let Some(w) = row.context_window {
                 turn.context_window = turn.context_window.max(w);
@@ -203,7 +213,11 @@ impl UsageStore {
         // Attach compaction marks + context windows + hit rates per turn.
         let session_model = rows.last().map(|r| r.model.clone()).unwrap_or_default();
         let reported_session = rows.iter().filter_map(|r| r.context_window).max();
-        let largest_session = self.largest_context(&session_model);
+        let contexts = largest_contexts(&self.conn);
+        let largest_session = contexts
+            .get(&(agent.cli_arg().to_string(), session_model.clone()))
+            .copied()
+            .unwrap_or(0);
         let session_window = pricing::context_window_for(&session_model, reported_session, largest_session);
         for turn in &mut turns {
             if compactions.iter().any(|at| *at >= turn.start_ms && *at <= turn.end_ms) {
@@ -215,7 +229,10 @@ impl UsageStore {
                     .last()
                     .map(|c| c.model.clone())
                     .unwrap_or_else(|| session_model.clone());
-                let turn_largest = self.largest_context(&model);
+                let turn_largest = contexts
+                    .get(&(agent.cli_arg().to_string(), model.clone()))
+                    .copied()
+                    .unwrap_or(0);
                 turn.context_window = pricing::context_window_for(&model, None, turn_largest);
             }
             if turn.context_window == 0 {
@@ -264,63 +281,5 @@ impl UsageStore {
             turns_by,
             turns,
         })
-    }
-
-    fn session_event_rows(&self, agent: AgentKind, session_id: &str) -> Option<Vec<EventRow>> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT at_ms, project, model, COALESCE(provider,''), is_local_free,
-                        input, output, reasoning, cache_read, cache_write,
-                        duration_ms, context_window, compacted, tools
-                 FROM usage_event WHERE agent = ?1 AND session_id = ?2 ORDER BY at_ms ASC",
-            )
-            .ok()?;
-        let rows = stmt
-            .query_map(rusqlite::params![agent.cli_arg(), session_id], |r| {
-                Ok(EventRow {
-                    agent,
-                    session_id: session_id.to_string(),
-                    event_key: String::new(),
-                    timestamp_ms: r.get(0)?,
-                    project: r.get(1)?,
-                    model: r.get(2)?,
-                    provider: Some(r.get::<_, String>(3)?),
-                    is_local_free: r.get::<_, i64>(4)? != 0,
-                    tokens: TokenBreakdown {
-                        input: r.get::<_, i64>(5)?.max(0) as u64,
-                        output: r.get::<_, i64>(6)?.max(0) as u64,
-                        reasoning: r.get::<_, i64>(7)?.max(0) as u64,
-                        cache_read: r.get::<_, i64>(8)?.max(0) as u64,
-                        cache_write: r.get::<_, i64>(9)?.max(0) as u64,
-                    },
-                    duration_ms: r.get::<_, Option<i64>>(10)?.map(|v| v.max(0) as u64),
-                    context_window: r.get::<_, Option<i64>>(11)?.map(|v| v.max(0) as u64),
-                    compacted: r.get::<_, i64>(12)? != 0,
-                    tools: serde_json::from_str(&r.get::<_, String>(13)?).unwrap_or_default(),
-                })
-            })
-            .ok()?;
-        Some(rows.flatten().collect())
-    }
-
-    fn session_marks(&self, agent: AgentKind, session_id: &str) -> Vec<MarkRow> {
-        let Ok(mut stmt) = self.conn.prepare(
-            "SELECT at_ms, kind FROM usage_mark WHERE agent = ?1 AND session_id = ?2 ORDER BY at_ms ASC",
-        ) else {
-            return Vec::new();
-        };
-        let rows = stmt.query_map(rusqlite::params![agent.cli_arg(), session_id], |r| {
-            Ok(MarkRow {
-                agent,
-                session_id: session_id.to_string(),
-                at_ms: r.get(0)?,
-                kind: r.get::<_, i64>(1)?.max(0) as u8,
-            })
-        });
-        match rows {
-            Ok(rows) => rows.flatten().collect(),
-            Err(_) => Vec::new(),
-        }
     }
 }

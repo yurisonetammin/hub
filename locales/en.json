@@ -235,6 +235,11 @@
   "ledger.origin_multiplier": "Multiplier",
   "ledger.origin_custom": "Custom",
   "ledger.origin_local": "Local",
+  "ledger.rate_unset": "Not set",
+  "ledger.price_list_custom_only": "No usage for these models in the last 30 days — custom prices below (editable/deletable)",
+  "ledger.sub_agent": "Sub-agent",
+  "ledger.sub_agents_count": "incl. {{n}} sub-agents",
+  "ledger.quota_history": "Quota history",
 
   "drawer.dnd_on": "DND Enabled",
   "drawer.dnd_off": "Enable DND",

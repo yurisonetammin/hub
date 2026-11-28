@@ -2,19 +2,40 @@ import { useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { api } from "../../api";
 import { useI18n } from "../../i18n";
-import type { AgentKind, SessionUsageDetail, TurnInfo } from "../../types";
+import type { AgentKind, SessionUsageDetail, SessionUsageRef, TurnInfo } from "../../types";
 import { MiniStackBar, fmtDay, fmtHM, fmtTokens, useResource } from "./common";
 
 const PAGE = 30;
 
-export function SessionDetail({ agent, sessionId }: { agent: AgentKind; sessionId: string }) {
+export function SessionDetail({
+  agent,
+  sessionId,
+  refs,
+}: {
+  agent: AgentKind;
+  sessionId: string;
+  refs?: SessionUsageRef[];
+}) {
   const { t } = useI18n();
   const [visible, setVisible] = useState(PAGE);
   const [openTurn, setOpenTurn] = useState<string | null>(null);
+  const [childSel, setChildSel] = useState<string | null>(null);
   const { data, loading } = useResource<SessionUsageDetail | null>(
     () => api.ledgerSessionDetail(agent, sessionId),
     [agent, sessionId],
   );
+
+  // Subagent sessions whose parent is this session; click a chip to inspect it.
+  const children = (refs ?? []).filter(
+    (r) => r.parent_session_id === sessionId && r.session_id !== sessionId,
+  );
+  const selected =
+    childSel == null
+      ? null
+      : children.find((c) => `${c.agent}:${c.session_id}` === childSel) ?? null;
+  if (selected) {
+    return <SessionDetail agent={selected.agent} sessionId={selected.session_id} refs={refs} />;
+  }
 
   if (loading) {
     return <div className="px-2 pb-1 text-[10px] text-slate-500">{t("ledger.loading")}</div>;
@@ -30,6 +51,22 @@ export function SessionDetail({ agent, sessionId }: { agent: AgentKind; sessionI
 
   return (
     <div className="mb-1 space-y-1 rounded-lg border border-slate-800 bg-slate-950/70 p-2">
+      {children.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1 text-[9.5px]">
+          <span className="shrink-0 text-slate-500">{t("ledger.sub_agent")}</span>
+          {children.map((c) => (
+            <button
+              key={`${c.agent}:${c.session_id}`}
+              type="button"
+              onClick={() => setChildSel(`${c.agent}:${c.session_id}`)}
+              className="cursor-pointer rounded bg-slate-800 px-1.5 py-0.5 text-slate-300 hover:bg-slate-700 hover:text-sky-200"
+              title={t("ledger.sub_agent")}
+            >
+              {c.project} · <span className="tabular-nums">{fmtTokens(c.total_tokens)}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <div className="flex items-center justify-between text-[10px]">
         <span className="flex items-center gap-1.5">
           <span className="font-semibold text-slate-300">{t("ledger.turns")}</span>

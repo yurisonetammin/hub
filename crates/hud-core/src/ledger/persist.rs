@@ -25,17 +25,38 @@ impl UsageLedger {
         config: &HudConfig,
         relays: Option<&RelayReadings>,
     ) -> UsageSummary {
+        let mut key = self.pricing_fingerprint(config, relays);
+        key.extend_from_slice(&self.revision.get().to_le_bytes());
+        key.extend_from_slice(&config.daily_budget_usd.to_bits().to_le_bytes());
+        if let Some(hit) = self.summary_cache.borrow_mut().get(&key) {
+            return hit;
+        }
         let ctx = self.price_ctx(config, relays);
-        self.store.summarize(config.daily_budget_usd, &ctx)
+        let summary = self.store.summarize(config.daily_budget_usd, &ctx);
+        self.summary_cache.borrow_mut().put(key, summary.clone());
+        summary
     }
 
     pub(crate) fn subscription_value(&self, agent: AgentKind, now_ms: i64) -> SubscriptionValue {
         self.store.subscription_value(agent, now_ms)
     }
 
-    pub(crate) fn statistics(&self, config: &HudConfig, relays: Option<&RelayReadings>, query: &StatisticsQuery) -> StatisticsResponse {
+    pub(crate) fn statistics(
+        &self,
+        config: &HudConfig,
+        relays: Option<&RelayReadings>,
+        query: &StatisticsQuery,
+    ) -> StatisticsResponse {
+        let mut key = self.pricing_fingerprint(config, relays);
+        key.extend_from_slice(&self.revision.get().to_le_bytes());
+        key.extend_from_slice(format!("{query:?}").as_bytes());
+        if let Some(hit) = self.stats_cache.borrow_mut().get(&key) {
+            return hit;
+        }
         let ctx = self.price_ctx(config, relays);
-        self.store.statistics(query, &ctx)
+        let response = self.store.statistics(query, &ctx);
+        self.stats_cache.borrow_mut().put(key, response.clone());
+        response
     }
 
     pub(crate) fn session_refs(&self, config: &HudConfig, relays: Option<&RelayReadings>, limit: usize) -> Vec<SessionUsageRef> {
@@ -81,6 +102,38 @@ impl UsageLedger {
             region: config.price_region,
             fx_cny_per_usd: config.fx_cny_per_usd,
         }
+    }
+
+    /// Exact byte fingerprint of every price-chain input that can change query
+    /// results (region, FX, custom prices, relay multipliers, relay readings).
+    fn pricing_fingerprint(&self, config: &HudConfig, relays: Option<&RelayReadings>) -> Vec<u8> {
+        let mut key = Vec::new();
+        key.push(match config.price_region {
+            crate::protocol::PriceRegion::International => 0u8,
+            crate::protocol::PriceRegion::China => 1,
+        });
+        key.extend_from_slice(&config.fx_cny_per_usd.to_bits().to_le_bytes());
+        for (model, price) in &config.custom_prices {
+            key.extend_from_slice(model.as_bytes());
+            key.push(0);
+            key.extend_from_slice(&price.input.to_bits().to_le_bytes());
+            key.extend_from_slice(&price.output.to_bits().to_le_bytes());
+            key.extend_from_slice(&price.cache_read.to_bits().to_le_bytes());
+            key.extend_from_slice(&price.cache_write.to_bits().to_le_bytes());
+            key.push(u8::from(matches!(
+                price.currency,
+                crate::protocol::PriceCurrency::Cny
+            )));
+        }
+        for (host, mult) in &config.relay_multipliers {
+            key.extend_from_slice(host.as_bytes());
+            key.push(0);
+            key.extend_from_slice(&mult.to_bits().to_le_bytes());
+        }
+        if let Some(relays) = relays {
+            key.extend_from_slice(&relays.updated_at_ms.to_le_bytes());
+        }
+        key
     }
 
     // -------------------------------------------------- watcher persistence

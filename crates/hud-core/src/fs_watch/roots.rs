@@ -154,7 +154,7 @@ pub fn watch_roots(ctx: &ScanContext) -> Vec<PathBuf> {
 
 /// Mirrors `agents::opencode::data_roots`: every base dir whose `<store>/` children
 /// may hold an OpenCode-family SQLite store.
-fn opencode_data_roots(ctx: &ScanContext) -> Vec<PathBuf> {
+pub(crate) fn opencode_data_roots(ctx: &ScanContext) -> Vec<PathBuf> {
     let mut roots = Vec::new();
     let mut push = |path: PathBuf| {
         if path.is_dir() && !roots.contains(&path) {

@@ -1,5 +1,6 @@
 //! Idempotent event/mark/session-fact writes with 15-minute bucket deltas.
-use super::{bucket_start, EventRow, MarkRow, TokenDelta, UsageStore};
+use super::bucket_delta::{apply_bucket, OldEvent};
+use super::{bucket_start, EventRow, MarkRow, UsageStore};
 use crate::protocol::AgentKind;
 use chrono::Utc;
 
@@ -23,7 +24,8 @@ impl UsageStore {
         let mut inserted = 0usize;
         {
             let mut sel = match tx.prepare(
-                "SELECT input,output,reasoning,cache_read,cache_write FROM usage_event
+                "SELECT input,output,reasoning,cache_read,cache_write,at_ms,date,project,model,COALESCE(provider,''),is_local_free
+                 FROM usage_event
                  WHERE agent=?1 AND session_id=?2 AND event_key=?3",
             ) {
                 Ok(stmt) => stmt,
@@ -50,13 +52,16 @@ impl UsageStore {
                 .expect("usage_event upsert");
             let mut upsert_bucket = tx
                 .prepare(
-                    "INSERT INTO usage_bucket(agent,model,at_ms,input,output,reasoning,cache_read,cache_write,updated_at_ms)
-                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
-                     ON CONFLICT(agent,model,at_ms) DO UPDATE SET
+                    "INSERT INTO usage_bucket(agent,session_id,project,provider,is_local_free,model,at_ms,date,
+                                                input,output,reasoning,cache_read,cache_write,calls,updated_at_ms)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
+                     ON CONFLICT(agent,session_id,project,provider,is_local_free,model,at_ms) DO UPDATE SET
+                        date=excluded.date,
                         input=input+excluded.input, output=output+excluded.output,
                         reasoning=reasoning+excluded.reasoning,
                         cache_read=cache_read+excluded.cache_read,
                         cache_write=cache_write+excluded.cache_write,
+                        calls=calls+excluded.calls,
                         updated_at_ms=excluded.updated_at_ms",
                 )
                 .expect("usage_bucket upsert");
@@ -69,17 +74,23 @@ impl UsageStore {
 
             let now_ms = Utc::now().timestamp_millis();
             for e in events {
-                let old: (u64, u64, u64, u64, u64) = sel
+                let old: OldEvent = sel
                     .query_row(
                         rusqlite::params![e.agent.cli_arg(), e.session_id, e.event_key],
                         |r| {
-                            Ok((
-                                r.get::<_, i64>(0)?.max(0) as u64,
-                                r.get::<_, i64>(1)?.max(0) as u64,
-                                r.get::<_, i64>(2)?.max(0) as u64,
-                                r.get::<_, i64>(3)?.max(0) as u64,
-                                r.get::<_, i64>(4)?.max(0) as u64,
-                            ))
+                            Ok(OldEvent {
+                                input: r.get::<_, i64>(0)?.max(0),
+                                output: r.get::<_, i64>(1)?.max(0),
+                                reasoning: r.get::<_, i64>(2)?.max(0),
+                                cache_read: r.get::<_, i64>(3)?.max(0),
+                                cache_write: r.get::<_, i64>(4)?.max(0),
+                                at_ms: r.get(5)?,
+                                date: r.get(6)?,
+                                project: r.get(7)?,
+                                model: r.get(8)?,
+                                provider: r.get(9)?,
+                                is_local_free: r.get::<_, i64>(10)? != 0,
+                            })
                         },
                     )
                     .unwrap_or_default();
@@ -112,29 +123,81 @@ impl UsageStore {
                 {
                     continue;
                 }
-                if old == (0, 0, 0, 0, 0) {
+                let is_new_row = old.is_zero();
+                if is_new_row {
                     inserted += 1;
                 }
 
-                let delta = TokenDelta {
-                    input: e.tokens.input as i64 - old.0 as i64,
-                    output: e.tokens.output as i64 - old.1 as i64,
-                    reasoning: e.tokens.reasoning as i64 - old.2 as i64,
-                    cache_read: e.tokens.cache_read as i64 - old.3 as i64,
-                    cache_write: e.tokens.cache_write as i64 - old.4 as i64,
-                };
-                if delta.any() {
-                    let _ = upsert_bucket.execute(rusqlite::params![
-                        e.agent.cli_arg(),
-                        e.model,
-                        bucket_start(e.timestamp_ms),
-                        delta.input,
-                        delta.output,
-                        delta.reasoning,
-                        delta.cache_read,
-                        delta.cache_write,
+                let agent = e.agent.cli_arg();
+                let provider = e.provider.clone().unwrap_or_default();
+                let date = e.date();
+
+                // An event whose bucket dimensions changed must first leave the old
+                // bucket (tokens + call), then land in the new one.
+                let moved = !is_new_row && old.dimensions_differ(e, &provider, &date);
+                if moved {
+                    apply_bucket(
+                        &mut upsert_bucket,
+                        agent,
+                        &e.session_id,
+                        &old.project,
+                        &old.provider,
+                        old.is_local_free,
+                        &old.model,
+                        &old.date,
+                        bucket_start(old.at_ms),
+                        (-old.input, -old.output, -old.reasoning, -old.cache_read, -old.cache_write),
+                        -1,
                         now_ms,
-                    ]);
+                    );
+                }
+
+                let (token_delta, call_delta) = if moved {
+                    (
+                        (
+                            e.tokens.input as i64,
+                            e.tokens.output as i64,
+                            e.tokens.reasoning as i64,
+                            e.tokens.cache_read as i64,
+                            e.tokens.cache_write as i64,
+                        ),
+                        1,
+                    )
+                } else {
+                    let old_tokens = (old.input, old.output, old.reasoning, old.cache_read, old.cache_write);
+                    let new_tokens = (
+                        e.tokens.input as i64,
+                        e.tokens.output as i64,
+                        e.tokens.reasoning as i64,
+                        e.tokens.cache_read as i64,
+                        e.tokens.cache_write as i64,
+                    );
+                    (
+                        (
+                            new_tokens.0 - old_tokens.0,
+                            new_tokens.1 - old_tokens.1,
+                            new_tokens.2 - old_tokens.2,
+                            new_tokens.3 - old_tokens.3,
+                            new_tokens.4 - old_tokens.4,
+                        ),
+                        if is_new_row { 1 } else { 0 },
+                    )
+                };
+                if token_delta != (0, 0, 0, 0, 0) || call_delta != 0 {
+                    apply_bucket(
+                        &mut upsert_bucket,
+                        agent,
+                        &e.session_id,
+                        &e.project,
+                        &provider,
+                        e.is_local_free,
+                        &e.model,
+                        &date,
+                        bucket_start(e.timestamp_ms),
+                        token_delta,
+                        call_delta,
+                        now_ms,
+                    );
                 }
                 if e.context_used() > 0 {
                     let _ = note_context.execute(rusqlite::params![

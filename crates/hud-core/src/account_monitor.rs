@@ -39,6 +39,17 @@ pub struct WindowOutlook {
     pub exhaustion_at_ms: Option<i64>,
     pub cycle_estimate: bool,
     pub early_reset_at_ms: Option<i64>,
+    /// Thinned usage samples over the retention window, oldest first — the
+    /// frontend draws the quota-history line chart from these.
+    #[serde(default)]
+    pub history: Vec<QuotaSample>,
+}
+
+/// One quota-history reading: usage percentage at a point in time.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct QuotaSample {
+    pub at_ms: i64,
+    pub used_pct: f64,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -147,11 +158,13 @@ impl AccountMonitor {
                 {
                     early_resets.push(window.label.as_str());
                 }
-                detail.windows.push(if detail.stale || outdated {
+                let mut outlook = if detail.stale || outdated {
                     WindowOutlook::default()
                 } else {
                     history.outlook(window, now, window_duration(account.agent, &window.label))
-                });
+                };
+                outlook.history = history.series(now);
+                detail.windows.push(outlook);
             }
             if !self.initial_read && !early_resets.is_empty() {
                 let label = account

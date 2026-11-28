@@ -36,6 +36,19 @@ impl<'a> PriceCtx<'a> {
         model: &str,
         is_local_free: bool,
     ) -> ResolvedRates {
+        self.rates_tiered(agent, provider, model, is_local_free, 0)
+    }
+
+    /// Rates with long-context tier selection: `tier_prompt` is the largest
+    /// prompt seen for the model, which activates catalog volume tiers.
+    pub fn rates_tiered(
+        &self,
+        agent: AgentKind,
+        provider: &str,
+        model: &str,
+        is_local_free: bool,
+        tier_prompt: u64,
+    ) -> ResolvedRates {
         pricing::resolve_rates(
             self.custom_prices,
             self.relay_multipliers,
@@ -45,6 +58,7 @@ impl<'a> PriceCtx<'a> {
             model,
             is_local_free,
             self.region,
+            tier_prompt,
         )
     }
 
@@ -97,9 +111,6 @@ impl Sums {
     }
 }
 
-const SELECT_SUMS: &str =
-    "SUM(input), SUM(output), SUM(reasoning), SUM(cache_read), SUM(cache_write), COUNT(*)";
-
 fn row_sums(r: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<Sums> {
     let g = |i: usize| -> rusqlite::Result<i64> { r.get(offset + i) };
     let mut sums = Sums::default();
@@ -110,36 +121,65 @@ fn row_sums(r: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<Sums> {
 
 // ---------------------------------------------------------------- helpers
 
-/// Caches resolved rates per (agent, provider, model) within one query pass.
+/// Caches resolved rates per (agent, provider, model, free-tier) within one
+/// query pass. Long-context tiers come from `tier_prompts` — the largest prompt
+/// observed per (agent, model) — so catalog volume tiers apply when applicable.
 struct RateCache<'a> {
     pricing: PriceCtx<'a>,
-    map: std::sync::Mutex<BTreeMap<(String, String, String), ResolvedRates>>,
+    tier_prompts: BTreeMap<(String, String), u64>,
+    map: std::sync::Mutex<BTreeMap<(String, String, String, bool), ResolvedRates>>,
 }
 
 impl<'a> RateCache<'a> {
-    fn new(pricing: PriceCtx<'a>) -> Self {
-        Self { pricing, map: std::sync::Mutex::new(BTreeMap::new()) }
+    fn new(pricing: PriceCtx<'a>, tier_prompts: BTreeMap<(String, String), u64>) -> Self {
+        Self { pricing, tier_prompts, map: std::sync::Mutex::new(BTreeMap::new()) }
     }
 
-    fn rates(&self, agent: &AgentKind, provider: &str, model: &str) -> ResolvedRates {
-        let key = (agent.cli_arg().to_string(), provider.to_string(), model.to_string());
+    fn rates(&self, agent: &AgentKind, provider: &str, model: &str, is_local_free: bool) -> ResolvedRates {
+        let key = (
+            agent.cli_arg().to_string(),
+            provider.to_string(),
+            model.to_string(),
+            is_local_free,
+        );
         if let Ok(map) = self.map.lock() {
             if let Some(rates) = map.get(&key) {
                 return *rates;
             }
         }
-        let rates = self.pricing.rates(*agent, provider, model, false);
+        let tier_prompt = self
+            .tier_prompts
+            .get(&(agent.cli_arg().to_string(), model.to_string()))
+            .copied()
+            .unwrap_or(0);
+        let rates = self.pricing.rates_tiered(*agent, provider, model, is_local_free, tier_prompt);
         if let Ok(mut map) = self.map.lock() {
             map.insert(key, rates);
         }
         rates
     }
 
-    fn cost(&self, agent: &str, provider: &str, model: &str, tokens: TokenBreakdown) -> f64 {
+    fn cost(&self, agent: &str, provider: &str, model: &str, is_local_free: bool, tokens: TokenBreakdown) -> f64 {
         let Ok(agent) = AgentKind::from_str(agent) else { return 0.0 };
-        let rates = self.rates(&agent, provider, model);
+        let rates = self.rates(&agent, provider, model, is_local_free);
         pricing::cost_usd(&rates, self.pricing.fx_cny_per_usd, &tokens)
     }
+}
+
+/// Largest prompt ever observed per (agent, model) — one indexed query.
+pub(crate) fn largest_contexts(conn: &rusqlite::Connection) -> BTreeMap<(String, String), u64> {
+    let Ok(mut stmt) = conn.prepare("SELECT agent, model, largest FROM model_context") else {
+        return BTreeMap::new();
+    };
+    let Ok(rows) = stmt.query_map([], |r| {
+        Ok((
+            (r.get::<_, String>(0)?, r.get::<_, String>(1)?),
+            r.get::<_, i64>(2)?.max(0) as u64,
+        ))
+    }) else {
+        return BTreeMap::new();
+    };
+    rows.flatten().collect()
 }
 
 fn hit_rate(sums: &Sums) -> f64 {

@@ -9,6 +9,65 @@ interface Props {
   now: number;
 }
 
+type HistoryPoint = NonNullable<WindowOutlook["history"]>[number];
+
+const SPARK_W = 100;
+const SPARK_H = 28;
+const SPARK_PAD_X = 3;
+
+/** Geometry for the used_pct sparkline: fixed 0-100% domain, oldest -> newest. */
+function sparkGeometry(history: HistoryPoint[]) {
+  const pts = history.slice(-200);
+  const n = pts.length;
+  if (n < 2) return null;
+  const x = (i: number) => SPARK_PAD_X + (i / (n - 1)) * (SPARK_W - 2 * SPARK_PAD_X);
+  const y = (pct: number) =>
+    SPARK_H - (Math.min(100, Math.max(0, pct)) / 100) * SPARK_H;
+  const line = pts
+    .map((p, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(2)} ${y(p.used_pct).toFixed(2)}`)
+    .join(" ");
+  const area = `${line} L ${x(n - 1).toFixed(2)} ${SPARK_H} L ${x(0).toFixed(2)} ${SPARK_H} Z`;
+  const last = pts[n - 1];
+  return { line, area, lastX: x(n - 1), lastY: y(last.used_pct) };
+}
+
+/** Quiet inline-SVG line of used_pct history (sky-400 stroke, subtle fill). */
+function QuotaHistorySpark({ history }: { history: HistoryPoint[] }) {
+  const { t } = useI18n();
+  const geo = sparkGeometry(history);
+  if (!geo) return null;
+  return (
+    <div
+      role="img"
+      aria-label={t("ledger.quota_history")}
+      title={t("ledger.quota_history")}
+      className="relative h-7 w-full rounded-sm bg-slate-950/40"
+    >
+      <svg
+        viewBox={`0 0 ${SPARK_W} ${SPARK_H}`}
+        preserveAspectRatio="none"
+        className="h-full w-full"
+        aria-hidden="true"
+      >
+        <path d={geo.area} fill="#38bdf8" opacity={0.12} />
+        <path
+          d={geo.line}
+          fill="none"
+          stroke="#38bdf8"
+          strokeWidth={1.5}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+        />
+      </svg>
+      <span
+        className="absolute h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-sky-300 ring-1 ring-sky-400/60"
+        style={{ left: `${(geo.lastX / SPARK_W) * 100}%`, top: `${(geo.lastY / SPARK_H) * 100}%` }}
+      />
+    </div>
+  );
+}
+
 export function QuotaWindowMeter({ window, outlook, showRemaining, now }: Props) {
   const { t } = useI18n();
   const usedPct = quotaUsedPct(window);
@@ -43,6 +102,9 @@ export function QuotaWindowMeter({ window, outlook, showRemaining, now }: Props)
         >
           <div className={`h-full rounded-full transition-all duration-300 ${bar}`} style={{ width: `${pct}%` }} />
         </div>
+      )}
+      {outlook?.history != null && outlook.history.length >= 2 && (
+        <QuotaHistorySpark history={outlook.history} />
       )}
       <div className="flex flex-wrap justify-between gap-x-1 text-[9.5px] tabular-nums text-slate-400">
         {amount != null && window.limit != null && (

@@ -235,6 +235,11 @@
   "ledger.origin_multiplier": "倍率",
   "ledger.origin_custom": "カスタム",
   "ledger.origin_local": "ローカル",
+  "ledger.rate_unset": "未設定",
+  "ledger.price_list_custom_only": "直近 30 日の利用記録なし — 以下はカスタム料金（編集・削除可）",
+  "ledger.sub_agent": "サブエージェント",
+  "ledger.sub_agents_count": "サブエージェント {{n}} 個を含む",
+  "ledger.quota_history": "クォータ履歴",
 
   "drawer.dnd_on": "DND 有効",
   "drawer.dnd_off": "DND を有効化",

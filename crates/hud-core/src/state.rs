@@ -412,6 +412,7 @@ impl HudStateManager {
         let inner = &mut *guard;
         inner.account_monitor.set_relays(std::mem::take(&mut relays.views));
         inner.relay_readings = relays;
+        inner.relay_readings.updated_at_ms = Utc::now().timestamp_millis();
         let notifications = inner.account_monitor.update(&mut accounts, &inner.accounts, &inner.ledger);
         guard.accounts.clone_from(&accounts);
         self.broadcast_locked(&mut guard);

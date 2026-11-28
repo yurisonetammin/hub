@@ -1,18 +1,25 @@
 use super::{
-    align_bucket, hit_rate, row_sums, PriceCtx, RateCache, Sums, SELECT_SUMS,
+    align_bucket, hit_rate, largest_contexts, row_sums, PriceCtx, RateCache, Sums,
 };
 use crate::ledger::pricing;
 use crate::ledger::store::{UsageStore, BUCKET_MS};
 use crate::protocol::{
-    LedgerRange, ModelUsageStat, StatisticsBucket, StatisticsQuery, StatisticsResponse, StatisticsTotals, UsageBreakdownItem,
+    LedgerRange, ModelUsageStat, StatisticsBucket, StatisticsQuery, StatisticsResponse,
+    StatisticsTotals, UsageBreakdownItem,
 };
 use chrono::{Local, Utc};
 use std::collections::BTreeMap;
+
+/// Bucket rollups expose their call counter as the sixth aggregate column.
+const SELECT_BUCKET_SUMS: &str =
+    "SUM(input), SUM(output), SUM(reasoning), SUM(cache_read), SUM(cache_write), SUM(calls)";
 
 impl UsageStore {
     // ------------------------------------------------------------- statistics
 
     /// Range statistics with re-binned buckets for the analytics dashboard.
+    /// Reads pre-aggregated 15-minute rollups; only the peak-context probe and
+    /// filtered falls back touch the raw event table.
     pub fn statistics(&self, query: &StatisticsQuery, pricing: &PriceCtx<'_>) -> StatisticsResponse {
         let now_ms = Utc::now().timestamp_millis();
         let (from_ms, to_ms) = query.range.window_ms(now_ms, Local::now());
@@ -39,15 +46,15 @@ impl UsageStore {
         }
         let param_iter = || rusqlite::params_from_iter(params.iter());
 
-        let rate_cache = RateCache::new(*pricing);
+        let rate_cache = RateCache::new(*pricing, largest_contexts(&self.conn));
         let mut buckets: BTreeMap<i64, (Sums, f64)> = BTreeMap::new();
         let mut totals = Sums::default();
         let mut totals_cost = 0.0;
 
         let sql = format!(
-            "SELECT (at_ms/{BUCKET_MS})*{BUCKET_MS}, agent, COALESCE(provider,''), model, {SELECT_SUMS}
-             FROM usage_event WHERE {filter_sql}
-             GROUP BY (at_ms/{BUCKET_MS})*{BUCKET_MS}, agent, provider, model"
+            "SELECT (at_ms/{BUCKET_MS})*{BUCKET_MS}, agent, COALESCE(provider,''), model, is_local_free, {SELECT_BUCKET_SUMS}
+             FROM usage_bucket WHERE {filter_sql}
+             GROUP BY (at_ms/{BUCKET_MS})*{BUCKET_MS}, agent, provider, model, is_local_free"
         );
         if let Ok(mut stmt) = self.conn.prepare(&sql) {
             if let Ok(rows) = stmt.query_map(param_iter(), |r| {
@@ -56,11 +63,12 @@ impl UsageStore {
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
                     r.get::<_, String>(3)?,
-                    row_sums(r, 4)?,
+                    r.get::<_, i64>(4)? != 0,
+                    row_sums(r, 5)?,
                 ))
             }) {
-                for (b15, agent, provider, model, sums) in rows.flatten() {
-                    let cost = rate_cache.cost(&agent, &provider, &model, sums.tokens());
+                for (b15, agent, provider, model, is_local_free, sums) in rows.flatten() {
+                    let cost = rate_cache.cost(&agent, &provider, &model, is_local_free, sums.tokens());
                     let aligned = align_bucket(b15, bucket_minutes);
                     let entry = buckets.entry(aligned).or_insert_with(|| (Sums::default(), 0.0));
                     entry.0.add(
@@ -136,8 +144,9 @@ impl UsageStore {
         pricing: &PriceCtx<'_>,
     ) -> Vec<UsageBreakdownItem> {
         let sql = format!(
-            "SELECT {dim}, agent, COALESCE(provider,''), model, {SELECT_SUMS}
-             FROM usage_event WHERE {filter_sql} GROUP BY {dim}, agent, provider, model"
+            "SELECT {dim}, agent, COALESCE(provider,''), model, is_local_free, {SELECT_BUCKET_SUMS}
+             FROM usage_bucket WHERE {filter_sql}
+             GROUP BY {dim}, agent, provider, model, is_local_free"
         );
         let Ok(mut stmt) = self.conn.prepare(&sql) else {
             return Vec::new();
@@ -148,15 +157,16 @@ impl UsageStore {
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
-                row_sums(r, 4)?,
+                r.get::<_, i64>(4)? != 0,
+                row_sums(r, 5)?,
             ))
         }) else {
             return Vec::new();
         };
         let mut map: BTreeMap<String, (u64, f64, u64)> = BTreeMap::new();
-        let rate_cache = RateCache::new(*pricing);
-        for (key, agent, provider, model, sums) in rows.flatten() {
-            let cost = rate_cache.cost(&agent, &provider, &model, sums.tokens());
+        let rate_cache = RateCache::new(*pricing, largest_contexts(&self.conn));
+        for (key, agent, provider, model, is_local_free, sums) in rows.flatten() {
+            let cost = rate_cache.cost(&agent, &provider, &model, is_local_free, sums.tokens());
             let key = if key.trim().is_empty() { "未知".to_string() } else { key };
             let entry = map.entry(key).or_default();
             entry.0 += sums.total();
@@ -180,8 +190,9 @@ impl UsageStore {
         pricing: &PriceCtx<'_>,
     ) -> Vec<ModelUsageStat> {
         let sql = format!(
-            "SELECT model, agent, COALESCE(provider,''), {SELECT_SUMS}
-             FROM usage_event WHERE {filter_sql} GROUP BY model, agent, provider"
+            "SELECT model, agent, COALESCE(provider,''), is_local_free, {SELECT_BUCKET_SUMS}
+             FROM usage_bucket WHERE {filter_sql}
+             GROUP BY model, agent, provider, is_local_free"
         );
         let Ok(mut stmt) = self.conn.prepare(&sql) else {
             return Vec::new();
@@ -191,15 +202,16 @@ impl UsageStore {
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
-                row_sums(r, 3)?,
+                r.get::<_, i64>(3)? != 0,
+                row_sums(r, 4)?,
             ))
         }) else {
             return Vec::new();
         };
         let mut map: BTreeMap<String, (Sums, f64)> = BTreeMap::new();
-        let rate_cache = RateCache::new(*pricing);
-        for (model, agent, provider, sums) in rows.flatten() {
-            let cost = rate_cache.cost(&agent, &provider, &model, sums.tokens());
+        let rate_cache = RateCache::new(*pricing, largest_contexts(&self.conn));
+        for (model, agent, provider, is_local_free, sums) in rows.flatten() {
+            let cost = rate_cache.cost(&agent, &provider, &model, is_local_free, sums.tokens());
             let entry = map
                 .entry(if model.trim().is_empty() { "unknown".to_string() } else { model })
                 .or_default();

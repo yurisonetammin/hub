@@ -1,5 +1,6 @@
 use super::{
-    CompletedCycle, Reading, WindowHistory, WindowOutlook, DAY, HOUR, RESET_TOLERANCE, STALE_AFTER,
+    CompletedCycle, QuotaSample, Reading, WindowHistory, WindowOutlook, DAY, HOUR, RESET_TOLERANCE,
+    STALE_AFTER,
 };
 use crate::agents::types::QuotaWindow;
 use crate::protocol::AgentKind;
@@ -91,6 +92,23 @@ impl WindowHistory {
             self.samples.pop_front();
         }
         early_reset
+    }
+
+    /// Thinned sample series (oldest first), at most ~200 points.
+    pub(super) fn series(&self, now: i64) -> Vec<QuotaSample> {
+        let samples: Vec<QuotaSample> = self
+            .samples
+            .iter()
+            .filter(|sample| sample.at >= now - 35 * DAY)
+            .map(|sample| QuotaSample { at_ms: sample.at, used_pct: sample.used })
+            .collect();
+        if samples.len() <= 200 {
+            return samples;
+        }
+        let stride = samples.len() as f64 / 200.0;
+        (0..200)
+            .map(|i| samples[(i as f64 * stride) as usize])
+            .collect()
     }
 
     pub(super) fn outlook(

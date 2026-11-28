@@ -2,14 +2,14 @@ use crate::account_monitor::status;
 use crate::agents::{
     self,
     types::{
-        AccountQuotaView, FileCursor, ScanContext, ScanOutput, SessionDelta,
+        FileCursor, ScanContext, ScanOutput, SessionDelta,
         TrackerState,
     },
 };
 use crate::protocol::{AgentKind, SessionSource, SessionStatus};
 use crate::state::HudStateManager;
 use chrono::Utc;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -36,6 +36,9 @@ const LOOK_ACTIVE_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
 const RECONCILE: Duration = Duration::from_secs(300);
 /// Minimum interval between tracker-blob saves (throttle).
 const BLOB_SAVE_EVERY: Duration = Duration::from_secs(10);
+/// Process-probe cadence: runs on its own schedule so newly started agents are
+/// detected even during quiet periods with no filesystem events.
+const PROBE_EVERY: Duration = Duration::from_secs(3);
 /// Blob key holding the restore snapshot for everything except file cursors.
 const TRACKER_BLOB_KEY: &str = "tracker_state_v1";
 /// Cap on restored/persisted `seen_ids` so the blob stays bounded.
@@ -46,8 +49,12 @@ pub fn build_scan_context(extra_homes: Vec<PathBuf>) -> ScanContext {
 }
 
 mod checkpoints;
+mod families;
+mod quotas;
 
 use checkpoints::{hydrate_checkpoints, save_tracker_blob, stale_active_files, sync_cursors, tracker_map_signature};
+use families::{family_affected, scanner_families};
+pub use quotas::refresh_account_quotas_now;
 
 pub fn start_watchers(
     state: HudStateManager,
@@ -133,7 +140,8 @@ async fn run_session_collector(
     let mut map_signature = tracker_map_signature(&tracker);
 
     // First pass runs immediately.
-    let had_output = scan_once(&state, &mut tracker, &process_probe, &wsl_homes_probe);
+    let had_output = scan_once(&state, &mut tracker, &wsl_homes_probe, None);
+    probe_processes(&state, &process_probe, Utc::now().timestamp_millis());
     state.prune_and_age_sessions();
     blob_dirty |= had_output;
     blob_dirty |= sync_cursors(&state, &tracker, &mut saved_cursors);
@@ -141,6 +149,7 @@ async fn run_session_collector(
     let mut last_pass = Instant::now();
     let mut last_reconcile = Instant::now();
     let mut last_look = Instant::now();
+    let mut last_probe = Instant::now();
 
     loop {
         tokio::select! {
@@ -156,6 +165,13 @@ async fn run_session_collector(
             for path in stale_active_files(&tracker, LOOK_MAX_FILES) {
                 watcher.push_change(path);
             }
+        }
+
+        // Process discovery keeps its own 3s cadence: quiet periods without any
+        // fs event must not delay newly started agent processes.
+        if now.duration_since(last_probe) >= PROBE_EVERY {
+            last_probe = now;
+            probe_processes(&state, &process_probe, Utc::now().timestamp_millis());
         }
 
         // Throttled blob persistence, evaluated every wake so it is never
@@ -176,11 +192,12 @@ async fn run_session_collector(
             continue;
         }
 
-        let had_output = scan_once(&state, &mut tracker, &process_probe, &wsl_homes_probe);
+        // Consume the pending change set first so the pass can skip scanner
+        // families the events provably cannot affect (cursors skip the rest).
+        let changed = watcher.take_changes();
+        let had_output = scan_once(&state, &mut tracker, &wsl_homes_probe, changed.as_ref());
         state.prune_and_age_sessions();
         last_pass = Instant::now();
-        // The pass just re-scanned everything, so accumulated events are consumed.
-        let _ = watcher.take_changes();
         if reconcile_due {
             last_reconcile = last_pass;
         }
@@ -204,8 +221,8 @@ async fn run_session_collector(
 fn scan_once(
     state: &HudStateManager,
     tracker: &mut TrackerState,
-    process_probe: &ProcessProbeFn,
     wsl_homes_probe: &WslHomesProbeFn,
+    changed: Option<&HashSet<PathBuf>>,
 ) -> bool {
     let extra_homes = if state.config().wsl_scan_enabled {
         wsl_homes_probe()
@@ -213,15 +230,35 @@ fn scan_once(
         Vec::new()
     };
     let ctx = build_scan_context(extra_homes);
+    let families = scanner_families(&ctx);
     let mut combined = ScanOutput::default();
 
-    combined.extend(agents::codex::scan(&ctx, tracker));
-    combined.extend(agents::antigravity::scan(&ctx, tracker));
-    combined.extend(agents::workbuddy::scan(&ctx, tracker));
-    combined.extend(agents::claude::scan(&ctx, tracker));
-    combined.extend(agents::cursor::scan(&ctx, tracker));
-    combined.extend(agents::opencode::scan(&ctx, tracker));
-    combined.extend(agents::gemini_cli::scan(&ctx, tracker));
+    let due = |family: &str| -> bool {
+        changed.is_none_or(|set| family_affected(family, set, &families))
+    };
+    if due("codex") {
+        combined.extend(agents::codex::scan(&ctx, tracker));
+    }
+    if due("gemini") {
+        combined.extend(agents::antigravity::scan(&ctx, tracker));
+    }
+    if due("workbuddy") {
+        combined.extend(agents::workbuddy::scan(&ctx, tracker));
+    }
+    if due("claude") {
+        combined.extend(agents::claude::scan(&ctx, tracker));
+    }
+    if due("cursor") {
+        combined.extend(agents::cursor::scan(&ctx, tracker));
+    }
+    if due("opencode") {
+        combined.extend(agents::opencode::scan(&ctx, tracker));
+    }
+    if due("gemini") {
+        combined.extend(agents::gemini_cli::scan(&ctx, tracker));
+    }
+    // eco spans ~17 sub-agents with scattered data dirs; it stays always-on and
+    // relies on per-file cursors to make unchanged files cheap.
     combined.extend(agents::eco::scan(&ctx, tracker));
 
     // Batched writes: one SQLite transaction + one broadcast per pass.
@@ -234,86 +271,24 @@ fn scan_once(
         state.apply_session_delta(session);
     }
 
+    had_output
+}
+
+/// One-off process discovery: synthesizes Running sessions for detected agent
+/// processes. Runs on its own cadence, independent of filesystem events.
+fn probe_processes(state: &HudStateManager, process_probe: &ProcessProbeFn, now_ms: i64) {
     for (agent, pid, proc_name) in process_probe() {
         let mut delta = SessionDelta::new(
             agent,
             format!("proc-{}-{}", agent.cli_arg(), pid),
             SessionStatus::Running,
             format!("检测到本地进程 {proc_name} (PID {pid})"),
-            ctx.now_ms,
+            now_ms,
         );
         delta.pid = Some(pid);
         delta.title_hint = Some(format!("{} (进程监听)", agent.label()));
         delta.source = SessionSource::Process;
         state.apply_session_delta(delta);
-    }
-
-    had_output
-}
-
-/// Serializes refreshes. Each provider group reads independently of the session watcher.
-pub async fn refresh_account_quotas_now(
-    state: &HudStateManager,
-    extra_homes: Vec<PathBuf>,
-) -> Vec<AccountQuotaView> {
-    let _refresh = state.lock_account_refresh().await;
-    let ctx = Arc::new(build_scan_context(extra_homes));
-    type PollFn = fn(&ScanContext) -> Vec<AccountQuotaView>;
-    let pollers: [PollFn; 7] = [
-        agents::codex::poll_accounts,
-        agents::antigravity::poll_accounts,
-        agents::workbuddy::poll_accounts,
-        agents::claude::poll_accounts,
-        agents::cursor::poll_accounts,
-        agents::opencode::poll_accounts,
-        agents::gemini_cli::poll_accounts,
-    ];
-
-    let mut handles = tokio::task::JoinSet::new();
-    for poller in pollers.into_iter().chain(agents::eco::ACCOUNT_POLLERS.iter().copied()) {
-        let ctx_clone = Arc::clone(&ctx);
-        handles.spawn_blocking(move || poller(&ctx_clone));
-    }
-    if let Some(cookie) = state.cursor_web_cookie() {
-        let now_ms = ctx.now_ms;
-        handles.spawn_blocking(move || vec![agents::cursor::account::poll_web_account(&cookie, now_ms)]);
-    }
-
-    let relay_context = Arc::clone(&ctx);
-    let relay_settings = state.config().relay_settings;
-    let manual_relays = state.manual_relays();
-    let relay_poll = tokio::task::spawn_blocking(move || {
-        agents::eco::plans_relays::poll(&relay_context, &relay_settings, &manual_relays)
-    });
-
-    let mut accounts = Vec::new();
-    while let Some(handle) = handles.join_next().await {
-        if let Ok(mut list) = handle {
-            accounts.append(&mut list);
-        }
-    }
-    let mut relays = relay_poll.await.unwrap_or_default();
-    accounts.append(&mut relays.accounts);
-
-    accounts.sort_by(|a, b| {
-        a.agent
-            .cli_arg()
-            .cmp(b.agent.cli_arg())
-            .then_with(|| a.id.cmp(&b.id))
-            .then_with(|| quota_status_rank(a.status).cmp(&quota_status_rank(b.status)))
-            .then_with(|| a.provider.cmp(&b.provider))
-    });
-    accounts.dedup_by(|a, b| a.id == b.id);
-
-    state.set_account_quotas(accounts, relays)
-}
-
-fn quota_status_rank(status: crate::agents::types::QuotaStatus) -> u8 {
-    use crate::agents::types::QuotaStatus::{AuthRequired, Error, Ok, RateLimited, Unavailable};
-    match status {
-        Ok | RateLimited => 0,
-        Unavailable => 1,
-        AuthRequired | Error => 2,
     }
 }
 

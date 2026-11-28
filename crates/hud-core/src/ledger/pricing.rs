@@ -13,6 +13,31 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+/// Heuristic insert-time estimate (kept for compatibility; ledger queries use
+/// the full price chain instead).
+#[allow(clippy::too_many_arguments)]
+pub fn estimate_cost_usd(
+    model: &str, input_tokens: u64, output_tokens: u64, cache_read_tokens: u64, cache_write_tokens: u64,
+) -> f64 {
+    estimate_cost_usd_detailed(model, input_tokens, output_tokens, 0, cache_read_tokens, cache_write_tokens, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn estimate_cost_usd_detailed(
+    model: &str, input_tokens: u64, output_tokens: u64, reasoning_tokens: u64,
+    cache_read_tokens: u64, cache_write_tokens: u64, is_local_free: bool,
+) -> f64 {
+    if is_local_free {
+        return 0.0;
+    }
+    let (in_rate, out_rate) = registry::model_rate_per_1m(model);
+    let in_cost = (input_tokens as f64 / 1_000_000.0) * in_rate;
+    let out_cost = ((output_tokens + reasoning_tokens) as f64 / 1_000_000.0) * out_rate;
+    let cache_read_cost = (cache_read_tokens as f64 / 1_000_000.0) * (in_rate * 0.10);
+    let cache_write_cost = (cache_write_tokens as f64 / 1_000_000.0) * (in_rate * 1.25);
+    in_cost + out_cost + cache_read_cost + cache_write_cost
+}
+
 /// Unit rates for one model, per 1M tokens, in the model's billing currency.
 #[derive(Debug, Clone, Copy)]
 pub struct ResolvedRates {
@@ -142,7 +167,9 @@ pub fn context_window_for(model: &str, reported: Option<u64>, largest_seen: u64)
     200_000
 }
 
-/// Resolves unit rates for one usage row.
+/// Resolves unit rates for one usage row. `tier_prompt` selects the catalog's
+/// long-context pricing tier (largest prompt observed for the model; volume
+/// tiers like >200k only apply above their threshold).
 #[allow(clippy::too_many_arguments)]
 pub fn resolve_rates(
     custom_prices: &BTreeMap<String, CustomPrice>,
@@ -153,6 +180,7 @@ pub fn resolve_rates(
     model: &str,
     is_local_free: bool,
     region: PriceRegion,
+    tier_prompt: u64,
 ) -> ResolvedRates {
     if is_local_free {
         return ResolvedRates {
@@ -193,7 +221,7 @@ pub fn resolve_rates(
             let mult = mult.clamp(0.001, 1_000.0);
             if let Some(entry) = catalog_entry(model) {
                 if let Some(intl) = entry.prices.international.as_ref() {
-                    let [i, o, r, w] = catalog_rates(intl, 0);
+                    let [i, o, r, w] = catalog_rates(intl, tier_prompt);
                     return ResolvedRates {
                         input: i * mult, output: o * mult,
                         cache_read: r * mult, cache_write: w * mult,
@@ -219,7 +247,7 @@ pub fn resolve_rates(
         };
         if let Some(price) = region_price.or(entry.prices.international.as_ref()) {
             let currency = if region_price.is_some() { PriceCurrency::Cny } else { PriceCurrency::Usd };
-            let [i, o, r, w] = catalog_rates(price, 0);
+            let [i, o, r, w] = catalog_rates(price, tier_prompt);
             return ResolvedRates {
                 input: i, output: o, cache_read: r, cache_write: w,
                 currency, origin: PriceOrigin::Catalog,
@@ -288,6 +316,7 @@ mod tests {
             &Default::default(), &Default::default(), None,
             AgentKind::ClaudeCode, Some("anthropic"),
             "claude-sonnet-4-5", false, PriceRegion::International,
+             0,
         );
         assert_eq!(rates.currency, PriceCurrency::Usd);
         assert_eq!(rates.origin, PriceOrigin::Catalog);
@@ -303,7 +332,7 @@ mod tests {
         });
         let rates = resolve_rates(
             &custom, &Default::default(), None,
-            AgentKind::Glm, None, "my-model", false, PriceRegion::International,
+            AgentKind::Glm, None, "my-model", false, PriceRegion::International, 0,
         );
         assert_eq!(rates.origin, PriceOrigin::Custom);
         assert_eq!(rates.currency, PriceCurrency::Cny);
@@ -314,13 +343,13 @@ mod tests {
         let rates = resolve_rates(
             &Default::default(), &mult, None,
             AgentKind::ClaudeCode, Some("custom"), "claude-sonnet-4-5", false,
-            PriceRegion::International,
+            PriceRegion::International, 0,
         );
         assert_eq!(rates.origin, PriceOrigin::Multiplier);
         let base = resolve_rates(
             &Default::default(), &Default::default(), None,
             AgentKind::ClaudeCode, Some("anthropic"), "claude-sonnet-4-5", false,
-            PriceRegion::International,
+            PriceRegion::International, 0,
         );
         assert!((rates.input - base.input * 1.5).abs() < 1e-9);
     }
@@ -329,7 +358,7 @@ mod tests {
     fn local_free_is_zero_and_fx_converts() {
         let rates = resolve_rates(
             &Default::default(), &Default::default(), None,
-            AgentKind::Codex, Some("ollama"), "qwen3:30b", true, PriceRegion::International,
+            AgentKind::Codex, Some("ollama"), "qwen3:30b", true, PriceRegion::International, 0,
         );
         assert_eq!(rates.origin, PriceOrigin::Local);
         let tokens = TokenBreakdown { input: 1_000_000, output: 100_000, ..Default::default() };

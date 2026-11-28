@@ -7,54 +7,37 @@
 use crate::agents::registry;
 use crate::agents::types::{UsageDelta, UsageMark};
 use crate::protocol::{
-    AgentKind, UsageRecord, UsageSummary,
+    AgentKind, StatisticsResponse, UsageRecord, UsageSummary,
 };
 use chrono::Utc;
+use std::cell::{Cell, RefCell};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 mod analytics;
 mod list_prices;
+mod lru;
 mod pricing;
 mod persist;
 mod store;
 
 pub use crate::agents::registry::model_rate_per_1m;
-pub use pricing::context_window_for;
+pub use pricing::{context_window_for, estimate_cost_usd, estimate_cost_usd_detailed};
 
 pub(crate) struct SubscriptionValue {
     pub usd: f64,
     pub partial: bool,
 }
 
-pub fn estimate_cost_usd(
-    model: &str, input_tokens: u64, output_tokens: u64, cache_read_tokens: u64, cache_write_tokens: u64,
-) -> f64 {
-    estimate_cost_usd_detailed(model, input_tokens, output_tokens, 0, cache_read_tokens, cache_write_tokens, false)
-}
-
-/// Heuristic insert-time estimate (kept for compatibility; ledger queries use
-/// the full price chain instead).
-pub fn estimate_cost_usd_detailed(
-    model: &str, input_tokens: u64, output_tokens: u64, reasoning_tokens: u64,
-    cache_read_tokens: u64, cache_write_tokens: u64, is_local_free: bool,
-) -> f64 {
-    if is_local_free {
-        return 0.0;
-    }
-    let (in_rate, out_rate) = model_rate_per_1m(model);
-    let in_cost = (input_tokens as f64 / 1_000_000.0) * in_rate;
-    let out_cost = ((output_tokens + reasoning_tokens) as f64 / 1_000_000.0) * out_rate;
-    let cache_read_cost = (cache_read_tokens as f64 / 1_000_000.0) * (in_rate * 0.10);
-    let cache_write_cost = (cache_write_tokens as f64 / 1_000_000.0) * (in_rate * 1.25);
-    in_cost + out_cost + cache_read_cost + cache_write_cost
-}
-
 pub struct UsageLedger {
     store: store::UsageStore,
     retention_days: u32,
     next_prune_ms: i64,
+    /// Bumped on every write so cached query results can be invalidated.
+    revision: Cell<u64>,
+    summary_cache: RefCell<lru::LruCache<UsageSummary>>,
+    stats_cache: RefCell<lru::LruCache<StatisticsResponse>>,
 }
 
 impl UsageLedger {
@@ -73,6 +56,9 @@ impl UsageLedger {
             store,
             retention_days: 365,
             next_prune_ms: Utc::now().timestamp_millis() + PRUNE_INTERVAL_MS,
+            revision: Cell::new(0),
+            summary_cache: RefCell::new(lru::LruCache::new()),
+            stats_cache: RefCell::new(lru::LruCache::new()),
         };
         if let Some(ref p) = path {
             let legacy = p.with_file_name("ledger.jsonl");
@@ -114,6 +100,7 @@ impl UsageLedger {
 
     pub fn set_retention_days(&mut self, days: u32) {
         self.retention_days = days.clamp(7, 3650);
+        self.bump_revision();
     }
 
     pub fn record(
@@ -193,8 +180,13 @@ impl UsageLedger {
             tools: Vec::new(),
         };
         let inserted = self.normalize_row(row) > 0;
+        self.bump_revision();
         self.prune_if_due();
         inserted
+    }
+
+    fn bump_revision(&self) {
+        self.revision.set(self.revision.get() + 1);
     }
 
     /// Normalizes and writes a prepared row in place; returns whether a new row
@@ -253,6 +245,9 @@ impl UsageLedger {
             }
         }
         let inserted = self.store.write_events(&rows);
+        if inserted > 0 {
+            self.bump_revision();
+        }
         self.prune_if_due();
         inserted
     }
@@ -265,6 +260,7 @@ impl UsageLedger {
             .map(|m| store::MarkRow { agent: m.agent, session_id: m.session_id, at_ms: m.at_ms, kind: m.kind })
             .collect();
         self.store.write_marks(&rows);
+        self.bump_revision();
     }
 
     /// Records session facts (project + parent attribution) for analytics joins.
@@ -277,10 +273,12 @@ impl UsageLedger {
             .map(|(a, s, p, parent)| (*a, s.as_str(), p.as_deref(), parent.as_deref()))
             .collect();
         self.store.write_session_mapping(&refs);
+        self.bump_revision();
     }
 
     pub fn clear(&mut self) {
         self.store.clear_usage();
+        self.bump_revision();
     }
 
 }
@@ -326,7 +324,7 @@ impl UsageSummary {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::HudConfig;
+    use crate::protocol::{HudConfig, PriceRegion, StatisticsQuery};
     use chrono::{DateTime, Local};
     use tempfile::TempDir;
 
@@ -432,6 +430,96 @@ mod tests {
         );
         let repriced = ledger.summarize_with_relays(&config, None).today_cost_usd;
         assert!(repriced > base && (repriced - 100.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn local_free_calls_cost_zero_across_views() {
+        let dir = TempDir::new().unwrap();
+        let mut ledger = UsageLedger::load(Some(dir.path().join("ledger.sqlite")));
+        let now = Utc::now().timestamp_millis();
+
+        // One paid call, one local (Ollama) call.
+        ledger.record_detailed(
+            "paid".into(), now, AgentKind::ClaudeCode, "s1".into(), "P".into(),
+            "claude-sonnet-4".into(), 1_000_000, 0, 0, 0, 0,
+            Some("anthropic".into()), false, None, None, false,
+        );
+        ledger.record_detailed(
+            "local".into(), now, AgentKind::Codex, "s2".into(), "Local".into(),
+            "qwen3:30b".into(), 1_000_000, 100_000, 0, 0, 0,
+            Some("ollama".into()), true, None, None, false,
+        );
+
+        let summary = ledger.summarize(10.0);
+        let paid_only = summary.today_cost_usd;
+        assert!(paid_only > 0.0);
+        // The local 1M-token call must contribute exactly $0.
+        let mut config = HudConfig::default();
+        config.custom_prices.insert(
+            "claude-sonnet-4".into(),
+            crate::protocol::CustomPrice {
+                currency: crate::protocol::PriceCurrency::Usd,
+                input: 3.0, output: 15.0, cache_read: 0.0, cache_write: 0.0,
+            },
+        );
+        let summary = ledger.summarize_with_relays(&config, None);
+        assert!((summary.today_cost_usd - 3.0).abs() < 1e-9, "local rows must be free");
+
+        let stats = ledger.statistics(&config, None, &StatisticsQuery::default());
+        assert!((stats.totals.cost_usd - 3.0).abs() < 1e-9);
+
+        let refs = ledger.session_refs(&config, None, 10);
+        let local_ref = refs.iter().find(|r| r.session_id == "s2").expect("local session");
+        assert!((local_ref.cost_usd).abs() < 1e-12);
+
+        let prices = ledger.price_list(&config, None, &[]);
+        let local_entry = prices.entries.iter().find(|e| e.model == "qwen3:30b").expect("entry");
+        assert!((local_entry.input + local_entry.output).abs() < 1e-12);
+    }
+
+    #[test]
+    fn summary_cache_invalidates_on_new_writes() {
+        let dir = TempDir::new().unwrap();
+        let mut ledger = UsageLedger::load(Some(dir.path().join("ledger.sqlite")));
+        let now = Utc::now().timestamp_millis();
+        let before = ledger.summarize(10.0).today_tokens;
+        ledger.record_detailed(
+            "k".into(), now, AgentKind::ClaudeCode, "s".into(), "P".into(),
+            "claude-sonnet-4".into(), 7_000, 0, 0, 0, 0,
+            None, false, None, None, false,
+        );
+        let after = ledger.summarize(10.0).today_tokens;
+        assert_eq!(after, before + 7_000);
+    }
+
+    #[test]
+    fn tiered_pricing_activates_above_catalog_threshold() {
+        // claude-haiku-5-5 carries a >100_001-prompt tier in the catalog.
+        let dir = TempDir::new().unwrap();
+        let mut ledger = UsageLedger::load(Some(dir.path().join("ledger.sqlite")));
+        let now = Utc::now().timestamp_millis();
+        ledger.record_detailed(
+            "t1".into(), now, AgentKind::ClaudeCode, "s".into(), "P".into(),
+            "claude-haiku-5-5".into(), 150_000, 0, 0, 0, 0,
+            Some("anthropic".into()), false, None, Some(150_000), false,
+        );
+        // Largest prompt seen drives the tier for the model aggregate.
+        let base = ledger.summarize(10.0).today_cost_usd;
+        assert!(base > 0.0);
+        // Below tier: the plain catalog rate for 150k prompt is lower than the
+        // tiered one; compare against the resolved heuristic to sanity-check the
+        // tier actually changed the unit rate rather than zeroing it out.
+        let rates = pricing::resolve_rates(
+            &Default::default(), &Default::default(), None,
+            AgentKind::ClaudeCode, Some("anthropic"), "claude-haiku-5-5", false,
+            PriceRegion::International, 150_001,
+        );
+        let plain = pricing::resolve_rates(
+            &Default::default(), &Default::default(), None,
+            AgentKind::ClaudeCode, Some("anthropic"), "claude-haiku-5-5", false,
+            PriceRegion::International, 0,
+        );
+        assert!(rates.input != plain.input || rates.output != plain.output);
     }
 
     #[test]

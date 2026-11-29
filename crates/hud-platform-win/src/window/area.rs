@@ -2,6 +2,8 @@
 //! session-only index. Split from `window.rs` for size.
 use super::enumerate_monitors;
 
+use hud_core::DockSide;
+
 #[cfg(windows)]
 use windows_sys::Win32::{
     Foundation::{HWND, POINT, RECT},
@@ -85,3 +87,193 @@ pub fn work_area_for_monitor(
     }
 }
 
+
+/// One screen's fixed HUD canvas: a single transparent window per display
+/// covering rail + drawer extents. The rail hugs the screen edge, the drawer
+/// grows inward from it (seamless, zero gap), and expanding the drawer is a
+/// page repaint — the window never moves or resizes between collapse states.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HudCanvas {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    /// Rail strip inside the canvas, physical pixels.
+    pub rail_x: i32,
+    pub rail_y: i32,
+    pub rail_w: i32,
+    pub rail_h: i32,
+    /// Drawer panel inside the canvas, physical pixels.
+    pub drawer_x: i32,
+    pub drawer_y: i32,
+    pub drawer_w: i32,
+    pub drawer_h: i32,
+}
+
+/// Lays out the canvas for one dock side. Rail dims are passed in rail
+/// orientation (a 56x340 column for vertical edges; pass them swapped for
+/// top/bottom edges, where the rail renders as a 340x56 row). The ratio is
+/// the rail's travel fraction along its edge.
+pub fn compute_canvas(
+    work: MonitorWorkArea,
+    side: DockSide,
+    ratio: f64,
+    rail_logical_w: f64,
+    rail_logical_h: f64,
+    drawer_logical_w: f64,
+    drawer_logical_h: f64,
+) -> HudCanvas {
+    let scale = work.dpi_scale.max(1.0);
+    let margin = (10.0 * scale).round() as i32;
+    let work_w = (work.right - work.left).max(1);
+    let work_h = (work.bottom - work.top).max(1);
+
+    let rail_w = (rail_logical_w * scale).round() as i32;
+    let rail_h = (rail_logical_h * scale).round() as i32;
+    let drawer_w = (drawer_logical_w * scale).round() as i32;
+    let drawer_h = (drawer_logical_h * scale).round() as i32;
+
+    let (canvas_w, canvas_h, rail_x, rail_y, drawer_x, drawer_y) = match side {
+        DockSide::Left | DockSide::Right => {
+            let canvas_w = (rail_w + drawer_w).max(1).min(work_w - margin * 2);
+            let canvas_h = drawer_h.max(rail_h).max(1).min(work_h - margin * 2);
+            let rail_x = match side {
+                DockSide::Left => 0,
+                _ => canvas_w - rail_w,
+            };
+            let rail_y = ((canvas_h - rail_h) / 2).max(0);
+            let drawer_x = match side {
+                DockSide::Left => rail_w,
+                _ => 0,
+            };
+            (canvas_w, canvas_h, rail_x, rail_y, drawer_x, 0)
+        }
+        DockSide::Top | DockSide::Bottom => {
+            let canvas_h = (rail_h + drawer_h).max(1).min(work_h - margin * 2);
+            let canvas_w = drawer_w.max(rail_w).max(1).min(work_w - margin * 2);
+            let rail_y = match side {
+                DockSide::Top => 0,
+                _ => canvas_h - rail_h,
+            };
+            let rail_x = ((canvas_w - rail_w) / 2).max(0);
+            let drawer_y = match side {
+                DockSide::Top => rail_h,
+                _ => 0,
+            };
+            (canvas_w, canvas_h, rail_x, rail_y, 0, drawer_y)
+        }
+    };
+
+    // The rail's travel fraction positions the canvas center along the edge;
+    // the canvas itself is clamped inside the work area.
+    let ratio = ratio.clamp(0.0, 1.0);
+    let (canvas_x, canvas_y) = if side.vertical_rail() {
+        let work_h = work_h.max(canvas_h + margin * 2);
+        let usable = (work_h - rail_h - margin * 2).max(0);
+        let rail_center = work.top + margin + ((usable as f64) * ratio).round() as i32 + rail_h / 2;
+        let min_y = work.top + margin;
+        let max_y = (work.bottom - margin - canvas_h).max(min_y);
+        let canvas_x = match side {
+            DockSide::Left => work.left,
+            _ => (work.right - canvas_w).max(work.left),
+        };
+        (canvas_x, (rail_center - canvas_h / 2).clamp(min_y, max_y))
+    } else {
+        let work_w = work_w.max(canvas_w + margin * 2);
+        let usable = (work_w - rail_w - margin * 2).max(0);
+        let rail_center = work.left + margin + ((usable as f64) * ratio).round() as i32 + rail_w / 2;
+        let min_x = work.left + margin;
+        let max_x = (work.right - margin - canvas_w).max(min_x);
+        let canvas_y = match side {
+            DockSide::Top => work.top,
+            _ => (work.bottom - canvas_h).max(work.top),
+        };
+        ((rail_center - canvas_w / 2).clamp(min_x, max_x), canvas_y)
+    };
+
+    HudCanvas {
+        x: canvas_x,
+        y: canvas_y,
+        width: canvas_w,
+        height: canvas_h,
+        rail_x,
+        rail_y,
+        rail_w,
+        rail_h,
+        drawer_x,
+        drawer_y,
+        drawer_w: match side.vertical_rail() {
+            true => canvas_w - rail_w,
+            false => canvas_w,
+        },
+        drawer_h: match side.vertical_rail() {
+            true => canvas_h,
+            false => canvas_h - rail_h,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn work() -> MonitorWorkArea {
+        MonitorWorkArea {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+            dpi_scale: 1.0,
+        }
+    }
+
+    #[test]
+    fn vertical_canvas_hugs_the_left_or_right_screen_edge() {
+        let canvas = compute_canvas(work(), DockSide::Right, 0.44, 56.0, 340.0, 416.0, 580.0);
+        assert_eq!((canvas.x, canvas.y, canvas.width, canvas.height), (1448, 189, 472, 580));
+        assert_eq!((canvas.rail_x, canvas.rail_y, canvas.rail_w, canvas.rail_h), (416, 120, 56, 340));
+        assert_eq!((canvas.drawer_x, canvas.drawer_y, canvas.drawer_w, canvas.drawer_h), (0, 0, 416, 580));
+
+        let left = compute_canvas(work(), DockSide::Left, 0.44, 56.0, 340.0, 416.0, 580.0);
+        assert_eq!((left.x, left.rail_x, left.drawer_x), (0, 0, 56));
+    }
+
+    #[test]
+    fn horizontal_canvas_hugs_the_top_or_bottom_screen_edge() {
+        let bottom = compute_canvas(work(), DockSide::Bottom, 0.44, 340.0, 56.0, 416.0, 580.0);
+        assert_eq!(bottom.y + bottom.height, work().bottom);
+        assert_eq!(bottom.rail_y + bottom.rail_h, bottom.height);
+        assert_eq!((bottom.drawer_y, bottom.drawer_h), (0, bottom.height - bottom.rail_h));
+
+        let top = compute_canvas(work(), DockSide::Top, 0.44, 340.0, 56.0, 416.0, 580.0);
+        assert_eq!((top.y, top.rail_y), (0, 0));
+        assert_eq!(top.drawer_y, top.rail_h);
+    }
+
+    #[test]
+    fn canvas_travels_along_the_edge_and_stays_inside_the_work_area() {
+        for ratio in [0.0, 0.44, 1.0] {
+            let canvas = compute_canvas(work(), DockSide::Right, ratio, 56.0, 340.0, 416.0, 580.0);
+            assert!(canvas.y >= 10 - 1 && canvas.y + canvas.height <= 1040, "{ratio}");
+        }
+        let low = compute_canvas(work(), DockSide::Right, 0.0, 56.0, 340.0, 416.0, 580.0);
+        let high = compute_canvas(work(), DockSide::Right, 1.0, 56.0, 340.0, 416.0, 580.0);
+        assert!(low.y < high.y);
+    }
+
+    #[test]
+    fn canvas_clamps_into_tiny_work_areas_without_panicking() {
+        let tiny = MonitorWorkArea {
+            left: 0,
+            top: 0,
+            right: 300,
+            bottom: 300,
+            dpi_scale: 1.0,
+        };
+        for side in [DockSide::Left, DockSide::Right, DockSide::Top, DockSide::Bottom] {
+            let canvas = compute_canvas(tiny, side, 0.5, 56.0, 340.0, 416.0, 580.0);
+            assert!(canvas.width >= 1 && canvas.height >= 1, "{side:?}");
+            assert!(canvas.rail_x >= 0 && canvas.drawer_x >= 0, "{side:?}");
+        }
+    }
+}

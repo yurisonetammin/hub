@@ -436,5 +436,7 @@
   "screens.target": "固定中",
   "screens.pin": "HUDを固定",
   "screens.enabled": "表示中",
-  "screens.disabled": "表示"
+  "screens.disabled": "表示",
+  "screens.filter": "表示エージェント",
+  "screens.filter_all": "すべて"
 }

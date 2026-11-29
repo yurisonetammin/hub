@@ -1,10 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permissions for Agent HUD rail and drawer windows",
+  "description": "Permissions for Agent HUD per-screen canvas windows",
   "windows": [
     "hud-rail",
-    "hud-drawer"
+    "hud-rail-*"
   ],
   "permissions": [
     "core:default",

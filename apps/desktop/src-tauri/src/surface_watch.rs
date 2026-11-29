@@ -3,7 +3,7 @@
 //! (`windows-display:<device path>`), so replug and enumeration reorder
 //! never strand a HUD on the wrong screen.
 use crate::hud_screens;
-use crate::{drawer_focus, position_windows};
+use crate::position_windows;
 use hud_core::HudStateManager;
 use hud_platform_win::window::{enumerate_monitors, is_fullscreen_busy};
 use tauri::{AppHandle, Manager};
@@ -52,9 +52,9 @@ pub fn spawn_fullscreen_watcher(app: AppHandle, manager: HudStateManager) {
                     if let Some(rail) = app.get_webview_window(&screen.window_label) {
                         let _ = rail.hide();
                     }
-                }
-                if let Some(drawer) = app.get_webview_window(hud_screens::DRAWER_LABEL) {
-                    drawer_focus::hide(&drawer);
+                    if screen.drawer_open {
+                        let _ = manager.set_screen_drawer_open(&screen.screen_id, false);
+                    }
                 }
                 hidden_by_fullscreen = true;
             } else if !busy && hidden_by_fullscreen {
@@ -66,8 +66,8 @@ pub fn spawn_fullscreen_watcher(app: AppHandle, manager: HudStateManager) {
                 }
                 let snap = manager.snapshot();
                 if cfg.drawer_pinned || !snap.approvals.is_empty() {
-                    if let Some(drawer) = app.get_webview_window(hud_screens::DRAWER_LABEL) {
-                        let _ = drawer.show();
+                    if let Some(screen) = manager.screens().into_iter().find(|s| s.is_target) {
+                        let _ = manager.set_screen_drawer_open(&screen.screen_id, true);
                     }
                 }
                 hidden_by_fullscreen = false;

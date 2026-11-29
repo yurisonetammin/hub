@@ -7,7 +7,7 @@
 use hud_platform_win::pointer::{pointer_state, PointerState};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
@@ -51,10 +51,14 @@ struct Surface {
 #[derive(Default)]
 pub struct HudInput {
     surfaces: Arc<Mutex<HashMap<String, Surface>>>,
+    drag: Mutex<Option<DragState>>,
     poller_started: AtomicBool,
 }
 
-fn lock<T>(guard: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub mod drag;
+use drag::{ensure_poller, step_drag, DragState};
+
+pub(super) fn lock<T>(guard: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     guard.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -93,31 +97,22 @@ pub fn hud_report_regions(
     Ok(())
 }
 
-fn ensure_poller(app: &AppHandle) {
-    let state = app.state::<HudInput>();
-    if state.poller_started.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    let poller_app = app.clone();
-    let started = std::thread::Builder::new()
-        .name("agent-hud-input".into())
-        .spawn(move || poll_pointer(poller_app));
-    if let Err(error) = started {
-        tracing::warn!("Could not start the HUD pointer watcher: {error}");
-        state.poller_started.store(false, Ordering::Release);
-    }
-}
-
 /// Samples every reported surface at 32 ms: accepts input only inside the
 /// regions, and emits hud://pointer on transitions (throttled while merely
 /// hovering). A failed pointer read never leaves a canvas blocking the user.
-fn poll_pointer(app: AppHandle) {
+pub(super) fn poll_pointer(app: AppHandle) {
     loop {
         let Some(pointer) = pointer_state() else {
             std::thread::sleep(Duration::from_millis(500));
             continue;
         };
         let state = app.state::<HudInput>();
+        if let Some(mut drag) = lock(&state.drag).take() {
+            step_drag(&app, &state, &mut drag, &pointer);
+            // Dragging re-checks at 16 ms for smooth native feedback.
+            std::thread::sleep(Duration::from_millis(16));
+            continue;
+        }
         let labels: Vec<String> = lock(&state.surfaces).keys().cloned().collect();
         for label in labels {
             let (regions, was_inside) = {
@@ -136,6 +131,7 @@ fn poll_pointer(app: AppHandle) {
             let local = point_in_window(&window, &regions, &pointer);
             let inside = local.is_some();
             apply_ignore(&window, &state, &label, !inside);
+            let transition = inside != was_inside;
             let throttle_expired = {
                 let mut surfaces = lock(&state.surfaces);
                 let surface = surfaces.entry(label.clone()).or_default();
@@ -145,9 +141,13 @@ fn poll_pointer(app: AppHandle) {
                 if inside {
                     surface.last_inside_emit = Some(Instant::now());
                 }
+                // Write the sampled state back, or the next tick would compare
+                // against a stale `inside`: leave transitions would never fire
+                // and hover emits would bypass the throttle entirely.
+                surface.inside = inside;
                 expired
             };
-            if inside != was_inside || (inside && throttle_expired) {
+            if transition || (inside && throttle_expired) {
                 emit_pointer(&app, &label, &state, &pointer, local, inside);
             }
         }
@@ -173,7 +173,7 @@ fn point_in_window(
     }).map(|_| (x, y))
 }
 
-fn apply_ignore(window: &WebviewWindow, state: &tauri::State<HudInput>, label: &str, ignore: bool) {
+pub(super) fn apply_ignore(window: &WebviewWindow, state: &tauri::State<HudInput>, label: &str, ignore: bool) {
     {
         let mut surfaces = lock(&state.surfaces);
         let surface = surfaces.entry(label.to_string()).or_default();

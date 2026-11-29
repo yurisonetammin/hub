@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::DockSide;
+use super::{AgentKind, DockSide};
 
 /// Per-screen HUD layout overrides, keyed by the screen id from
 /// `MonitorInfoView.screen_id`. Absent fields inherit the global config.
@@ -17,25 +17,35 @@ pub struct ScreenLayoutOverride {
     pub rail_y_ratio: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drawer_pinned: Option<bool>,
+    /// Only these agents' sessions show as capsules on this screen's rail;
+    /// None shows everything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_filter: Option<Vec<AgentKind>>,
 }
 
 /// One display's HUD view for the snapshot: identity, layout, and runtime
-/// rail state. The drawer is a single window that follows the active screen.
+/// rail/drawer state. Rail and drawer render inside one fixed canvas window
+/// per screen; the drawer grows out of the rail in-page.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScreenHudView {
     pub screen_id: String,
-    /// Rail window label on this screen; the target screen keeps `hud-rail`.
+    /// Canvas window label on this screen; the target screen keeps `hud-rail`.
     pub window_label: String,
     pub index: usize,
     pub name: String,
     pub is_primary: bool,
     pub enabled: bool,
-    /// The screen the configured HUD (and drawer) is pinned to.
+    /// The screen the configured HUD is pinned to.
     pub is_target: bool,
     pub dock_side: DockSide,
     pub rail_y_ratio: f64,
     pub drawer_pinned: bool,
     pub rail_collapsed: bool,
+    /// Whether this screen's in-canvas drawer is currently expanded.
+    pub drawer_open: bool,
+    /// Agent kinds this screen's rail shows; empty means every session.
+    #[serde(default)]
+    pub agent_filter: Vec<AgentKind>,
 }
 
 /// A stable, injective, Tauri-safe window label for a per-screen surface.

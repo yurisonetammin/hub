@@ -151,16 +151,21 @@ async fn import(app: AppHandle) -> Result<(), String> {
     {
         let _ = app.emit(CHANGE_EVENT, false);
     }
-    crate::drawer_focus::activate_drawer(&app)
+    // Focus the drawer of whichever canvas hosts it: the target screen.
+    if let Some(shared) = app.try_state::<crate::AppSharedState>() {
+        if let Some(screen) = shared.manager.screens().into_iter().find(|s| s.is_target) {
+            if let Some(canvas) = app.get_webview_window(&screen.window_label) {
+                return crate::drawer_focus::activate(&canvas);
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn shortcut(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         if let Err(error) = import(app.clone()).await {
-            if let Some(drawer) = app.get_webview_window("hud-drawer") {
-                let _ = drawer.show();
-                let _ = drawer.emit("hud://toast", error);
-            }
+            let _ = app.emit("hud://toast", error);
         }
     });
 }

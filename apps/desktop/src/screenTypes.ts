@@ -1,4 +1,4 @@
-import type { DockSide, HudConfig, HudSnapshot, MonitorInfoView } from "./types";
+import type { AgentKind, DockSide, HudConfig, HudSnapshot, MonitorInfoView } from "./types";
 
 /** MonitorInfoView plus the persistent display identity the backend now sends. */
 export interface MonitorInfoViewEx extends MonitorInfoView {
@@ -22,6 +22,10 @@ export interface ScreenHudView {
   rail_y_ratio: number;
   drawer_pinned: boolean;
   rail_collapsed: boolean;
+  /** Whether this screen's in-canvas drawer is currently expanded. */
+  drawer_open: boolean;
+  /** Agent kinds this screen's rail shows; empty means every session. */
+  agent_filter: AgentKind[];
 }
 
 /** Native pointer sample for this window, from the click-through poller. */

@@ -1,7 +1,12 @@
 use crate::AppSharedState;
 use hud_core::AgentKind;
 use hud_l10n::tr;
-use hud_platform_win::{deep_link, jump_back::jump_to_session, process::open_codex_thread};
+use hud_platform_win::{
+    antigravity_nav,
+    deep_link,
+    jump_back::jump_to_session,
+    process::wake_codex_thread,
+};
 use tauri::State;
 
 /// Whether `id` is a token-shaped identifier a client's deep link accepts:
@@ -35,6 +40,15 @@ fn session_deep_link(
                 .ok()
                 .map(|thread| format!("codex://threads/{thread}"))
         }
+        // A Claude session living in the desktop app resumes by its link,
+        // where the app registered the claude:// scheme.
+        AgentKind::ClaudeCode
+            if client_surface == Some("Desktop") =>
+        {
+            uuid::Uuid::parse_str(session_id)
+                .ok()
+                .map(|_| format!("claude://resume?session={session_id}"))
+        }
         // A cloud Cursor agent opens in Cursor's Agents window by its `bc-`
         // id; local composers have no link and fall back to the window raise.
         AgentKind::Cursor if session_id.starts_with("bc-") => {
@@ -59,6 +73,13 @@ pub fn jump_to_session_cmd(
         .manager
         .get_session(&session_id)
         .ok_or_else(|| tr!("session.not_found"))?;
+    // Antigravity has no URI scheme: a conversation is opened precisely
+    // through its DevTools port, else the fuzzy window raise stands in.
+    if session.agent == AgentKind::Antigravity {
+        if let Ok(true) = antigravity_nav::open_session(&session_id) {
+            return Ok(session.title);
+        }
+    }
     if let Some(url) = session_deep_link(
         session.agent,
         &session_id,
@@ -74,7 +95,10 @@ pub fn jump_to_session_cmd(
             || session.title == "Codex Desktop")
     {
         if let Ok(thread) = uuid::Uuid::parse_str(&session_id) {
-            if open_codex_thread(thread) {
+            // The wake link revives an idle thread in the running app; the
+            // registered codex://threads link above already opened a closed
+            // one, so this stays the distinct fallback.
+            if wake_codex_thread(thread) {
                 return Ok(session.title);
             }
         }

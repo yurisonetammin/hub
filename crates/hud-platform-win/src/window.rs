@@ -1,4 +1,4 @@
-use hud_core::{DockSide, MonitorInfoView, RailSnapMode};
+use hud_core::{MonitorInfoView, RailSnapMode};
 
 #[cfg(windows)]
 use windows_sys::Win32::{
@@ -16,14 +16,6 @@ use windows_sys::Win32::{
         SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     },
 };
-
-#[derive(Debug, Clone, Copy)]
-pub struct DockPosition {
-    pub rail_x: i32,
-    pub rail_y: i32,
-    pub drawer_x: i32,
-    pub drawer_y: i32,
-}
 
 #[cfg(windows)]
 pub fn apply_hud_window_style(hwnd_raw: isize) {
@@ -54,7 +46,7 @@ pub fn apply_hud_window_style(hwnd_raw: isize) {
 pub fn apply_hud_window_style(_hwnd_raw: isize) {}
 
 mod area;
-pub use area::{primary_work_area, work_area_for_monitor, MonitorWorkArea};
+pub use area::{compute_canvas, primary_work_area, work_area_for_monitor, HudCanvas, MonitorWorkArea};
 
 #[cfg(windows)]
 mod focus;
@@ -192,61 +184,6 @@ pub fn snap_rail_y_ratio(ratio: f64, mode: RailSnapMode) -> f64 {
     }
 }
 
-pub fn compute_dock_positions(
-    work: MonitorWorkArea,
-    dock_side: DockSide,
-    rail_y_ratio: f64,
-    rail_logical_w: f64,
-    rail_logical_h: f64,
-    drawer_logical_w: f64,
-    drawer_logical_h: f64,
-    rail_collapsed: bool,
-) -> DockPosition {
-    let scale = work.dpi_scale.max(1.0);
-    let rail_w = (rail_logical_w * scale).round() as i32;
-    let rail_h = (rail_logical_h * scale).round() as i32;
-    let drawer_w = (drawer_logical_w * scale).round() as i32;
-    let drawer_h = (drawer_logical_h * scale).round() as i32;
-    let gap = (8.0 * scale).round() as i32;
-    let margin = (10.0 * scale).round() as i32;
-    let peek_w = (10.0 * scale).round() as i32;
-
-    let work_h = (work.bottom - work.top).max(rail_h + margin * 2);
-    let usable_h = (work_h - rail_h - margin * 2).max(0);
-    let ratio = rail_y_ratio.clamp(0.0, 1.0);
-    let rail_y = work.top + margin + ((usable_h as f64) * ratio).round() as i32;
-
-    let rail_x = if rail_collapsed {
-        match dock_side {
-            DockSide::Left => work.left - rail_w + peek_w,
-            DockSide::Right => work.right - peek_w,
-        }
-    } else {
-        match dock_side {
-            DockSide::Left => work.left,
-            DockSide::Right => (work.right - rail_w).max(work.left),
-        }
-    };
-
-    let drawer_x = match dock_side {
-        DockSide::Left => (work.left + rail_w + gap).min(work.right - drawer_w),
-        DockSide::Right => (work.right - rail_w - gap - drawer_w).max(work.left),
-    };
-
-    let rail_center_y = rail_y + rail_h / 2;
-    let raw_drawer_y = rail_center_y - drawer_h / 2;
-    let min_drawer_y = work.top + margin;
-    let max_drawer_y = (work.bottom - margin - drawer_h).max(min_drawer_y);
-    let drawer_y = raw_drawer_y.clamp(min_drawer_y, max_drawer_y);
-
-    DockPosition {
-        rail_x,
-        rail_y,
-        drawer_x,
-        drawer_y,
-    }
-}
-
 #[cfg(windows)]
 pub fn is_fullscreen_busy() -> bool {
     unsafe {
@@ -267,6 +204,7 @@ pub fn is_fullscreen_busy() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hud_core::DockSide;
 
     #[test]
     fn enumerates_at_least_one_monitor_with_valid_work_area() {
@@ -278,11 +216,14 @@ mod tests {
     }
 
     #[test]
-    fn snaps_thirds_and_computes_collapsed_edge_peek() {
+    fn snaps_thirds_anchors() {
         assert!((snap_rail_y_ratio(0.18, RailSnapMode::Thirds) - 0.14).abs() < 1e-6);
         assert!((snap_rail_y_ratio(0.51, RailSnapMode::Thirds) - 0.44).abs() < 1e-6);
         assert!((snap_rail_y_ratio(0.89, RailSnapMode::Thirds) - 0.78).abs() < 1e-6);
+    }
 
+    #[test]
+    fn canvas_keeps_the_rail_on_its_screen_edge_on_all_four_sides() {
         let work = MonitorWorkArea {
             left: 0,
             top: 0,
@@ -290,28 +231,41 @@ mod tests {
             bottom: 1040,
             dpi_scale: 1.0,
         };
-        let pos_right = compute_dock_positions(
-            work,
-            DockSide::Right,
-            0.44,
-            56.0,
-            340.0,
-            416.0,
-            580.0,
-            true,
-        );
-        assert_eq!(pos_right.rail_x, 1910);
+        let rail = |side| {
+            compute_canvas(work, side, 0.44, 56.0, 340.0, 416.0, 580.0)
+        };
+        let right = rail(DockSide::Right);
+        assert_eq!(right.x + right.rail_x + right.rail_w, 1920);
+        assert_eq!(right.x + right.width, 1920);
+        assert_eq!(right.drawer_x + right.drawer_w, right.rail_x);
+        let left = rail(DockSide::Left);
+        assert_eq!(left.rail_x, 0);
+        assert_eq!(left.x, 0);
+        assert_eq!(left.drawer_x, left.rail_w);
+        let bottom = rail(DockSide::Bottom);
+        assert_eq!(bottom.y + bottom.rail_y + bottom.rail_h, 1040);
+        assert_eq!(bottom.drawer_y + bottom.drawer_h, bottom.rail_y);
+        let top = rail(DockSide::Top);
+        assert_eq!((top.rail_y, top.y), (0, 0));
+        assert_eq!(top.drawer_y, top.rail_h);
+    }
 
-        let pos_left = compute_dock_positions(
-            work,
-            DockSide::Left,
-            0.44,
-            56.0,
-            340.0,
-            416.0,
-            580.0,
-            true,
-        );
-        assert_eq!(pos_left.rail_x, -46);
+    #[test]
+    fn canvas_travels_along_the_edge_and_stays_inside_the_work_area() {
+        let work = MonitorWorkArea {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+            dpi_scale: 1.0,
+        };
+        let at = |ratio| compute_canvas(work, DockSide::Right, ratio, 56.0, 340.0, 416.0, 580.0);
+        let low = at(0.0);
+        let high = at(1.0);
+        assert!(low.y < high.y);
+        for ratio in [0.0, 0.44, 1.0] {
+            let canvas = at(ratio);
+            assert!(canvas.y >= 10 - 1 && canvas.y + canvas.height <= 1040, "{ratio}");
+        }
     }
 }

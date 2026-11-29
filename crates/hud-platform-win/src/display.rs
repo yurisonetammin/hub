@@ -41,6 +41,13 @@ fn utf16_string(value: &[u16]) -> Option<String> {
     String::from_utf16(&value[..length]).ok().filter(|s| !s.is_empty())
 }
 
+/// GDI source names compare equal however they are spelled: EnumDisplayMonitors
+/// reports `DISPLAY1` while DisplayConfig's GET_SOURCE_NAME returns the same
+/// source as `\\.\DISPLAY1`. Keys are case-insensitive and prefix-insensitive.
+fn gdi_key(name: &str) -> &str {
+    name.trim_start_matches(r"\\.\")
+}
+
 /// The persistent key for a GDI source: its device path when exactly one
 /// active path carries that source and no other path shares the device path.
 /// Mirrored or duplicated targets must never give two independently placed
@@ -49,8 +56,9 @@ pub fn resolve_identity(
     identities: &[DisplayIdentity],
     source: &str,
 ) -> Option<ScreenIdentity> {
+    let wanted = gdi_key(source);
     let mut matches = identities.iter().filter(|identity| {
-        identity.source.eq_ignore_ascii_case(source)
+        gdi_key(&identity.source).eq_ignore_ascii_case(wanted)
     });
     let candidate = matches.next()?;
     if matches.next().is_some() {
@@ -264,5 +272,43 @@ mod tests {
         let resolved = resolve_identity(&identities, r"\\.\DISPLAY9");
         assert!(resolved.is_none());
         assert_eq!(fallback_identity(0).persistent_id, None);
+    }
+
+    #[test]
+    fn gdi_names_match_with_or_without_the_device_prefix() {
+        // EnumDisplayMonitors yields `DISPLAY1`; DisplayConfig's GET_SOURCE_NAME
+        // reports the very same source as `\\.\DISPLAY1`. The two spellings
+        // must meet, or persistent pinning never binds on a real desktop.
+        let identities = vec![identity(r"\\.\DISPLAY1", r"\\?\DISPLAY#ABC#first")];
+        for source in [r"\\.\DISPLAY1", "DISPLAY1", r"\\.\display1", "display1"] {
+            let resolved = resolve_identity(&identities, source);
+            assert_eq!(
+                resolved.and_then(|identity| identity.persistent_id),
+                Some("windows-display:\\\\?\\display#abc#first".into()),
+                "{source}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn enumerate_binds_persistent_ids_on_live_displays() {
+        // On a real console session the GDI enumeration and the display-config
+        // identities must meet end to end; skipped where the query is denied
+        // (remote sessions, non-WDDM drivers).
+        let paths = active_paths();
+        let Ok(paths) = paths else {
+            return;
+        };
+        if paths.is_empty() {
+            return;
+        }
+        let monitors = crate::window::enumerate_monitors();
+        assert!(!monitors.is_empty());
+        assert!(
+            monitors.iter().any(|m| m.persistent_id.is_some()),
+            "no monitor got a persistent id; source-name matching is broken: {:?}",
+            monitors
+        );
     }
 }

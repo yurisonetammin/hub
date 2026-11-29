@@ -436,5 +436,7 @@
   "screens.target": "当前固定",
   "screens.pin": "固定 HUD",
   "screens.enabled": "已显示",
-  "screens.disabled": "显示"
+  "screens.disabled": "显示",
+  "screens.filter": "栏显示的 Agent",
+  "screens.filter_all": "全部"
 }

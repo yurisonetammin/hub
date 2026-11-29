@@ -3,7 +3,7 @@
 use crate::HudStateManager;
 use hud_core::{HudConfig, HudSnapshot, SessionStatus};
 use hud_l10n::tr;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 use tokio::sync::broadcast::Receiver;
 
 type PositionFn = fn(&AppHandle, &HudConfig, bool);
@@ -48,10 +48,10 @@ async fn forward_loop(
             && !(snapshot.config.hide_on_fullscreen && is_fullscreen_busy())
         {
             let _ = mgr_sub.set_rail_collapsed(false);
-            if let Some(drawer) = app_handle.get_webview_window("hud-drawer") {
-                let cfg = mgr_sub.config();
-                position_windows(&app_handle, &cfg, false);
-                let _ = drawer.show();
+            let cfg = mgr_sub.config();
+            position_windows(&app_handle, &cfg, false);
+            if let Some(screen) = mgr_sub.screens().into_iter().find(|s| s.is_target) {
+                let _ = mgr_sub.set_screen_drawer_open(&screen.screen_id, true);
             }
         }
         prev_approval_count = cur_count;

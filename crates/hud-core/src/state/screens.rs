@@ -2,7 +2,7 @@
 //! snapshot view, and the runtime rail collapse of non-target screens.
 //! Split from `state.rs` for size.
 use super::HudStateInner;
-use crate::protocol::{hud_screen_window_label, DockSide, HudConfig, MonitorInfoView, ScreenHudView, ScreenLayoutOverride};
+use crate::protocol::{hud_screen_window_label, AgentKind, DockSide, HudConfig, MonitorInfoView, ScreenHudView, ScreenLayoutOverride};
 use crate::state::HudStateManager;
 
 impl HudStateManager {
@@ -50,6 +50,37 @@ impl HudStateManager {
             .get(screen_id)
             .copied()
             .unwrap_or(false)
+    }
+
+    /// Expands or collapses one screen's in-canvas drawer.
+    pub fn set_screen_drawer_open(&self, screen_id: &str, open: bool) -> bool {
+        let mut guard = self.inner.lock().expect("HudStateInner mutex poisoned");
+        if guard.screen_drawer_open.get(screen_id) == Some(&open) {
+            return false;
+        }
+        guard.screen_drawer_open.insert(screen_id.to_string(), open);
+        self.broadcast_locked(&mut guard);
+        true
+    }
+
+    /// Whether any screen's drawer is expanded right now.
+    pub fn is_any_drawer_open(&self) -> bool {
+        let guard = self.inner.lock().expect("HudStateInner mutex poisoned");
+        guard.screen_drawer_open.values().any(|open| *open)
+    }
+
+    /// Narrows one screen's rail to these agents; an empty list shows all.
+    pub fn set_screen_agent_filter(&self, screen_id: &str, agents: Vec<AgentKind>) -> HudConfig {
+        self.update_config(|config| {
+            let entry = config
+                .screen_overrides
+                .entry(screen_id.to_string())
+                .or_default();
+            entry.agent_filter = (!agents.is_empty()).then_some(agents);
+            if *entry == ScreenLayoutOverride::default() {
+                config.screen_overrides.remove(screen_id);
+            }
+        })
     }
 
     /// Enables or disables the rail on one display.
@@ -107,6 +138,9 @@ impl HudStateManager {
                 let enabled = fallback
                     .and_then(|o| o.enabled)
                     .unwrap_or(guard.config.hud_on_all_screens || is_target);
+                let agent_filter = fallback
+                    .and_then(|o| o.agent_filter.clone())
+                    .unwrap_or_default();
                 ScreenHudView {
                     screen_id: monitor.screen_id.clone(),
                     window_label: if is_target {
@@ -137,6 +171,12 @@ impl HudStateManager {
                             .copied()
                             .unwrap_or(false)
                     },
+                    drawer_open: guard
+                        .screen_drawer_open
+                        .get(&monitor.screen_id)
+                        .copied()
+                        .unwrap_or(false),
+                    agent_filter,
                 }
             })
             .collect()

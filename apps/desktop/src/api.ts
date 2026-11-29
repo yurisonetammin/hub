@@ -69,6 +69,10 @@ export const api = {
     invoke<HudSnapshot>("set_screen_dock_side", { screenId, side }),
   setHudOnAllScreens: (enabled: boolean) =>
     invoke<HudSnapshot>("set_hud_on_all_screens", { enabled }),
+  setScreenAgentFilter: (screenId: string, agents: AgentKind[]) =>
+    invoke<HudSnapshot>("set_screen_agent_filter", { screenId, agents }),
+  /** Hands rail dragging to the native 16 ms poller; commits on button release. */
+  dragRailStart: () => invoke<void>("hud_drag_start"),
   toggleDnd: () => invoke<boolean>("toggle_dnd"),
   updateHudSettings: (settings: {
     sound_enabled?: boolean;

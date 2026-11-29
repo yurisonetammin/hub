@@ -91,9 +91,13 @@ impl Inspector {
             let _ = shared.manager.set_rail_collapsed(false);
             crate::position_windows(app, &shared.manager.config(), false);
         }
-        if let Some(drawer) = app.get_webview_window("hud-drawer") {
-            let _ = drawer.show();
-            let _ = drawer.emit(EVENT, ());
+        if let Some(shared) = app.try_state::<crate::AppSharedState>() {
+            if let Some(screen) = shared.manager.screens().into_iter().find(|s| s.is_target) {
+                let _ = shared.manager.set_screen_drawer_open(&screen.screen_id, true);
+                if let Some(canvas) = app.get_webview_window(&screen.window_label) {
+                    let _ = canvas.emit(EVENT, ());
+                }
+            }
         }
         Ok(())
     }
@@ -219,7 +223,7 @@ fn prune_attachments(directory: &Path) {
 }
 
 fn drawer_only(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == "hud-drawer" {
+    if window.label().starts_with("hud-rail") {
         Ok(())
     } else {
         Err("Open the Agent HUD drawer to use Inspector.".into())

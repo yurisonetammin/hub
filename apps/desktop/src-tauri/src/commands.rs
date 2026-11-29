@@ -3,7 +3,7 @@ use chrono::{Duration as ChronoDuration, Local, Utc};
 use hud_core::{
     agents::registry, hooks_config, watchers::refresh_account_quotas_now, AgentKind,
     ApprovalDecision, E2eHookTestResult, GlowMode, HealthDiagnostics, HookConfigStatus,
-    HudSnapshot, IpcRequest, IpcResponse, MotionLevel, RailSnapMode,
+    HudSnapshot, HudStateManager, IpcRequest, IpcResponse, MotionLevel, RailSnapMode,
     SessionSource, SessionStatus, ThemePreset,
 };
 use hud_l10n::tr;
@@ -18,8 +18,18 @@ use hud_platform_win::{
 };
 use serde_json::json;
 use std::{path::{Path, PathBuf}, process::Stdio, time::{Duration, Instant}};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 use tokio::io::AsyncWriteExt;
+
+
+/// Expands the target screen's rail and opens its in-canvas drawer.
+pub fn open_target_drawer(app: &AppHandle, manager: &HudStateManager) {
+    let cfg = manager.config();
+    position_windows(app, &cfg, false);
+    if let Some(screen) = manager.screens().into_iter().find(|s| s.is_target) {
+        let _ = manager.set_screen_drawer_open(&screen.screen_id, true);
+    }
+}
 
 pub mod interaction;
 pub mod screens;
@@ -324,11 +334,7 @@ pub fn simulate_approval(
 
     if !state.manager.config().dnd {
         let _ = state.manager.set_rail_collapsed(false);
-        if let Some(drawer) = app.get_webview_window("hud-drawer") {
-            let cfg = state.manager.config();
-            position_windows(&app, &cfg, false);
-            let _ = drawer.show();
-        }
+        open_target_drawer(&app, &state.manager);
     }
 }
 
@@ -503,11 +509,7 @@ pub async fn run_e2e_hook_test(
     };
 
     let _ = state.manager.set_rail_collapsed(false);
-    if let Some(drawer) = app.get_webview_window("hud-drawer") {
-        let cfg = state.manager.config();
-        position_windows(&app, &cfg, false);
-        let _ = drawer.show();
-    }
+    open_target_drawer(&app, &state.manager);
 
     let start = Instant::now();
     let mut cmd = tokio::process::Command::new(&exe);

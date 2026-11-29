@@ -436,5 +436,7 @@
   "screens.target": "pinned",
   "screens.pin": "Pin HUD",
   "screens.enabled": "On",
-  "screens.disabled": "Show"
+  "screens.disabled": "Show",
+  "screens.filter": "Rail agents",
+  "screens.filter_all": "All"
 }

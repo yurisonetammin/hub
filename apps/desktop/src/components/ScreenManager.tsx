@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api } from "../api";
 import { useI18n } from "../i18n";
+import { nextDockSide } from "../screenLayout";
 import type { HudSnapshotEx, MonitorInfoViewEx } from "../screenTypes";
 
 interface Props {
@@ -10,10 +11,11 @@ interface Props {
 }
 
 /**
- * Per-display HUD management: pin the HUD (and drawer) to one screen by its
- * persistent device-path identity, show the rail on every screen, and flip a
- * single screen's dock side. Ids survive display plug/unplug and reordering,
- * so choices stick to the physical monitor.
+ * Per-display HUD management: pin the HUD to one screen by its persistent
+ * device-path identity, show the rail on every screen, cycle a single
+ * screen's dock side, and narrow a screen's rail to specific agents. Ids
+ * survive display plug/unplug and reordering, so choices stick to the
+ * physical monitor.
  */
 export function ScreenManager({ snapshot, monitors, onRefresh }: Props) {
   const { t } = useI18n();
@@ -29,6 +31,7 @@ export function ScreenManager({ snapshot, monitors, onRefresh }: Props) {
   };
 
   const allScreens = snapshot.config.hud_on_all_screens ?? false;
+  const knownAgents = [...new Set(snapshot.sessions.map((s) => s.agent))];
 
   if (monitors.length === 0) {
     return null;
@@ -56,6 +59,7 @@ export function ScreenManager({ snapshot, monitors, onRefresh }: Props) {
           const target = screen?.is_target ?? snapshot.config.monitor_index === m.index;
           const enabled = screen?.enabled ?? target;
           const dockSide = screen?.dock_side ?? snapshot.config.dock_side;
+          const filter = screen?.agent_filter ?? [];
           return (
             <div
               key={m.screen_id || m.index}
@@ -101,16 +105,56 @@ export function ScreenManager({ snapshot, monitors, onRefresh }: Props) {
                   type="button"
                   disabled={busy}
                   onClick={() =>
-                    void act(() =>
-                      api.setScreenDockSide(m.screen_id, dockSide === "right" ? "left" : "right")
-                    )
+                    void act(() => api.setScreenDockSide(m.screen_id, nextDockSide(dockSide)))
                   }
                   className="rounded-md border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10.5px] text-slate-300 hover:text-slate-100 cursor-pointer"
                   title={t("rail.switch_dock")}
                 >
-                  {dockSide === "right" ? "⇤" : "⇥"} {t("rail.switch_dock")}
+                  ⇄ {dockSide}
                 </button>
               </div>
+              {knownAgents.length > 0 && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-1 border-t border-slate-800/70 pt-1.5">
+                  <span className="text-[10px] text-slate-400">{t("screens.filter")}</span>
+                  <button
+                    type="button"
+                    disabled={busy || filter.length === 0}
+                    onClick={() => void act(() => api.setScreenAgentFilter(m.screen_id, []))}
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] cursor-pointer border ${
+                      filter.length === 0
+                        ? "border-sky-400/50 bg-sky-500/15 text-sky-100"
+                        : "border-slate-700 bg-slate-800 text-slate-300 hover:text-slate-100"
+                    }`}
+                  >
+                    {t("screens.filter_all")}
+                  </button>
+                  {knownAgents.map((agent) => {
+                    const on = filter.includes(agent);
+                    return (
+                      <button
+                        key={agent}
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          void act(() =>
+                            api.setScreenAgentFilter(
+                              m.screen_id,
+                              on ? filter.filter((a) => a !== agent) : [...filter, agent]
+                            )
+                          )
+                        }
+                        className={`rounded-full px-1.5 py-0.5 text-[10px] cursor-pointer border ${
+                          on
+                            ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-100"
+                            : "border-slate-700 bg-slate-800 text-slate-400 hover:text-slate-100"
+                        }`}
+                      >
+                        {agent}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           );
         })}

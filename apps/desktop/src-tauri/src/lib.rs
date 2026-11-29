@@ -88,16 +88,18 @@ fn resolve_hook_exe_path() -> Option<String> {
 }
 
 fn toggle_drawer(app: &AppHandle, manager: &HudStateManager) {
-    if let Some(drawer) = app.get_webview_window("hud-drawer") {
-        let visible = drawer.is_visible().unwrap_or(false);
-        if visible {
-            drawer_focus::hide(&drawer);
-        } else {
-            let _ = manager.set_rail_collapsed(false);
-            let cfg = manager.config();
-            position_windows(app, &cfg, false);
-            let _ = drawer.show();
-        }
+    // The drawer is the target screen's in-canvas panel now.
+    let Some(screen) = manager.screens().into_iter().find(|s| s.is_target) else {
+        return;
+    };
+    if screen.drawer_open {
+        drawer_focus::release_screen(app, &screen.window_label);
+        let _ = manager.set_screen_drawer_open(&screen.screen_id, false);
+    } else {
+        let _ = manager.set_rail_collapsed(false);
+        let cfg = manager.config();
+        position_windows(app, &cfg, false);
+        let _ = manager.set_screen_drawer_open(&screen.screen_id, true);
     }
 }
 
@@ -143,8 +145,8 @@ pub fn run() {
                     if let Some(rail) = app_handover.get_webview_window("hud-rail") {
                         let _ = rail.show();
                     }
-                    if let Some(drawer) = app_handover.get_webview_window("hud-drawer") {
-                        let _ = drawer.show();
+                    if let Some(screen) = mgr_handover.screens().into_iter().find(|s| s.is_target) {
+                        let _ = mgr_handover.set_screen_drawer_open(&screen.screen_id, true);
                     }
                     let _ = app_handover.emit("hud://toast", tr!("instance.brought_forward"));
                 }))
@@ -166,8 +168,8 @@ pub fn run() {
                         let _ = mgr_hk.set_rail_collapsed(false);
                         let cfg = mgr_hk.config();
                         position_windows(&app_hk, &cfg, false);
-                        if let Some(drawer) = app_hk.get_webview_window("hud-drawer") {
-                            let _ = drawer.show();
+                        if let Some(screen) = mgr_hk.screens().into_iter().find(|s| s.is_target) {
+                            let _ = mgr_hk.set_screen_drawer_open(&screen.screen_id, true);
                         }
                         let _ = app_hk.emit("hud://toast", &msg);
                         if cfg.toast_enabled && !cfg.dnd {
@@ -186,10 +188,7 @@ pub fn run() {
                 HotkeyAction::ToggleDock => {
                     let _ = mgr_hk.set_rail_collapsed(false);
                     let cfg = mgr_hk.update_config(|c| {
-                        c.dock_side = match c.dock_side {
-                            DockSide::Left => DockSide::Right,
-                            DockSide::Right => DockSide::Left,
-                        };
+                        c.dock_side = c.dock_side.next();
                     });
                     position_windows(&app_hk, &cfg, false);
                 }
@@ -214,22 +213,18 @@ pub fn run() {
             };
             app.manage(shared);
 
-            for label in ["hud-rail", "hud-drawer"] {
-                if let Some(win) = app.get_webview_window(label) {
-                    if let Ok(hwnd) = win.hwnd() {
-                        apply_hud_window_style(hwnd.0 as isize);
-                    }
-                    if label == "hud-drawer" {
-                        drawer_focus::install(&win);
-                    }
-                    watch_window(
-                        app.handle(),
-                        &win,
-                        label,
-                        manager.clone(),
-                        recovery_tracker.clone(),
-                    );
+            if let Some(win) = app.get_webview_window("hud-rail") {
+                if let Ok(hwnd) = win.hwnd() {
+                    apply_hud_window_style(hwnd.0 as isize);
                 }
+                drawer_focus::install(&win);
+                watch_window(
+                    app.handle(),
+                    &win,
+                    "hud-rail",
+                    manager.clone(),
+                    recovery_tracker.clone(),
+                );
             }
 
             let init_collapsed = init_cfg.rail_auto_hide && !init_cfg.drawer_pinned;
@@ -237,8 +232,8 @@ pub fn run() {
             hud_screens::reconcile(app.handle(), &manager);
             hud_screens::position_all(app.handle());
             if init_cfg.drawer_pinned {
-                if let Some(drawer) = app.get_webview_window("hud-drawer") {
-                    let _ = drawer.show();
+                if let Some(screen) = manager.screens().into_iter().find(|s| s.is_target) {
+                    let _ = manager.set_screen_drawer_open(&screen.screen_id, true);
                 }
             }
 
@@ -310,10 +305,13 @@ pub fn run() {
                         ));
                         if !mgr_tray_menu.config().dnd {
                             let _ = mgr_tray_menu.set_rail_collapsed(false);
-                            if let Some(drawer) = app.get_webview_window("hud-drawer") {
-                                let cfg = mgr_tray_menu.config();
-                                position_windows(app, &cfg, false);
-                                let _ = drawer.show();
+                            let cfg = mgr_tray_menu.config();
+                            position_windows(app, &cfg, false);
+                            if let Some(screen) =
+                                mgr_tray_menu.screens().into_iter().find(|s| s.is_target)
+                            {
+                                let _ =
+                                    mgr_tray_menu.set_screen_drawer_open(&screen.screen_id, true);
                             }
                         }
                     }
@@ -356,10 +354,7 @@ pub fn run() {
                         && !cfg.dnd
                         && !(cfg.hide_on_fullscreen && is_fullscreen_busy())
                     {
-                        let drawer_visible = app_notify
-                            .get_webview_window("hud-drawer")
-                            .and_then(|w| w.is_visible().ok())
-                            .unwrap_or(false);
+                        let drawer_visible = mgr_notify.screens().iter().any(|s| s.drawer_open);
                         if ev.high_risk
                             || !drawer_visible
                             || ev.kind != NotifyKind::ApprovalRequested
@@ -469,8 +464,10 @@ pub fn run() {
             commands::screens::set_target_screen,
             commands::screens::set_screen_enabled,
             commands::screens::set_hud_on_all_screens,
+            commands::screens::set_screen_agent_filter,
             commands::screens::set_screen_dock_side,
             hud_input::hud_report_regions,
+            hud_input::drag::hud_drag_start,
             commands::revoke_session_rule,
             commands::add_global_allow_tool,
             commands::remove_global_allow_tool,

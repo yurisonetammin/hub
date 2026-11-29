@@ -87,11 +87,8 @@ fn handle_lost(
                 return;
             };
             if let Some(win) = app.get_webview_window(label) {
-                if label == "hud-drawer" {
-                    crate::drawer_focus::hide(&win);
-                } else {
-                    let _ = win.hide();
-                }
+                crate::drawer_focus::release_screen(app, label);
+                let _ = win.hide();
             }
             wait
         };
@@ -155,15 +152,10 @@ fn handle_loaded(
             apply_hud_window_style(hwnd.0 as isize);
         }
         let fs_busy = cfg.hide_on_fullscreen && is_fullscreen_busy();
-        if !fs_busy {
-            if label.starts_with("hud-rail") {
-                let _ = win.show();
-            } else if label == "hud-drawer" {
-                let snap = manager.snapshot();
-                if cfg.drawer_pinned || !snap.approvals.is_empty() {
-                    let _ = win.show();
-                }
-            }
+        if !fs_busy && label.starts_with("hud-rail") {
+            // Drawer visibility is a page state driven by the snapshot; the
+            // recovered canvas just shows and lets the page lay out.
+            let _ = win.show();
         }
     }
 }

@@ -158,6 +158,52 @@ pub unsafe fn bring_window_forward(target: HWND) -> bool {
     }
 }
 
+/// Brings a desktop client's own window in front, found from its registry
+/// process names — the fallback when a client offers no deep link (or an
+/// Antigravity conversation navigation succeeded and the window should
+/// surface). False when the client shows no window here.
+pub fn raise_agent_process(agent: AgentKind) -> bool {
+    let names = registry::descriptor(agent).process_names;
+    let wanted: HashSet<u32> = snapshot_processes()
+        .into_iter()
+        .filter(|p| {
+            let lower = p.name.to_ascii_lowercase();
+            names.iter().any(|n| lower == *n)
+        })
+        .map(|p| p.pid)
+        .collect();
+    if wanted.is_empty() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        let mut windows: Vec<WindowCandidate> = Vec::new();
+        unsafe {
+            EnumWindows(
+                Some(enum_windows_cb),
+                (&mut windows as *mut Vec<WindowCandidate>) as LPARAM,
+            );
+        }
+        for win in windows {
+            let lower_title = win.title.to_ascii_lowercase();
+            if lower_title == "agent hud" || lower_title.contains("agent-hud") {
+                continue;
+            }
+            if wanted.contains(&win.pid) {
+                unsafe {
+                    let _ = AllowSetForegroundWindow(ASFW_ANY);
+                    return bring_window_forward(win.hwnd);
+                }
+            }
+        }
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 #[cfg(windows)]
 pub fn jump_to_session(
     pid: Option<u32>,

@@ -229,10 +229,7 @@ impl HudDesign {
                     let config = shared.manager.config();
                     if !config.dnd {
                         let _ = shared.manager.set_rail_collapsed(false);
-                        crate::position_windows(app, &config, false);
-                        if let Some(drawer) = app.get_webview_window("hud-drawer") {
-                            let _ = drawer.show();
-                        }
+                        crate::commands::open_target_drawer(app, &shared.manager);
                     }
                 }
                 Ok(view)
@@ -276,7 +273,7 @@ pub fn set_hud_design_enabled(
     state: State<'_, HudDesign>,
     enabled: bool,
 ) -> Result<Value, String> {
-    if window.label() != "hud-drawer" {
+    if !window.label().starts_with("hud-rail") {
         return Err("Open the Agent HUD drawer to change design settings.".into());
     }
     state.update(&app, |current| {
@@ -301,7 +298,7 @@ pub fn resolve_hud_design(
     revision: u64,
     save: bool,
 ) -> Result<Value, String> {
-    if window.label() != "hud-drawer" {
+    if !window.label().starts_with("hud-rail") {
         return Err("Open the Agent HUD drawer to review a design.".into());
     }
     state.update(&app, |current| {

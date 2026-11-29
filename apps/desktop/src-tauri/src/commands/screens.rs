@@ -5,7 +5,7 @@
 //! independent screens stay independently docked across replug and reorder.
 use crate::hud_screens;
 use crate::{position_windows, AppSharedState};
-use hud_core::{DockSide, HudSnapshot, MonitorInfoView};
+use hud_core::{AgentKind, DockSide, HudSnapshot, MonitorInfoView, ScreenHudView};
 use hud_platform_win::window::enumerate_monitors;
 use tauri::{AppHandle, State, WebviewWindow};
 
@@ -94,6 +94,19 @@ pub fn set_screen_dock_side(
     state.manager.snapshot()
 }
 
+/// Narrows one screen's rail capsules to these agents; empty shows all.
+#[tauri::command]
+pub fn set_screen_agent_filter(
+    app: AppHandle,
+    state: State<'_, AppSharedState>,
+    screen_id: String,
+    agents: Vec<AgentKind>,
+) -> HudSnapshot {
+    state.manager.set_screen_agent_filter(&screen_id, agents);
+    refresh_geometry(&app, &state);
+    state.manager.snapshot()
+}
+
 /// Shows the rail on every connected display (per-screen overrides still win).
 #[tauri::command]
 pub fn set_hud_on_all_screens(
@@ -163,6 +176,7 @@ pub fn snap_rail_anchor(
     state.manager.snapshot()
 }
 
+/// Expands or collapses the calling canvas's in-page drawer.
 #[tauri::command]
 pub fn set_drawer_visible(
     app: AppHandle,
@@ -170,16 +184,39 @@ pub fn set_drawer_visible(
     window: WebviewWindow,
     visible: bool,
 ) {
-    let screen = active_screen(&state, &window);
-    match visible {
-        true => {
-            if let Some(screen) = &screen {
-                collapse_screen(&state, screen, false);
-                hud_screens::show_drawer(&app, &screen.screen_id);
+    let Some(screen) = active_screen(&state, &window) else {
+        return;
+    };
+    if visible {
+        collapse_screen(&state, &screen, false);
+        open_drawer(&app, &state, &screen);
+    } else {
+        close_drawer(&app, &state, &screen);
+    }
+}
+
+/// Expands one screen's in-canvas drawer; while nothing is pinned, drawers on
+/// other screens close so only one panel is out at a time.
+fn open_drawer(
+    app: &AppHandle,
+    state: &State<'_, AppSharedState>,
+    screen: &ScreenHudView,
+) {
+    let pinned = state.manager.config().drawer_pinned;
+    if !pinned {
+        for other in state.manager.screens() {
+            if other.screen_id != screen.screen_id && other.drawer_open {
+                let _ = state.manager.set_screen_drawer_open(&other.screen_id, false);
+                crate::drawer_focus::release_screen(app, &other.window_label);
             }
         }
-        false => hud_screens::hide_drawer(&app),
     }
+    let _ = state.manager.set_screen_drawer_open(&screen.screen_id, true);
+}
+
+fn close_drawer(app: &AppHandle, state: &State<'_, AppSharedState>, screen: &ScreenHudView) {
+    let _ = state.manager.set_screen_drawer_open(&screen.screen_id, false);
+    crate::drawer_focus::release_screen(app, &screen.window_label);
 }
 
 #[tauri::command]
@@ -192,7 +229,7 @@ pub fn set_drawer_pinned(
     if pinned {
         if let Some(screen) = active_screen(&state, &window) {
             collapse_screen(&state, &screen, false);
-            hud_screens::show_drawer(&app, &screen.screen_id);
+            let _ = state.manager.set_screen_drawer_open(&screen.screen_id, true);
         }
     }
     state.manager.update_config(|c| c.drawer_pinned = pinned);
@@ -222,12 +259,12 @@ pub fn set_hover_state(
         if let Some(screen) = &screen {
             collapse_screen(&state, screen, false);
             let rail_hovered = state.rail_hovered.clone();
-            let app_handle = app.clone();
+            let mgr = state.manager.clone();
             let screen_id = screen.screen_id.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(160)).await;
                 if rail_hovered.load(std::sync::atomic::Ordering::Relaxed) {
-                    hud_screens::show_drawer(&app_handle, &screen_id);
+                    let _ = mgr.set_screen_drawer_open(&screen_id, true);
                 }
             });
         }
@@ -237,7 +274,7 @@ pub fn set_hover_state(
         let hover_gen = state.hover_gen.clone();
         let mgr = state.manager.clone();
         let app_handle = app.clone();
-        let screen = screen.map(|s| (s.screen_id.clone(), s.is_target));
+        let screen = screen.map(|s| (s.screen_id.clone(), s.window_label.clone(), s.is_target));
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(480)).await;
             while hover_gen.load(std::sync::atomic::Ordering::Relaxed) == gen
@@ -251,7 +288,10 @@ pub fn set_hover_state(
             {
                 let snap = mgr.snapshot();
                 if !snap.config.drawer_pinned && snap.approvals.is_empty() {
-                    hud_screens::hide_drawer(&app_handle);
+                    if let Some((screen_id, window_label, _)) = &screen {
+                        let _ = mgr.set_screen_drawer_open(screen_id, false);
+                        crate::drawer_focus::release_screen(&app_handle, window_label);
+                    }
                     if snap.config.rail_auto_hide {
                         tokio::time::sleep(std::time::Duration::from_millis(180)).await;
                         if hover_gen.load(std::sync::atomic::Ordering::Relaxed) == gen
@@ -263,7 +303,7 @@ pub fn set_hover_state(
                                 && !latest.config.drawer_pinned
                                 && latest.approvals.is_empty()
                             {
-                                if let Some((screen_id, is_target)) = &screen {
+                                if let Some((screen_id, _, is_target)) = &screen {
                                     if *is_target {
                                         let _ = mgr.set_rail_collapsed(true);
                                     } else {
@@ -273,11 +313,9 @@ pub fn set_hover_state(
                             }
                         }
                     }
-                    // A pinned drawer returns to the target screen after a
-                    // hover elsewhere; the fixed canvas needs no rail move.
-                    if snap.config.drawer_pinned {
-                        hud_screens::position_all(&app_handle);
-                    }
+                    // A pinned drawer stays out; the fixed canvas needs no
+                    // window operation to keep it there.
+                    let _ = snap.config.drawer_pinned;
                 }
             }
         });

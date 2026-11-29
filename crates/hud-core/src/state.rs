@@ -48,6 +48,8 @@ struct HudStateInner {
     rail_collapsed: bool,
     /// Non-target screens' runtime rail collapse state, keyed by screen id.
     screen_collapsed: HashMap<String, bool>,
+    /// Per-screen in-canvas drawer expansion, keyed by screen id.
+    screen_drawer_open: HashMap<String, bool>,
     /// Host-provided monitor catalog the per-screen view is built from.
     monitors: Vec<MonitorInfoView>,
     screens: Vec<ScreenHudView>,
@@ -121,6 +123,7 @@ impl HudStateManager {
                 http_bridge_token: None,
                 rail_collapsed: false,
                 screen_collapsed: HashMap::new(),
+                screen_drawer_open: HashMap::new(),
                 monitors: Vec::new(),
                 screens: Vec::new(),
                 hotkeys: Vec::new(),

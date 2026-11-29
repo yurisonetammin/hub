@@ -97,6 +97,26 @@ pub enum DockSide {
     Left,
     #[default]
     Right,
+    Top,
+    Bottom,
+}
+
+impl DockSide {
+    /// Whether the rail strip lies along a vertical screen edge, laid out as
+    /// a vertical capsule column; top/bottom edges lay it out as a row.
+    pub fn vertical_rail(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
+    }
+
+    /// The next side the dock-flip control cycles through.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Right => Self::Left,
+            Self::Left => Self::Bottom,
+            Self::Bottom => Self::Top,
+            Self::Top => Self::Right,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

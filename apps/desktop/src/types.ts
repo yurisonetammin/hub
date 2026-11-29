@@ -60,7 +60,7 @@ export type SessionStatus =
   | "idle";
 
 export type SessionSource = "hook" | "log_watcher" | "process" | "simulated";
-export type DockSide = "left" | "right";
+export type DockSide = "left" | "right" | "top" | "bottom";
 export type ThemePreset = "obsidian" | "cyber" | "slate" | "warm";
 export type MotionLevel = "full" | "subtle" | "reduced";
 export type GlowMode = "hybrid" | "status" | "quota";

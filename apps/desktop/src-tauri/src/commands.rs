@@ -2,8 +2,8 @@ use crate::{bindings_from_config, position_windows, AppSharedState};
 use chrono::{Duration as ChronoDuration, Local, Utc};
 use hud_core::{
     agents::registry, hooks_config, watchers::refresh_account_quotas_now, AgentKind,
-    ApprovalDecision, DockSide, E2eHookTestResult, GlowMode, HealthDiagnostics, HookConfigStatus,
-    HudSnapshot, IpcRequest, IpcResponse, MonitorInfoView, MotionLevel, RailSnapMode,
+    ApprovalDecision, E2eHookTestResult, GlowMode, HealthDiagnostics, HookConfigStatus,
+    HudSnapshot, IpcRequest, IpcResponse, MotionLevel, RailSnapMode,
     SessionSource, SessionStatus, ThemePreset,
 };
 use hud_l10n::tr;
@@ -13,15 +13,16 @@ use hud_platform_win::{
     ipc::send_ipc_request,
     notify::show_windows_toast,
     process::configure_no_window_tokio,
-    window::{enumerate_monitors, snap_rail_y_ratio, work_area_for_monitor},
+    window::snap_rail_y_ratio,
     wsl::{discover_running_wsl_homes, list_running_wsl_distros},
 };
 use serde_json::json;
-use std::{path::{Path, PathBuf}, process::Stdio, sync::atomic::Ordering, time::{Duration, Instant}};
+use std::{path::{Path, PathBuf}, process::Stdio, time::{Duration, Instant}};
 use tauri::{AppHandle, Manager, State};
 use tokio::io::AsyncWriteExt;
 
 pub mod interaction;
+pub mod screens;
 pub mod ledger;
 
 #[tauri::command]
@@ -63,205 +64,6 @@ pub fn resolve_approval(
     decision: ApprovalDecision,
 ) -> bool {
     state.manager.resolve_approval(&approval_id, decision)
-}
-
-#[tauri::command]
-pub fn set_dock_side(
-    app: AppHandle,
-    state: State<'_, AppSharedState>,
-    side: DockSide,
-) -> HudSnapshot {
-    let _ = state.manager.set_rail_collapsed(false);
-    let cfg = state.manager.update_config(|c| c.dock_side = side);
-    position_windows(&app, &cfg, false);
-    state.manager.snapshot()
-}
-
-#[tauri::command]
-pub fn list_monitors() -> Vec<MonitorInfoView> {
-    enumerate_monitors()
-}
-
-#[tauri::command]
-pub fn set_monitor_index(
-    app: AppHandle,
-    state: State<'_, AppSharedState>,
-    index: usize,
-) -> HudSnapshot {
-    let _ = state.manager.set_rail_collapsed(false);
-    let count = enumerate_monitors().len().max(1);
-    let safe_idx = index % count;
-    let cfg = state.manager.update_config(|c| c.monitor_index = safe_idx);
-    position_windows(&app, &cfg, false);
-    state.manager.snapshot()
-}
-
-#[tauri::command]
-pub fn nudge_rail_y(
-    app: AppHandle,
-    state: State<'_, AppSharedState>,
-    delta_y_px: i32,
-) -> HudSnapshot {
-    let rail_hwnd = app
-        .get_webview_window("hud-rail")
-        .and_then(|w| w.hwnd().ok())
-        .map(|h| h.0 as isize);
-    let cur_cfg = state.manager.config();
-    let work = work_area_for_monitor(cur_cfg.monitor_index, rail_hwnd);
-    let usable_h = ((work.bottom - work.top) as f64 - 360.0 * work.dpi_scale).max(100.0);
-    let delta_ratio = (delta_y_px as f64) / usable_h;
-    let cfg = state.manager.update_config(|c| {
-        c.rail_y_ratio = snap_rail_y_ratio(c.rail_y_ratio + delta_ratio, c.rail_snap_mode);
-    });
-    position_windows(&app, &cfg, state.manager.is_rail_collapsed());
-    state.manager.snapshot()
-}
-
-#[tauri::command]
-pub fn set_rail_y_ratio(
-    app: AppHandle,
-    state: State<'_, AppSharedState>,
-    ratio: f64,
-) -> HudSnapshot {
-    let cfg = state.manager.update_config(|c| {
-        c.rail_y_ratio = snap_rail_y_ratio(ratio, c.rail_snap_mode);
-    });
-    position_windows(&app, &cfg, state.manager.is_rail_collapsed());
-    state.manager.snapshot()
-}
-
-#[tauri::command]
-pub fn snap_rail_anchor(
-    app: AppHandle,
-    state: State<'_, AppSharedState>,
-    anchor: String,
-) -> HudSnapshot {
-    let ratio = match anchor.as_str() {
-        "top" => 0.14,
-        "bottom" => 0.78,
-        _ => 0.44,
-    };
-    let _ = state.manager.set_rail_collapsed(false);
-    let cfg = state.manager.update_config(|c| {
-        c.rail_y_ratio = ratio;
-    });
-    position_windows(&app, &cfg, false);
-    state.manager.snapshot()
-}
-
-#[tauri::command]
-pub fn set_drawer_visible(
-    app: AppHandle,
-    state: State<'_, AppSharedState>,
-    visible: bool,
-) {
-    if let Some(drawer) = app.get_webview_window("hud-drawer") {
-        if visible {
-            let _ = state.manager.set_rail_collapsed(false);
-            let cfg = state.manager.config();
-            position_windows(&app, &cfg, false);
-            let _ = drawer.show();
-        } else {
-            crate::drawer_focus::hide(&drawer);
-        }
-    }
-}
-
-#[tauri::command]
-pub fn set_drawer_pinned(
-    app: AppHandle,
-    state: State<'_, AppSharedState>,
-    pinned: bool,
-) -> HudSnapshot {
-    if pinned {
-        let _ = state.manager.set_rail_collapsed(false);
-    }
-    let cfg = state.manager.update_config(|c| c.drawer_pinned = pinned);
-    if pinned {
-        if let Some(drawer) = app.get_webview_window("hud-drawer") {
-            position_windows(&app, &cfg, false);
-            let _ = drawer.show();
-        }
-    }
-    state.manager.snapshot()
-}
-
-#[tauri::command]
-pub fn set_hover_state(
-    app: AppHandle,
-    state: State<'_, AppSharedState>,
-    target: String,
-    hovered: bool,
-) {
-    match target.as_str() {
-        "rail" => state.rail_hovered.store(hovered, Ordering::Relaxed),
-        "drawer" => state.drawer_hovered.store(hovered, Ordering::Relaxed),
-        _ => return,
-    }
-    let gen = state.hover_gen.fetch_add(1, Ordering::Relaxed) + 1;
-
-    if target == "rail" && hovered {
-        if state.manager.set_rail_collapsed(false) {
-            let cfg = state.manager.config();
-            position_windows(&app, &cfg, false);
-        }
-        let rail_hovered = state.rail_hovered.clone();
-        let mgr = state.manager.clone();
-        let app_handle = app.clone();
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(160)).await;
-            if rail_hovered.load(Ordering::Relaxed) {
-                if let Some(drawer) = app_handle.get_webview_window("hud-drawer") {
-                    if !drawer.is_visible().unwrap_or(false) {
-                        let cfg = mgr.config();
-                        position_windows(&app_handle, &cfg, false);
-                        let _ = drawer.show();
-                    }
-                }
-            }
-        });
-    } else if !hovered {
-        let rail_hovered = state.rail_hovered.clone();
-        let drawer_hovered = state.drawer_hovered.clone();
-        let hover_gen = state.hover_gen.clone();
-        let mgr = state.manager.clone();
-        let app_handle = app.clone();
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(480)).await;
-            while hover_gen.load(Ordering::Relaxed) == gen
-                && crate::drawer_focus::is_active(&app_handle)
-            {
-                tokio::time::sleep(Duration::from_millis(480)).await;
-            }
-            if hover_gen.load(Ordering::Relaxed) == gen
-                && !rail_hovered.load(Ordering::Relaxed)
-                && !drawer_hovered.load(Ordering::Relaxed)
-            {
-                let snap = mgr.snapshot();
-                if !snap.config.drawer_pinned && snap.approvals.is_empty() {
-                    if let Some(drawer) = app_handle.get_webview_window("hud-drawer") {
-                        crate::drawer_focus::hide(&drawer);
-                    }
-                    if snap.config.rail_auto_hide {
-                        tokio::time::sleep(Duration::from_millis(180)).await;
-                        if hover_gen.load(Ordering::Relaxed) == gen
-                            && !rail_hovered.load(Ordering::Relaxed)
-                            && !drawer_hovered.load(Ordering::Relaxed)
-                        {
-                            let latest = mgr.snapshot();
-                            if latest.config.rail_auto_hide
-                                && !latest.config.drawer_pinned
-                                && latest.approvals.is_empty()
-                                && mgr.set_rail_collapsed(true)
-                            {
-                                position_windows(&app_handle, &latest.config, true);
-                            }
-                        }
-                    }
-                }
-            }
-        });
-    }
 }
 
 #[tauri::command]
@@ -782,10 +584,4 @@ pub fn set_autostart(enabled: bool) -> Result<bool, String> {
 #[tauri::command]
 pub fn test_toast_notification() {
     show_windows_toast(&tr!("toast.test_title"), &tr!("toast.test_body"));
-}
-
-#[tauri::command]
-pub fn reposition_windows(app: AppHandle, state: State<'_, AppSharedState>) {
-    let cfg = state.manager.config();
-    position_windows(&app, &cfg, state.manager.is_rail_collapsed());
 }

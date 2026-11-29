@@ -3,11 +3,14 @@ mod account_actions;
 mod commands;
 mod drawer_focus;
 mod hud_design;
+mod hud_input;
+mod hud_screens;
 mod inspector;
 mod local_services;
 mod snapshot_stream;
 pub mod mcp;
 mod recovery;
+mod surface_watch;
 
 #[cfg(test)]
 mod test_support;
@@ -27,10 +30,7 @@ use hud_platform_win::{
     jump_back::detect_agent_processes,
     locale::system_language_tag,
     notify::show_windows_toast,
-    window::{
-        apply_hud_window_style, compute_dock_positions, enumerate_monitors, is_fullscreen_busy,
-        work_area_for_monitor,
-    },
+    window::{apply_hud_window_style, enumerate_monitors, is_fullscreen_busy},
     wsl::discover_running_wsl_homes,
 };
 use recovery::{watch_window, RecoveryTracker};
@@ -43,7 +43,7 @@ use std::sync::{
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, PhysicalPosition,
+    AppHandle, Emitter, Manager,
 };
 
 pub struct AppSharedState {
@@ -71,28 +71,10 @@ pub fn bindings_from_config(cfg: &HudConfig) -> Vec<(HotkeyAction, String)> {
 }
 
 pub fn position_windows(app: &AppHandle, config: &HudConfig, rail_collapsed: bool) {
-    let rail_hwnd = app
-        .get_webview_window("hud-rail")
-        .and_then(|w| w.hwnd().ok())
-        .map(|h| h.0 as isize);
-    let work = work_area_for_monitor(config.monitor_index, rail_hwnd);
-    let pos = compute_dock_positions(
-        work,
-        config.dock_side,
-        config.rail_y_ratio,
-        56.0,
-        340.0,
-        416.0,
-        580.0,
-        rail_collapsed,
-    );
-
-    if let Some(rail) = app.get_webview_window("hud-rail") {
-        let _ = rail.set_position(PhysicalPosition::new(pos.rail_x, pos.rail_y));
-    }
-    if let Some(drawer) = app.get_webview_window("hud-drawer") {
-        let _ = drawer.set_position(PhysicalPosition::new(pos.drawer_x, pos.drawer_y));
-    }
+    // Fixed-canvas HUD: the collapse flag never moves a window — the rail
+    // renders its peek pill inside the same frame. Every call simply places
+    // all surfaces at their screens' expanded frames.
+    hud_screens::position_windows_legacy(app, config, rail_collapsed)
 }
 
 fn resolve_config_path() -> Option<PathBuf> {
@@ -252,12 +234,16 @@ pub fn run() {
 
             let init_collapsed = init_cfg.rail_auto_hide && !init_cfg.drawer_pinned;
             let _ = manager.set_rail_collapsed(init_collapsed);
-            position_windows(app.handle(), &init_cfg, init_collapsed);
+            hud_screens::reconcile(app.handle(), &manager);
+            hud_screens::position_all(app.handle());
             if init_cfg.drawer_pinned {
                 if let Some(drawer) = app.get_webview_window("hud-drawer") {
                     let _ = drawer.show();
                 }
             }
+
+            // Native input ownership for the fixed transparent canvases.
+            app.manage(hud_input::HudInput::default());
 
             // System Tray
             let toggle_item = MenuItem::with_id(app, "toggle", tr!("tray.toggle_drawer"), true, None::<&str>)?;
@@ -291,9 +277,16 @@ pub fn run() {
                     }
                     "next_monitor" => {
                         let _ = mgr_tray_menu.set_rail_collapsed(false);
-                        let count = enumerate_monitors().len().max(1);
+                        let monitors = enumerate_monitors();
+                        let count = monitors.len().max(1);
+                        let next = (monitors.iter().position(|m| {
+                            Some(&m.screen_id) == mgr_tray_menu.config().screen_id.as_ref()
+                        }).unwrap_or(0) + 1)
+                            % count;
+                        let screen_id = monitors.get(next).map(|m| m.screen_id.clone());
                         let cfg = mgr_tray_menu.update_config(|c| {
-                            c.monitor_index = (c.monitor_index + 1) % count;
+                            c.monitor_index = next;
+                            c.screen_id = screen_id;
                         });
                         position_windows(app, &cfg, false);
                     }
@@ -377,38 +370,8 @@ pub fn run() {
                 }
             });
 
-            // Fullscreen auto-hide watcher
-            let app_fs = app.handle().clone();
-            let mgr_fs = manager.clone();
-            tauri::async_runtime::spawn(async move {
-                let mut hidden_by_fullscreen = false;
-                loop {
-                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                    let cfg = mgr_fs.config();
-                    let busy = cfg.hide_on_fullscreen && is_fullscreen_busy();
-                    if busy && !hidden_by_fullscreen {
-                        if let Some(rail) = app_fs.get_webview_window("hud-rail") {
-                            let _ = rail.hide();
-                        }
-                        if let Some(drawer) = app_fs.get_webview_window("hud-drawer") {
-                            drawer_focus::hide(&drawer);
-                        }
-                        hidden_by_fullscreen = true;
-                    } else if !busy && hidden_by_fullscreen {
-                        position_windows(&app_fs, &cfg, mgr_fs.is_rail_collapsed());
-                        if let Some(rail) = app_fs.get_webview_window("hud-rail") {
-                            let _ = rail.show();
-                        }
-                        let snap = mgr_fs.snapshot();
-                        if cfg.drawer_pinned || !snap.approvals.is_empty() {
-                            if let Some(drawer) = app_fs.get_webview_window("hud-drawer") {
-                                let _ = drawer.show();
-                            }
-                        }
-                        hidden_by_fullscreen = false;
-                    }
-                }
-            });
+            surface_watch::spawn_display_watcher(app.handle().clone(), manager.clone());
+            surface_watch::spawn_fullscreen_watcher(app.handle().clone(), manager.clone());
 
             // Named Pipe IPC server (SID-scoped + DACL protected)
             let mgr_ipc = manager.clone();
@@ -486,14 +449,14 @@ pub fn run() {
             commands::resolve_approval,
             commands::interaction::dismiss_reply_preview,
             commands::interaction::jump_to_session_cmd,
-            commands::set_dock_side,
-            commands::nudge_rail_y,
-            commands::set_rail_y_ratio,
-            commands::snap_rail_anchor,
-            commands::set_drawer_visible,
+            commands::screens::set_dock_side,
+            commands::screens::nudge_rail_y,
+            commands::screens::set_rail_y_ratio,
+            commands::screens::snap_rail_anchor,
+            commands::screens::set_drawer_visible,
             drawer_focus::set_drawer_input_focus,
-            commands::set_drawer_pinned,
-            commands::set_hover_state,
+            commands::screens::set_drawer_pinned,
+            commands::screens::set_hover_state,
             commands::toggle_dnd,
             commands::update_hud_settings,
             commands::update_appearance,
@@ -501,8 +464,13 @@ pub fn run() {
             commands::set_language,
             commands::get_autostart_status,
             commands::set_autostart,
-            commands::list_monitors,
-            commands::set_monitor_index,
+            commands::screens::list_monitors,
+            commands::screens::set_monitor_index,
+            commands::screens::set_target_screen,
+            commands::screens::set_screen_enabled,
+            commands::screens::set_hud_on_all_screens,
+            commands::screens::set_screen_dock_side,
+            hud_input::hud_report_regions,
             commands::revoke_session_rule,
             commands::add_global_allow_tool,
             commands::remove_global_allow_tool,
@@ -524,7 +492,7 @@ pub fn run() {
             commands::get_health_diagnostics,
             commands::run_e2e_hook_test,
             commands::test_toast_notification,
-            commands::reposition_windows,
+            commands::screens::reposition_windows,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -45,18 +45,20 @@ import type {
   HealthDiagnostics,
   HookConfigStatus,
   HotkeyAction,
-  HudSnapshot,
-  MonitorInfoView,
   MotionLevel,
   RailSnapMode,
   SessionView,
   ThemePreset,
 } from "../types";
+import type { HudSnapshotEx, MonitorInfoViewEx } from "../screenTypes";
+import { useHudRegions } from "./useHudRegions";
+import { ScreenManager } from "../components/ScreenManager";
 
 interface Props {
-  snapshot: HudSnapshot;
+  snapshot: HudSnapshotEx;
   preview?: boolean;
   previewTab?: string | null;
+  screenId?: string | null;
 }
 
 type TabKey = "live" | "ledger" | "hooks" | "rules";
@@ -98,7 +100,7 @@ function formatKeyEventToShortcut(e: React.KeyboardEvent<HTMLInputElement>): str
   return [...mods, key].join("+");
 }
 
-export function DrawerView({ snapshot, preview = false, previewTab }: Props) {
+export function DrawerView({ snapshot, preview = false, previewTab, screenId }: Props) {
   useDrawerFocus(!preview);
   const { t } = useI18n();
   const layout = useHudLayout();
@@ -107,7 +109,7 @@ export function DrawerView({ snapshot, preview = false, previewTab }: Props) {
   const [filterAgent, setFilterAgent] = useState<AgentKind | "all">("all");
   const [hookConfigs, setHookConfigs] = useState<HookConfigStatus[]>([]);
   const [health, setHealth] = useState<HealthDiagnostics | null>(null);
-  const [monitors, setMonitors] = useState<MonitorInfoView[]>([]);
+  const [monitors, setMonitors] = useState<MonitorInfoViewEx[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const [expandedHook, setExpandedHook] = useState<AgentKind | null>(null);
   const [showAllFilterAgents, setShowAllFilterAgents] = useState(false);
@@ -203,7 +205,7 @@ export function DrawerView({ snapshot, preview = false, previewTab }: Props) {
   const refreshMonitors = async () => {
     try {
       const list = await api.listMonitors();
-      setMonitors(list);
+      setMonitors(list as MonitorInfoViewEx[]);
     } catch {
       // ignore
     }
@@ -376,6 +378,8 @@ export function DrawerView({ snapshot, preview = false, previewTab }: Props) {
     snapshot.http_bridge_token ?? "<token>"
   }" -H "Content-Type: application/json" -d '{"type":"ping"}'`;
 
+  useHudRegions(screenId ?? null, !preview);
+
   return (
     <div
       onMouseEnter={() => void api.setHoverState("drawer", true)}
@@ -383,6 +387,7 @@ export function DrawerView({ snapshot, preview = false, previewTab }: Props) {
       className={`h-full w-full p-1 ${motionRootCls}`}
     >
       <div
+        data-hud-region
         className="flex h-full w-full flex-col rounded-2xl border shadow-2xl backdrop-blur-2xl overflow-hidden transition-colors duration-200"
         style={{
           backgroundColor: surfaceBg,
@@ -1125,34 +1130,11 @@ export function DrawerView({ snapshot, preview = false, previewTab }: Props) {
                   </button>
                 </div>
 
-                {monitors.length > 0 && (
-                  <div className="space-y-1">
-                    {monitors.map((m) => {
-                      const active = snapshot.config.monitor_index === m.index;
-                      return (
-                        <button
-                          key={m.index}
-                          type="button"
-                          onClick={() => void api.setMonitorIndex(m.index)}
-                          className={`w-full flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] transition cursor-pointer ${
-                            active
-                              ? "border-sky-400/50 bg-sky-500/15 text-sky-100"
-                              : "border-slate-800 bg-slate-950/70 text-slate-300 hover:border-slate-700"
-                          }`}
-                        >
-                          <span>
-                            {t("rules.monitor_item", { num: m.index + 1, name: m.name })}
-                            {m.is_primary ? t("rules.monitor_primary") : ""}
-                          </span>
-                          <span className="tabular-nums text-[10.5px] text-slate-400">
-                            {m.right - m.left}×{m.bottom - m.top} ·{" "}
-                            {Math.round(m.dpi_scale * 100)}%
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                <ScreenManager
+                  snapshot={snapshot}
+                  monitors={monitors}
+                  onRefresh={() => void refreshMonitors()}
+                />
 
                 <div className="flex items-center justify-between gap-2 text-[11.5px] pt-1.5 border-t border-slate-800/70">
                   <div>

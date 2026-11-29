@@ -188,8 +188,14 @@ pub enum NotifyKind {
     QuotaEarlyReset,
 }
 
+mod ipc;
+mod screens;
+pub use ipc::{IpcRequest, IpcResponse};
+pub use screens::{hud_screen_window_label, MonitorInfoView, ScreenHudView, ScreenLayoutOverride};
+
 fn default_true() -> bool { true }
 fn default_rail_y_ratio() -> f64 { 0.42 }
+fn default_screen_id() -> Option<String> { None }
 fn default_timeout_secs() -> u64 { DEFAULT_APPROVAL_TIMEOUT_SECS }
 fn default_daily_budget_usd() -> f64 { 10.0 }
 fn default_wsl_bridge_port() -> u16 { DEFAULT_WSL_BRIDGE_PORT }
@@ -226,6 +232,16 @@ pub struct HudConfig {
     pub global_allow_tools: Vec<String>,
     #[serde(default)]
     pub monitor_index: usize,
+    /// Persistent display identity (`windows-display:<device path>`); preferred
+    /// over the session-only `monitor_index` when the display is connected.
+    #[serde(default = "default_screen_id")]
+    pub screen_id: Option<String>,
+    /// Show the rail on every connected display, not only the target one.
+    #[serde(default)]
+    pub hud_on_all_screens: bool,
+    /// Per-screen layout overrides keyed by `MonitorInfoView.screen_id`.
+    #[serde(default)]
+    pub screen_overrides: std::collections::BTreeMap<String, ScreenLayoutOverride>,
     #[serde(default = "default_true")]
     pub hide_on_fullscreen: bool,
     #[serde(default = "default_daily_budget_usd")]
@@ -296,6 +312,9 @@ impl Default for HudConfig {
             auto_approve_safe: false,
             global_allow_tools: Vec::new(),
             monitor_index: 0,
+            screen_id: default_screen_id(),
+            hud_on_all_screens: false,
+            screen_overrides: Default::default(),
             hide_on_fullscreen: true,
             daily_budget_usd: 10.0,
             wsl_bridge_enabled: true,
@@ -378,67 +397,6 @@ impl SessionView {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct HudNotificationEvent {
-    pub kind: NotifyKind,
-    pub agent: AgentKind,
-    pub title: String,
-    pub body: String,
-    pub high_risk: bool,
-}
-
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MonitorInfoView {
-    pub index: usize,
-    pub name: String,
-    pub is_primary: bool,
-    pub left: i32,
-    pub top: i32,
-    pub right: i32,
-    pub bottom: i32,
-    pub dpi_scale: f64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum IpcRequest {
-    LifecycleEvent {
-        agent: AgentKind,
-        session_id: String,
-        event_name: String,
-        cwd: Option<String>,
-        pid: Option<u32>,
-        title_hint: Option<String>,
-        tool_name: Option<String>,
-        summary: Option<String>,
-        #[serde(default)]
-        reply_preview: Option<String>,
-        status_hint: Option<SessionStatus>,
-        source: Option<SessionSource>,
-    },
-    RequestApproval {
-        agent: AgentKind,
-        session_id: String,
-        cwd: Option<String>,
-        pid: Option<u32>,
-        title_hint: Option<String>,
-        tool_name: String,
-        summary: String,
-        raw_args: serde_json::Value,
-        timeout_secs: Option<u64>,
-    },
-    Ping,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum IpcResponse {
-    Ack,
-    ApprovalResult { decision: ApprovalDecision },
-    Pong { version: String },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HudSnapshot {
     /// UTC build time of this snapshot; excluded from fact-change comparisons
     /// (quiet rounds publish only a clock heartbeat instead of the full snapshot).
@@ -461,7 +419,19 @@ pub struct HudSnapshot {
     pub http_bridge_url: Option<String>,
     pub http_bridge_token: Option<String>,
     pub rail_collapsed: bool,
+    /// Per-display HUD state (identity, layout, rail runtime flags).
+    #[serde(default)]
+    pub screens: Vec<ScreenHudView>,
     pub hotkeys: Vec<HotkeyBindingStatus>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HudNotificationEvent {
+    pub kind: NotifyKind,
+    pub agent: AgentKind,
+    pub title: String,
+    pub body: String,
+    pub high_risk: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

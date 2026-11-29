@@ -4,11 +4,12 @@ import { agentTools } from "./agentToolsApi";
 import { FlightLayer } from "./components/FlightLayer";
 import { HudDesignFrame, useHudDesign } from "./components/HudDesign";
 import { I18nProvider } from "./i18n";
-import type { HudSnapshot, SessionView } from "./types";
+import type { SessionView } from "./types";
+import type { HudSnapshotEx } from "./screenTypes";
 import { DrawerView } from "./windows/DrawerView";
 import { RailView } from "./windows/RailView";
 
-const INITIAL_SNAPSHOT: HudSnapshot = {
+const INITIAL_SNAPSHOT: HudSnapshotEx = {
   sessions: [],
   approvals: [],
   config: {
@@ -22,6 +23,8 @@ const INITIAL_SNAPSHOT: HudSnapshot = {
     auto_approve_safe: false,
     global_allow_tools: [],
     monitor_index: 0,
+    screen_id: null,
+    hud_on_all_screens: false,
     hide_on_fullscreen: true,
     daily_budget_usd: 10.0,
     wsl_bridge_enabled: true,
@@ -65,10 +68,11 @@ const INITIAL_SNAPSHOT: HudSnapshot = {
   http_bridge_url: null,
   http_bridge_token: null,
   rail_collapsed: false,
+  screens: [],
   hotkeys: [],
 };
 
-function previewSnapshot(): HudSnapshot {
+function previewSnapshot(): HudSnapshotEx {
   const now = Date.now();
   const examples: Pick<SessionView, "id" | "agent" | "status" | "model">[] = [
     {id: "preview-1", agent: "codex", status: "running", model: "••••"},
@@ -118,7 +122,7 @@ export function App() {
   const drawer = view === "drawer" || (preview && query.get("surface") === "drawer");
   const captureKey = query.get("capture");
   const design = useHudDesign();
-  const [serverSnapshot, setSnapshot] = useState<HudSnapshot>(() => preview ? previewSnapshot() : INITIAL_SNAPSHOT);
+  const [serverSnapshot, setSnapshot] = useState<HudSnapshotEx>(() => preview ? previewSnapshot() : INITIAL_SNAPSHOT);
 
   useEffect(() => {
     if (preview) return;
@@ -126,11 +130,11 @@ export function App() {
     let receivedEvent = false;
     const subscriber = api.subscribeSnapshot((snapshot) => {
       receivedEvent = true;
-      if (mounted) setSnapshot(snapshot);
+      if (mounted) setSnapshot(snapshot as unknown as HudSnapshotEx);
     });
 
     void subscriber.then(() => api.getSnapshot()).then((snapshot) => {
-      if (mounted && !receivedEvent) setSnapshot(snapshot);
+      if (mounted && !receivedEvent) setSnapshot(snapshot as unknown as HudSnapshotEx);
     }).catch(() => {});
 
     return () => {
@@ -152,15 +156,18 @@ export function App() {
   }, [preview, captureKey, design]);
 
   const opacity = design?.layout.surfaceOpacity;
-  const snapshot = opacity == null ? serverSnapshot : {
+  const snapshot: HudSnapshotEx = opacity == null ? serverSnapshot : {
     ...serverSnapshot,
     config: {...serverSnapshot.config, surface_opacity: opacity},
   };
+  const screenId = query.get("screen");
 
   return (
     <I18nProvider language={snapshot.config.language}>
       <HudDesignFrame design={design} redact={preview}>
-        {drawer ? <DrawerView snapshot={snapshot} preview={preview} previewTab={query.get("tab")} /> : <RailView snapshot={snapshot} />}
+        {drawer
+          ? <DrawerView snapshot={snapshot} preview={preview} previewTab={query.get("tab")} screenId={screenId} />
+          : <RailView snapshot={snapshot} screenId={screenId} />}
         {!preview && <FlightLayer motion={snapshot.config.motion_level} />}
       </HudDesignFrame>
     </I18nProvider>

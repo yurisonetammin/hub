@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import type { HudPointerEvent, InteractiveRegion } from "./screenTypes";
 import type {
   AgentKind,
   ApprovalDecision,
@@ -58,6 +59,16 @@ export const api = {
     invoke<HudSnapshot>("set_drawer_pinned", { pinned }),
   setHoverState: (target: "rail" | "drawer", hovered: boolean) =>
     invoke<void>("set_hover_state", { target, hovered }),
+  reportRegions: (regions: InteractiveRegion[], screenId: string | null) =>
+    invoke<void>("hud_report_regions", { regions, screenId }),
+  setTargetScreen: (screenId: string) =>
+    invoke<HudSnapshot>("set_target_screen", { screenId }),
+  setScreenEnabled: (screenId: string, enabled: boolean) =>
+    invoke<HudSnapshot>("set_screen_enabled", { screenId, enabled }),
+  setScreenDockSide: (screenId: string, side: DockSide) =>
+    invoke<HudSnapshot>("set_screen_dock_side", { screenId, side }),
+  setHudOnAllScreens: (enabled: boolean) =>
+    invoke<HudSnapshot>("set_hud_on_all_screens", { enabled }),
   toggleDnd: () => invoke<boolean>("toggle_dnd"),
   updateHudSettings: (settings: {
     sound_enabled?: boolean;
@@ -175,4 +186,7 @@ export const api = {
     listen<HudNotificationEvent>("hud://notify", (event) => cb(event.payload)),
   subscribeToast: (cb: (msg: string) => void) =>
     listen<string>("hud://toast", (event) => cb(event.payload)),
+  /** Native pointer sample from the click-through poller, for this window. */
+  subscribePointer: (cb: (pointer: HudPointerEvent) => void) =>
+    listen<HudPointerEvent>("hud://pointer", (event) => cb(event.payload)),
 };

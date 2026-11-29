@@ -9,7 +9,6 @@
   "tray.quit": "Agent HUD を終了",
   "tray.tooltip_dnd": "Agent HUD (DND) · {{running}} 実行中 / {{pending}} 承認待ち · 本日 ${{cost}}",
   "tray.tooltip": "Agent HUD · {{running}} 実行中 / {{pending}} 承認待ち · 本日 ${{cost}}",
-
   "hotkey.approved": "ホットキーで許可: {{summary}}",
   "hotkey.denied": "ホットキーで拒否: {{summary}}",
   "hotkey.security_block_title": "Agent HUD セキュリティ保護",
@@ -18,14 +17,12 @@
   "toast.test_body": "Windows ネイティブ Toast 通知は正常に動作しています",
   "session.not_found": "セッションが見つからないか終了しています",
   "session.tray_test": "Antigravity · トレイテスト",
-
   "status.waiting_approval": "承認待ち",
   "status.waiting_input": "確認待ち",
   "status.running": "実行中",
   "status.error": "エラー",
   "status.done": "完了",
   "status.idle": "待機中",
-
   "rail.drag_hint": "上下にドラッグして位置を調整",
   "rail.collapse": "パネルを閉じる",
   "rail.expand": "パネルを開く",
@@ -38,7 +35,6 @@
   "rail.snap_mid": "中央にスナップ",
   "rail.snap_bot": "下部にスナップ",
   "rail.budget_hover": "本日の予算使用率 {{pct}}%",
-
   "approval.high_risk_badge": "高リスク遮断",
   "approval.fallback_countdown": "{{secs}}秒後にフォールバック",
   "approval.auto_allow_blocked": "{{reason}}（自動許可をブロック）",
@@ -55,7 +51,6 @@
   "approval.deny": "拒否",
   "approval.fallback_tip": "元の端末/クライアントに戻す",
   "approval.raw_args_tip": "生の JSON 引数を表示",
-
   "session.age_sec": "{{n}}秒前",
   "session.age_min": "{{n}}分前",
   "session.age_hour": "{{n}}時間前",
@@ -66,7 +61,6 @@
   "session.compacted": "圧縮済",
   "session.rate_limited": "429 制限",
   "session.ctx_label": "{{size}} ctx",
-
   "quota.title": "公式アカウント枠・残高",
   "quota.display": "使用枠の表示",
   "quota.display_used": "使用済み",
@@ -146,7 +140,6 @@
   "quota.resets_in": "{{time}} 後にリセット",
   "quota.show_inactive": "未接続のアカウント {{count}} 件を表示",
   "quota.hide_inactive": "未接続アカウントを隠す",
-
   "ledger.today_spend": "本日消費",
   "ledger.window_5h": "直近 5 時間",
   "ledger.total_30d": "30 日累計",
@@ -240,7 +233,6 @@
   "ledger.sub_agent": "サブエージェント",
   "ledger.sub_agents_count": "サブエージェント {{n}} 個を含む",
   "ledger.quota_history": "クォータ履歴",
-
   "drawer.dnd_on": "DND 有効",
   "drawer.dnd_off": "DND を有効化",
   "drawer.pin_on": "ピン留め解除",
@@ -256,7 +248,6 @@
   "drawer.filter_less": "折りたたむ",
   "drawer.ecosystem_badge": "37 種対応",
   "drawer.ecosystem_tip": "27+ Agent 系統（37 種のデスクトップ・IDE・CLI クライアント）の監視と公式枠照会に対応",
-
   "live.pending_title": "対応待ち ({{count}})",
   "interaction.requests": "対応が必要なリクエスト",
   "interaction.question": "エージェントからの質問",
@@ -285,7 +276,6 @@
   "live.sim_high_risk": "高リスクテスト",
   "live.sim_running": "実行状態テスト",
   "live.toast_jump_fail": "ウィンドウ切替失敗: {{err}}",
-
   "hooks.health_title": "診断・チャネル状態",
   "hooks.refresh": "更新",
   "hooks.search_placeholder": "対応 37 Agent を検索...",
@@ -320,7 +310,6 @@
   "hooks.toast_uninstalled": "{{agent}} の Hook を削除しました",
   "hooks.toast_e2e_ok": "{{agent}} E2E 検証成功 ({{ms}}ms)",
   "hooks.toast_e2e_fail": "{{agent}} E2E 検証失敗 (code={{code}})",
-
   "rules.appearance_title": "外観・モーション",
   "rules.theme": "テーマ",
   "rules.opacity": "不透明度",
@@ -341,7 +330,6 @@
   "rules.snap_thirds": "3分割スナップ",
   "rules.enabled": "オン",
   "rules.disabled": "オフ",
-
   "rules.hotkeys_title": "グローバルホットキー (Win32)",
   "rules.hk_toggle_drawer": "パネル開閉",
   "rules.hk_approve_top": "先頭の承認を許可",
@@ -351,7 +339,6 @@
   "rules.hk_registered": "登録済み",
   "rules.hk_conflict": "競合または無効",
   "rules.hk_save": "ホットキー適用",
-
   "rules.system_title": "システム統合・多言語・耐障害性",
   "rules.language": "表示言語",
   "rules.lang_system": "システムに従う",
@@ -366,7 +353,6 @@
   "rules.toast_lang": "表示言語を更新しました",
   "rules.toast_autostart_on": "自動起動を有効にしました",
   "rules.toast_autostart_off": "自動起動を無効にしました",
-
   "rules.display_title": "マルチディスプレイ・全画面退避",
   "rules.monitor_item": "画面 {{num}} · {{name}}",
   "rules.monitor_primary": " (プライマリ)",
@@ -374,7 +360,6 @@
   "rules.fullscreen_hide_desc": "ゲームや動画再生時に一時退避します",
   "rules.wsl_scan": "起動中の WSL2 ログをスキャン",
   "rules.wsl_scan_desc": "停止中のディストロをコールド起動しません",
-
   "rules.prefs_title": "通知・安全ポリシー",
   "rules.sound": "承認・完了サウンド",
   "rules.sound_desc": "高リスクコマンド時は警告音を鳴らします",
@@ -385,7 +370,6 @@
   "rules.toast_sent": "Windows Toast テスト通知を送信しました",
   "rules.safe_mode": "通常操作のセーフモード自動許可",
   "rules.safe_mode_desc": "rm -rf / git push -f 等の高リスク操作は常に手動承認が必要です",
-
   "rules.allowlist_title": "ツール許可ルール ({{count}})",
   "rules.allowlist_placeholder": "グローバル許可ツール名 (例: read_file)...",
   "rules.add": "追加",
@@ -393,13 +377,11 @@
   "rules.scope_session": "セッション",
   "rules.revoke_tip": "ルールを削除",
   "rules.allowlist_empty": "有効な許可ルールはありません",
-
   "rules.history_title": "最近の承認履歴 ({{count}})",
   "rules.clear_history": "履歴を消去",
   "rules.high_risk_tag": "高リスク",
   "rules.reason_prefix": "メモ: ",
   "rules.history_empty": "承認履歴はまだありません",
-
   "outcome.allowed_once": "1回許可",
   "outcome.always_allowed": "セッション許可",
   "outcome.auto_allowed_rule": "ルール自動",
@@ -448,5 +430,11 @@
   "tools.receipt_steered": "実行中のターンに追加済み",
   "tools.receipt_failed": "配信失敗",
   "tools.receipt_uncertain": "配信結果は未確認",
-  "tools.history": "配信履歴（{{n}}）"
+  "tools.history": "配信履歴（{{n}}）",
+  "screens.title": "ディスプレイ",
+  "screens.all": "すべての画面に表示",
+  "screens.target": "固定中",
+  "screens.pin": "HUDを固定",
+  "screens.enabled": "表示中",
+  "screens.disabled": "表示"
 }

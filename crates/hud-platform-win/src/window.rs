@@ -2,12 +2,11 @@ use hud_core::{DockSide, MonitorInfoView, RailSnapMode};
 
 #[cfg(windows)]
 use windows_sys::Win32::{
-    Foundation::{BOOL, HWND, LPARAM, POINT, RECT, TRUE},
+    Foundation::{BOOL, HWND, LPARAM, RECT, TRUE},
     Graphics::Gdi::{
-        EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, HDC, HMONITOR, MONITORINFO,
-        MONITORINFOEXW, MONITOR_DEFAULTTOPRIMARY,
+        EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
     },
-    UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
+    UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
     UI::Shell::{
         SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE,
         QUNS_RUNNING_D3D_FULL_SCREEN,
@@ -17,15 +16,6 @@ use windows_sys::Win32::{
         SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     },
 };
-
-#[derive(Debug, Clone, Copy)]
-pub struct MonitorWorkArea {
-    pub left: i32,
-    pub top: i32,
-    pub right: i32,
-    pub bottom: i32,
-    pub dpi_scale: f64,
-}
 
 #[derive(Debug, Clone, Copy)]
 pub struct DockPosition {
@@ -63,10 +53,16 @@ pub fn apply_hud_window_style(hwnd_raw: isize) {
 #[cfg(not(windows))]
 pub fn apply_hud_window_style(_hwnd_raw: isize) {}
 
+mod area;
+pub use area::{primary_work_area, work_area_for_monitor, MonitorWorkArea};
+
 #[cfg(windows)]
 mod focus;
 #[cfg(windows)]
-pub use focus::{foreground_window, set_hud_passive, ForegroundWindow};
+pub use focus::{
+    begin_text_focus, end_text_focus, foreground_window, set_hud_passive, TextFocusOrigin,
+    ForegroundWindow,
+};
 
 #[cfg(windows)]
 unsafe extern "system" fn enum_monitors_cb(
@@ -112,19 +108,24 @@ unsafe extern "system" fn enum_monitors_cb(
         let is_primary = (info.monitorInfo.dwFlags & 1) != 0;
 
         let list = &mut *(lparam as *mut Vec<MonitorInfoView>);
+        let clean_name = if clean_name.is_empty() {
+            format!("Display {}", list.len() + 1)
+        } else {
+            clean_name
+        };
+        let runtime_id = format!("monitor:{}", clean_name.to_ascii_lowercase());
         list.push(MonitorInfoView {
             index: list.len(),
-            name: if clean_name.is_empty() {
-                format!("Display {}", list.len() + 1)
-            } else {
-                clean_name
-            },
+            name: clean_name,
             is_primary,
             left: info.monitorInfo.rcWork.left,
             top: info.monitorInfo.rcWork.top,
             right: info.monitorInfo.rcWork.right,
             bottom: info.monitorInfo.rcWork.bottom,
             dpi_scale: dpi_x as f64 / 96.0,
+            runtime_id: runtime_id.clone(),
+            persistent_id: None,
+            screen_id: runtime_id,
         });
     }
     TRUE
@@ -151,6 +152,7 @@ pub fn enumerate_monitors() -> Vec<MonitorInfoView> {
     for (idx, mon) in monitors.iter_mut().enumerate() {
         mon.index = idx;
     }
+    crate::display::apply_display_identities(&mut monitors);
     monitors
 }
 
@@ -165,74 +167,10 @@ pub fn enumerate_monitors() -> Vec<MonitorInfoView> {
         right: 1920,
         bottom: 1040,
         dpi_scale: 1.0,
+        runtime_id: "monitor:display1".to_string(),
+        persistent_id: None,
+        screen_id: "monitor:display1".to_string(),
     }]
-}
-
-#[cfg(windows)]
-pub fn primary_work_area(hwnd_raw: Option<isize>) -> MonitorWorkArea {
-    unsafe {
-        let hmon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
-        let mut info = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            rcMonitor: RECT {
-                left: 0,
-                top: 0,
-                right: 1920,
-                bottom: 1080,
-            },
-            rcWork: RECT {
-                left: 0,
-                top: 0,
-                right: 1920,
-                bottom: 1040,
-            },
-            dwFlags: 0,
-        };
-        let _ = GetMonitorInfoW(hmon, &mut info as *mut MONITORINFO);
-
-        let dpi = hwnd_raw
-            .filter(|&h| h != 0)
-            .map(|h| GetDpiForWindow(h as HWND))
-            .filter(|&d| d >= 96)
-            .unwrap_or(96);
-
-        MonitorWorkArea {
-            left: info.rcWork.left,
-            top: info.rcWork.top,
-            right: info.rcWork.right,
-            bottom: info.rcWork.bottom,
-            dpi_scale: dpi as f64 / 96.0,
-        }
-    }
-}
-
-#[cfg(not(windows))]
-pub fn primary_work_area(_hwnd_raw: Option<isize>) -> MonitorWorkArea {
-    MonitorWorkArea {
-        left: 0,
-        top: 0,
-        right: 1920,
-        bottom: 1040,
-        dpi_scale: 1.0,
-    }
-}
-
-pub fn work_area_for_monitor(
-    monitor_index: usize,
-    fallback_hwnd: Option<isize>,
-) -> MonitorWorkArea {
-    let monitors = enumerate_monitors();
-    if let Some(m) = monitors.get(monitor_index).or_else(|| monitors.first()) {
-        MonitorWorkArea {
-            left: m.left,
-            top: m.top,
-            right: m.right,
-            bottom: m.bottom,
-            dpi_scale: m.dpi_scale,
-        }
-    } else {
-        primary_work_area(fallback_hwnd)
-    }
 }
 
 pub fn snap_rail_y_ratio(ratio: f64, mode: RailSnapMode) -> f64 {

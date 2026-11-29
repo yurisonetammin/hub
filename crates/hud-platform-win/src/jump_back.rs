@@ -9,10 +9,15 @@ use windows_sys::Win32::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
         TH32CS_SNAPPROCESS,
     },
+    UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_MENU,
+    },
     UI::WindowsAndMessaging::{
-        AllowSetForegroundWindow, EnumWindows, GetWindowTextLengthW, GetWindowTextW,
-        GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow,
-        ASFW_ANY, SW_RESTORE,
+        AllowSetForegroundWindow, BringWindowToTop, EnumWindows, GetWindowLongW,
+        GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+        IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow, ASFW_ANY, GWL_EXSTYLE,
+        HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE,
+        SW_SHOW, WS_EX_TOPMOST,
     },
 };
 
@@ -109,6 +114,48 @@ unsafe extern "system" fn enum_windows_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
     let list = &mut *(lparam as *mut Vec<WindowCandidate>);
     list.push(WindowCandidate { hwnd, pid, title });
     TRUE
+}
+
+/// Brings a top-level window in front even where Windows keeps the foreground
+/// from a background process: restore/show, a brief topmost lift for windows
+/// that are not already topmost, a lone Alt press (Windows grants the
+/// foreground after keyboard input), then BringWindowToTop + focus.
+///
+/// # Safety
+/// `target` must be a valid top-level window handle.
+#[cfg(windows)]
+pub unsafe fn bring_window_forward(target: HWND) -> bool {
+    let key = |flags: u32| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VK_MENU,
+                wScan: 0,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    let inputs = [key(0), key(KEYEVENTF_KEYUP)];
+    unsafe {
+        if IsIconic(target) != 0 {
+            ShowWindow(target, SW_RESTORE);
+        } else {
+            ShowWindow(target, SW_SHOW);
+        }
+        // Lifted over the other windows even where Windows keeps the
+        // foreground from it; one that keeps itself always on top is already
+        // over them, and lowering it again would take that away.
+        if GetWindowLongW(target, GWL_EXSTYLE) & (WS_EX_TOPMOST as i32) == 0 {
+            let flags = SWP_NOSIZE | SWP_NOMOVE | SWP_SHOWWINDOW;
+            SetWindowPos(target, HWND_TOPMOST, 0, 0, 0, 0, flags);
+            SetWindowPos(target, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+        }
+        SendInput(2, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32);
+        BringWindowToTop(target);
+        SetForegroundWindow(target) != 0
+    }
 }
 
 #[cfg(windows)]
@@ -212,10 +259,7 @@ pub fn jump_to_session(
 
     unsafe {
         let _ = AllowSetForegroundWindow(ASFW_ANY);
-        if IsIconic(target.hwnd) != 0 {
-            ShowWindow(target.hwnd, SW_RESTORE);
-        }
-        SetForegroundWindow(target.hwnd);
+        bring_window_forward(target.hwnd);
     }
 
     Ok(target.title.clone())

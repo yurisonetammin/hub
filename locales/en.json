@@ -9,7 +9,6 @@
   "tray.quit": "Quit Agent HUD",
   "tray.tooltip_dnd": "Agent HUD (DND) · {{running}} running / {{pending}} pending · Today ${{cost}}",
   "tray.tooltip": "Agent HUD · {{running}} running / {{pending}} pending · Today ${{cost}}",
-
   "hotkey.approved": "Hotkey approved: {{summary}}",
   "hotkey.denied": "Hotkey denied: {{summary}}",
   "hotkey.security_block_title": "Agent HUD Security Guard",
@@ -18,14 +17,12 @@
   "toast.test_body": "Windows native Toast notification channel is working",
   "session.not_found": "Session does not exist or has ended",
   "session.tray_test": "Antigravity · Tray Test",
-
   "status.waiting_approval": "Needs Approval",
   "status.waiting_input": "Needs Input",
   "status.running": "Running",
   "status.error": "Error",
   "status.done": "Done",
   "status.idle": "Idle",
-
   "rail.drag_hint": "Drag up or down to reposition",
   "rail.collapse": "Collapse drawer",
   "rail.expand": "Expand drawer",
@@ -38,7 +35,6 @@
   "rail.snap_mid": "Snap to Middle",
   "rail.snap_bot": "Snap to Bottom",
   "rail.budget_hover": "Daily budget used {{pct}}%",
-
   "approval.high_risk_badge": "High Risk",
   "approval.fallback_countdown": "Fallback in {{secs}}s",
   "approval.auto_allow_blocked": "{{reason}} (Auto-approve blocked)",
@@ -55,7 +51,6 @@
   "approval.deny": "Deny",
   "approval.fallback_tip": "Return prompt to original terminal/client",
   "approval.raw_args_tip": "Inspect raw JSON args",
-
   "session.age_sec": "{{n}}s ago",
   "session.age_min": "{{n}}m ago",
   "session.age_hour": "{{n}}h ago",
@@ -66,7 +61,6 @@
   "session.compacted": "Compacted",
   "session.rate_limited": "429 Limited",
   "session.ctx_label": "{{size}} ctx",
-
   "quota.title": "Official Account Quotas & Credits",
   "quota.display": "Quota display",
   "quota.display_used": "Used",
@@ -146,7 +140,6 @@
   "quota.resets_in": "Resets in {{time}}",
   "quota.show_inactive": "Show {{count}} inactive accounts",
   "quota.hide_inactive": "Hide inactive accounts",
-
   "ledger.today_spend": "Today",
   "ledger.window_5h": "Last 5 Hours",
   "ledger.total_30d": "30-Day Total",
@@ -240,7 +233,6 @@
   "ledger.sub_agent": "Sub-agent",
   "ledger.sub_agents_count": "incl. {{n}} sub-agents",
   "ledger.quota_history": "Quota history",
-
   "drawer.dnd_on": "DND Enabled",
   "drawer.dnd_off": "Enable DND",
   "drawer.pin_on": "Unpin Drawer",
@@ -256,7 +248,6 @@
   "drawer.filter_less": "Less",
   "drawer.ecosystem_badge": "37 Agents",
   "drawer.ecosystem_tip": "Monitoring 27+ agent families (37 desktop, IDE & CLI clients) with official quota tracking",
-
   "live.pending_title": "Pending requests ({{count}})",
   "interaction.requests": "Requests needing your input",
   "interaction.question": "Agent question",
@@ -285,7 +276,6 @@
   "live.sim_high_risk": "Sim High Risk",
   "live.sim_running": "Sim Running",
   "live.toast_jump_fail": "Jump failed: {{err}}",
-
   "hooks.health_title": "Diagnostics & Channel Health",
   "hooks.refresh": "Refresh",
   "hooks.search_placeholder": "Search 37 supported agents...",
@@ -320,7 +310,6 @@
   "hooks.toast_uninstalled": "Removed {{agent}} hook config",
   "hooks.toast_e2e_ok": "{{agent}} E2E check passed ({{ms}}ms)",
   "hooks.toast_e2e_fail": "{{agent}} E2E check failed (code={{code}})",
-
   "rules.appearance_title": "Appearance & Motion",
   "rules.theme": "Theme Preset",
   "rules.opacity": "Surface Opacity",
@@ -341,7 +330,6 @@
   "rules.snap_thirds": "Thirds",
   "rules.enabled": "On",
   "rules.disabled": "Off",
-
   "rules.hotkeys_title": "Global Hotkeys (Win32)",
   "rules.hk_toggle_drawer": "Toggle Drawer",
   "rules.hk_approve_top": "Approve Top Request",
@@ -351,7 +339,6 @@
   "rules.hk_registered": "Registered",
   "rules.hk_conflict": "Conflict or Invalid",
   "rules.hk_save": "Apply Hotkeys",
-
   "rules.system_title": "System, Localization & Resilience",
   "rules.language": "Interface Language",
   "rules.lang_system": "Follow System",
@@ -366,7 +353,6 @@
   "rules.toast_lang": "Language updated",
   "rules.toast_autostart_on": "Launch at login enabled",
   "rules.toast_autostart_off": "Launch at login disabled",
-
   "rules.display_title": "Displays & Fullscreen Backoff",
   "rules.monitor_item": "Display {{num}} · {{name}}",
   "rules.monitor_primary": " (Primary)",
@@ -374,7 +360,6 @@
   "rules.fullscreen_hide_desc": "Backs off during games, videos, or presentations",
   "rules.wsl_scan": "Scan Running WSL2 Distro Logs",
   "rules.wsl_scan_desc": "Reads running distros only without cold-starting stopped ones",
-
   "rules.prefs_title": "Alerts & Safety Policy",
   "rules.sound": "Approval & Completion Chimes",
   "rules.sound_desc": "High-risk commands play an urgent 3-tone chime",
@@ -385,7 +370,6 @@
   "rules.toast_sent": "Sent Windows Toast test notification",
   "rules.safe_mode": "Safe Auto-Approve for Standard Calls",
   "rules.safe_mode_desc": "High-risk commands (rm -rf, git push -f, etc.) still require manual approval",
-
   "rules.allowlist_title": "Allowlist Rules ({{count}})",
   "rules.allowlist_placeholder": "Add global allowed tool, e.g. read_file...",
   "rules.add": "Add",
@@ -393,13 +377,11 @@
   "rules.scope_session": "Session",
   "rules.revoke_tip": "Revoke rule",
   "rules.allowlist_empty": "No active allowlist rules",
-
   "rules.history_title": "Recent Decisions ({{count}})",
   "rules.clear_history": "Clear",
   "rules.high_risk_tag": "High Risk",
   "rules.reason_prefix": "Note: ",
   "rules.history_empty": "No approval history yet",
-
   "outcome.allowed_once": "Allowed Once",
   "outcome.always_allowed": "Session Allowed",
   "outcome.auto_allowed_rule": "Auto Rule",
@@ -448,5 +430,11 @@
   "tools.receipt_steered": "Added to active turn",
   "tools.receipt_failed": "Delivery failed",
   "tools.receipt_uncertain": "Delivery unconfirmed",
-  "tools.history": "Delivery history ({{n}})"
+  "tools.history": "Delivery history ({{n}})",
+  "screens.title": "Displays",
+  "screens.all": "HUD on all screens",
+  "screens.target": "pinned",
+  "screens.pin": "Pin HUD",
+  "screens.enabled": "On",
+  "screens.disabled": "Show"
 }

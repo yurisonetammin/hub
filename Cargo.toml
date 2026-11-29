@@ -36,6 +36,7 @@ uuid = { version = "1", features = ["v4"] }
 zstd = "=0.14.3"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_Devices_Display",
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Shell",
     "Win32_Graphics_Gdi",

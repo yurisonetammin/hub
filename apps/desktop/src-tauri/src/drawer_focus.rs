@@ -1,4 +1,6 @@
-use hud_platform_win::window::{foreground_window, set_hud_passive, ForegroundWindow};
+use hud_platform_win::window::{
+    begin_text_focus, end_text_focus, foreground_window, set_hud_passive, TextFocusOrigin,
+};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, WebviewWindow, WindowEvent};
 use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
@@ -9,7 +11,8 @@ const LABEL: &str = "hud-drawer";
 struct DrawerFocus(Mutex<Option<Lease>>);
 
 struct Lease {
-    previous: Option<ForegroundWindow>,
+    /// The window that held the keyboard before the HUD borrowed it.
+    origin: Option<TextFocusOrigin>,
 }
 
 pub fn is_active(app: &AppHandle) -> bool {
@@ -51,6 +54,10 @@ pub fn activate_drawer(app: &AppHandle) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+/// Takes the keyboard for a drawer text field. The HUD window normally never
+/// activates (WS_EX_NOACTIVATE); the lease attaches to the foreground
+/// thread, brings the drawer up, and remembers who had the keyboard so it
+/// can be handed straight back when the person stops typing.
 fn acquire(drawer: &WebviewWindow) {
     let Ok(hwnd) = drawer.hwnd() else { return };
     let hwnd = hwnd.0 as isize;
@@ -58,15 +65,13 @@ fn acquire(drawer: &WebviewWindow) {
         return;
     }
     let state = drawer.state::<DrawerFocus>();
-    let foreground = foreground_window();
     {
         let mut lease = state.0.lock().unwrap();
-        if lease.is_some() && foreground.is_some_and(|window| window.is_window(hwnd)) {
+        if lease.is_some() && foreground_window().is_some_and(|w| w.is_window(hwnd)) {
             return;
         }
-        *lease = Some(Lease {
-            previous: foreground.filter(|window| !window.is_window(hwnd)),
-        });
+        let origin = begin_text_focus(hwnd);
+        *lease = Some(Lease { origin });
     }
 
     let _ = drawer.set_focusable(true);
@@ -95,9 +100,9 @@ fn release(drawer: &WebviewWindow, restore: bool) {
     if let Ok(hwnd) = drawer.hwnd() {
         let hwnd = hwnd.0 as isize;
         set_hud_passive(hwnd, true);
-        if restore && foreground_window().is_some_and(|window| window.is_window(hwnd)) {
-            if let Some(previous) = lease.and_then(|lease| lease.previous) {
-                previous.restore();
+        if restore {
+            if let Some(lease) = lease {
+                end_text_focus(lease.origin, hwnd);
             }
         }
     }

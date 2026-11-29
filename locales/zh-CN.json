@@ -9,7 +9,6 @@
   "tray.quit": "退出 Agent HUD",
   "tray.tooltip_dnd": "Agent HUD (免打扰) · {{running}} 运行 / {{pending}} 待审 · 今日 ${{cost}}",
   "tray.tooltip": "Agent HUD · {{running}} 运行 / {{pending}} 待审 · 今日 ${{cost}}",
-
   "hotkey.approved": "快捷键已放行: {{summary}}",
   "hotkey.denied": "快捷键已拒绝: {{summary}}",
   "hotkey.security_block_title": "Agent HUD 安全拦截",
@@ -18,14 +17,12 @@
   "toast.test_body": "Windows 原生 Toast 通知通道工作正常",
   "session.not_found": "会话不存在或已结束",
   "session.tray_test": "Antigravity · 托盘测试",
-
   "status.waiting_approval": "待审批",
   "status.waiting_input": "待确认",
   "status.running": "运行中",
   "status.error": "异常",
   "status.done": "已完成",
   "status.idle": "空闲",
-
   "rail.drag_hint": "上下拖动悬浮条位置",
   "rail.collapse": "折叠详情",
   "rail.expand": "展开详情",
@@ -38,7 +35,6 @@
   "rail.snap_mid": "吸附到中部",
   "rail.snap_bot": "吸附到底部",
   "rail.budget_hover": "今日预算水位 {{pct}}%",
-
   "approval.high_risk_badge": "高危拦截",
   "approval.fallback_countdown": "{{secs}}s 后回退",
   "approval.auto_allow_blocked": "{{reason}}（已禁止自动放行）",
@@ -55,7 +51,6 @@
   "approval.deny": "拒绝",
   "approval.fallback_tip": "回退给原终端/客户端处理",
   "approval.raw_args_tip": "查看原始参数 JSON",
-
   "session.age_sec": "{{n}}s前",
   "session.age_min": "{{n}}m前",
   "session.age_hour": "{{n}}h前",
@@ -66,7 +61,6 @@
   "session.compacted": "已压缩",
   "session.rate_limited": "429 限流",
   "session.ctx_label": "{{size}} 上下文",
-
   "quota.title": "官方账户额度与余额",
   "quota.display": "额度显示方式",
   "quota.display_used": "已用",
@@ -146,7 +140,6 @@
   "quota.resets_in": "{{time}} 后重置",
   "quota.show_inactive": "显示其余 {{count}} 个未就绪账户",
   "quota.hide_inactive": "收起未就绪账户",
-
   "ledger.today_spend": "今日消耗",
   "ledger.window_5h": "近 5 小时窗口",
   "ledger.total_30d": "30 天累计",
@@ -240,7 +233,6 @@
   "ledger.sub_agent": "子 Agent",
   "ledger.sub_agents_count": "含 {{n}} 个子 Agent",
   "ledger.quota_history": "配额历史",
-
   "drawer.dnd_on": "已开启免打扰",
   "drawer.dnd_off": "开启免打扰",
   "drawer.pin_on": "取消固定面板",
@@ -256,7 +248,6 @@
   "drawer.filter_less": "收起",
   "drawer.ecosystem_badge": "37 客户端",
   "drawer.ecosystem_tip": "已支持 27+ Agent 家族 / 37 款桌面与 CLI 客户端实时监控与额度查询",
-
   "live.pending_title": "待处理请求 ({{count}})",
   "interaction.requests": "等待处理的请求",
   "interaction.question": "Agent 提问",
@@ -285,7 +276,6 @@
   "live.sim_high_risk": "模拟高危拦截",
   "live.sim_running": "模拟运行态",
   "live.toast_jump_fail": "回跳失败: {{err}}",
-
   "hooks.health_title": "运行诊断与通道健康",
   "hooks.refresh": "刷新状态",
   "hooks.search_placeholder": "搜索 37 个支持的 Agent...",
@@ -320,7 +310,6 @@
   "hooks.toast_uninstalled": "已卸载 {{agent}} Hook 配置",
   "hooks.toast_e2e_ok": "{{agent}} E2E 自检通过 ({{ms}}ms)",
   "hooks.toast_e2e_fail": "{{agent}} E2E 自检失败 (code={{code}})",
-
   "rules.appearance_title": "外观与动效",
   "rules.theme": "主题预设",
   "rules.opacity": "面板透明度",
@@ -341,7 +330,6 @@
   "rules.snap_thirds": "三段吸附",
   "rules.enabled": "已开启",
   "rules.disabled": "已关闭",
-
   "rules.hotkeys_title": "全局快捷键 (Win32)",
   "rules.hk_toggle_drawer": "展开 / 收起面板",
   "rules.hk_approve_top": "快速放行首条审批",
@@ -351,7 +339,6 @@
   "rules.hk_registered": "已注册",
   "rules.hk_conflict": "热键冲突或无效",
   "rules.hk_save": "应用快捷键",
-
   "rules.system_title": "系统集成、多语言与防崩溃保护",
   "rules.language": "界面语言",
   "rules.lang_system": "跟随系统",
@@ -366,7 +353,6 @@
   "rules.toast_lang": "界面语言已切换",
   "rules.toast_autostart_on": "已开启开机自启",
   "rules.toast_autostart_off": "已关闭开机自启",
-
   "rules.display_title": "多显示器与全屏退避",
   "rules.monitor_item": "屏幕 {{num}} · {{name}}",
   "rules.monitor_primary": " (主屏)",
@@ -374,7 +360,6 @@
   "rules.fullscreen_hide_desc": "全屏演示/游戏/视频时自动退避，退出后恢复",
   "rules.wsl_scan": "扫描运行中 WSL2 发行版日志",
   "rules.wsl_scan_desc": "仅扫描已启动的发行版，不触发冷启动",
-
   "rules.prefs_title": "提醒与安全策略",
   "rules.sound": "审批与完成提示音",
   "rules.sound_desc": "高危指令会触发更急促的三音提醒",
@@ -385,7 +370,6 @@
   "rules.toast_sent": "已发送 Windows Toast 测试通知",
   "rules.safe_mode": "安全模式自动放行普通操作",
   "rules.safe_mode_desc": "高危指令（rm -rf / git push -f 等）仍强制人工审批",
-
   "rules.allowlist_title": "工具放行规则 ({{count}})",
   "rules.allowlist_placeholder": "添加全局放行工具名，如 read_file...",
   "rules.add": "添加",
@@ -393,13 +377,11 @@
   "rules.scope_session": "会话",
   "rules.revoke_tip": "撤销该规则",
   "rules.allowlist_empty": "暂无生效的白名单规则",
-
   "rules.history_title": "最近审批记录 ({{count}})",
   "rules.clear_history": "清空记录",
   "rules.high_risk_tag": "高危",
   "rules.reason_prefix": "备注：",
   "rules.history_empty": "暂无审批历史记录",
-
   "outcome.allowed_once": "允许一次",
   "outcome.always_allowed": "会话放行",
   "outcome.auto_allowed_rule": "规则自动",
@@ -448,5 +430,11 @@
   "tools.receipt_steered": "已加入当前回合",
   "tools.receipt_failed": "发送失败",
   "tools.receipt_uncertain": "发送结果未确认",
-  "tools.history": "发送记录（{{n}}）"
+  "tools.history": "发送记录（{{n}}）",
+  "screens.title": "显示器",
+  "screens.all": "所有屏幕显示 HUD",
+  "screens.target": "当前固定",
+  "screens.pin": "固定 HUD",
+  "screens.enabled": "已显示",
+  "screens.disabled": "显示"
 }

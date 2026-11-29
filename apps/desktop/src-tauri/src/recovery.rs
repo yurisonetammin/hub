@@ -156,7 +156,7 @@ fn handle_loaded(
         }
         let fs_busy = cfg.hide_on_fullscreen && is_fullscreen_busy();
         if !fs_busy {
-            if label == "hud-rail" {
+            if label.starts_with("hud-rail") {
                 let _ = win.show();
             } else if label == "hud-drawer" {
                 let snap = manager.snapshot();

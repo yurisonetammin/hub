@@ -189,6 +189,7 @@ pub fn set_drawer_visible(
     };
     if visible {
         collapse_screen(&state, &screen, false);
+        let _ = window.show();
         open_drawer(&app, &state, &screen);
     } else {
         close_drawer(&app, &state, &screen);

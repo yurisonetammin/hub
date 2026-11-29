@@ -100,6 +100,9 @@ fn toggle_drawer(app: &AppHandle, manager: &HudStateManager) {
         let cfg = manager.config();
         position_windows(app, &cfg, false);
         let _ = manager.set_screen_drawer_open(&screen.screen_id, true);
+        if let Some(win) = app.get_webview_window(&screen.window_label) {
+            let _ = win.show();
+        }
     }
 }
 
@@ -231,6 +234,11 @@ pub fn run() {
             let _ = manager.set_rail_collapsed(init_collapsed);
             hud_screens::reconcile(app.handle(), &manager);
             hud_screens::position_all(app.handle());
+            if !(init_cfg.hide_on_fullscreen && is_fullscreen_busy()) {
+                if let Some(win) = app.get_webview_window("hud-rail") {
+                    let _ = win.show();
+                }
+            }
             if init_cfg.drawer_pinned {
                 if let Some(screen) = manager.screens().into_iter().find(|s| s.is_target) {
                     let _ = manager.set_screen_drawer_open(&screen.screen_id, true);

@@ -18,7 +18,7 @@ use hud_platform_win::{
 };
 use serde_json::json;
 use std::{path::{Path, PathBuf}, process::Stdio, time::{Duration, Instant}};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tokio::io::AsyncWriteExt;
 
 
@@ -28,6 +28,9 @@ pub fn open_target_drawer(app: &AppHandle, manager: &HudStateManager) {
     position_windows(app, &cfg, false);
     if let Some(screen) = manager.screens().into_iter().find(|s| s.is_target) {
         let _ = manager.set_screen_drawer_open(&screen.screen_id, true);
+        if let Some(win) = app.get_webview_window(&screen.window_label) {
+            let _ = win.show();
+        }
     }
 }
 

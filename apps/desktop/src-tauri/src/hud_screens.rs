@@ -119,6 +119,7 @@ fn spawn_rail(app: &AppHandle, screen: &ScreenHudView) {
     if let Ok(hwnd) = window.hwnd() {
         apply_hud_window_style(hwnd.0 as isize);
     }
+    crate::drawer_focus::install(&window);
     let shared = app.state::<AppSharedState>();
     watch_window(
         app,

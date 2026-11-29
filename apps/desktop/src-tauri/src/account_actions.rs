@@ -96,7 +96,7 @@ impl ManualRelays {
 }
 
 fn require_drawer(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() != "hud-drawer" {
+    if !window.label().starts_with("hud-rail") {
         return Err("Open the HUD drawer to manage accounts.".into());
     }
     Ok(())

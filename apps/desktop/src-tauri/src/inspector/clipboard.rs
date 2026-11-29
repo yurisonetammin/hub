@@ -178,7 +178,7 @@ pub(crate) fn clipboard_offer(state: State<'_, ClipboardOffer>) -> bool {
 
 #[tauri::command]
 pub(crate) async fn capture_clipboard(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
-    if !matches!(window.label(), "hud-drawer" | "hud-rail") {
+    if !window.label().starts_with("hud-rail") {
         return Err("Open Agent HUD to import the clipboard.".into());
     }
     import(app).await

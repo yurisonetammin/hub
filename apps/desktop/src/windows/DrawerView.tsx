@@ -59,6 +59,7 @@ interface Props {
   preview?: boolean;
   previewTab?: string | null;
   screenId?: string | null;
+  reportRegions?: boolean;
 }
 
 type TabKey = "live" | "ledger" | "hooks" | "rules";
@@ -100,7 +101,7 @@ function formatKeyEventToShortcut(e: React.KeyboardEvent<HTMLInputElement>): str
   return [...mods, key].join("+");
 }
 
-export function DrawerView({ snapshot, preview = false, previewTab, screenId }: Props) {
+export function DrawerView({ snapshot, preview = false, previewTab, screenId, reportRegions = true }: Props) {
   useDrawerFocus(!preview);
   const { t } = useI18n();
   const layout = useHudLayout();
@@ -378,7 +379,7 @@ export function DrawerView({ snapshot, preview = false, previewTab, screenId }: 
     snapshot.http_bridge_token ?? "<token>"
   }" -H "Content-Type: application/json" -d '{"type":"ping"}'`;
 
-  useHudRegions(screenId ?? null, !preview);
+  useHudRegions(screenId ?? null, !preview && reportRegions);
 
   return (
     <div

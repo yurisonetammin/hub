@@ -131,7 +131,7 @@ export function RailView({ snapshot, screenId }: Props) {
             height: DRAWER_H,
           }}
         >
-          <DrawerView snapshot={snapshot} preview={false} previewTab={null} screenId={thisScreenId} />
+          <DrawerView snapshot={snapshot} preview={false} previewTab={null} screenId={thisScreenId} reportRegions={false} />
         </div>
       )}
       <span className="hidden" data-hud-canvas={RAIL_W + DRAWER_W} />

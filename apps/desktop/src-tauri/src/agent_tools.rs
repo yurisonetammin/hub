@@ -28,7 +28,7 @@ pub fn start(app: &AppHandle, manager: HudStateManager, directory: PathBuf) {
 }
 
 fn drawer_only(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == "hud-drawer" {
+    if window.label().starts_with("hud-rail") {
         Ok(())
     } else {
         Err("Open the Agent HUD drawer to manage Agent Tools.".into())

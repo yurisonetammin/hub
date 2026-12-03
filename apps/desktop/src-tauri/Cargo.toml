@@ -7,6 +7,7 @@ license.workspace = true
 [lib]
 name = "agent_hud_lib"
 crate-type = ["rlib"]
+test = false
 
 [[bin]]
 name = "agent-hud"

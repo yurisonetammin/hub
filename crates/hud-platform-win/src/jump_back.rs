@@ -237,7 +237,7 @@ pub fn jump_to_session(
     }
 
     let folder_hint = cwd
-        .map(|d| d.trim_end_matches(['\\', '/']))
+        .map(|d| d.trim_start_matches(r"\\?\").trim_end_matches(['\\', '/']))
         .and_then(|d| Path::new(d).file_name())
         .and_then(|s| s.to_str())
         .map(|s| s.to_ascii_lowercase());

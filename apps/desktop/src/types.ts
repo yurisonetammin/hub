@@ -1,82 +1,54 @@
 import type { AllowRuleView, ApprovalHistoryEntry, ApprovalRequest, NativeReceipt, ReplyPreview } from "./interactionTypes";
 export type {
-  ApprovalOutcome,
-  ReplyPreview,
-  ApprovalQuestion,
-  ApprovalAnswer,
-  ApprovalInteraction,
-  ApprovalRequest,
-  ApprovalDecision,
-  NativeReceipt,
-  ApprovalHistoryEntry,
-  AllowRuleView,
+  AllowRuleView, ApprovalAnswer, ApprovalDecision, ApprovalHistoryEntry,
+  ApprovalInteraction, ApprovalOutcome, ApprovalQuestion, ApprovalRequest,
+  NativeReceipt, ReplyPreview,
 } from "./interactionTypes";
+import type { CustomPrice, PriceRegion, ResetCredits, UsageSummary, WindowOutlook } from "./ledgerTypes";
+export type {
+  ActivityStreak, AgentUsageDetail, CustomPrice, DailyUsageBucket, HeatmapDay,
+  HeatmapResponse, LedgerRange, ModelUsageStat, PriceCurrency, PriceListEntry,
+  PriceListResponse, PriceOrigin, PriceRegion, RelayPriceInfo, ResetCreditItem,
+  ResetCredits, SessionUsageDetail, SessionUsageRef, StatisticsBucket,
+  StatisticsPrevious, StatisticsQuery, StatisticsResponse, StatisticsTotals,
+  TokenBreakdown, TurnCall, TurnInfo, UsageBreakdownItem, UsageSummary,
+  WindowBudget, WindowBudgetStatus, WindowConsumed, WindowOutlook,
+  WindowReplyRate, WindowSampling,
+} from "./ledgerTypes";
 
 export type AgentKind =
-  | "codex"
-  | "antigravity"
-  | "workbuddy"
-  | "claude_code"
-  | "cursor"
-  | "gemini_cli"
-  | "opencode"
-  | "codebuddy"
-  | "codebuddy_cn"
-  | "deepseek"
-  | "grok_cli"
-  | "grok_bot"
-  | "copilot"
-  | "openclaw"
-  | "hermes"
-  | "zcode"
-  | "qwen"
-  | "kimi"
-  | "pi"
-  | "oh_my_pi"
-  | "qoder"
-  | "qoder_cn"
-  | "qoder_work"
-  | "trae"
-  | "trae_cn"
-  | "devin"
-  | "glm"
-  | "minimax"
-  | "minimax_code"
-  | "ark"
-  | "kilo"
-  | "mimo_code"
-  | "teleagent"
-  | "droid"
-  | "cline"
-  | "roo_code"
-  | "goose";
+  | "codex" | "antigravity" | "workbuddy" | "claude_code" | "cursor"
+  | "gemini_cli" | "opencode" | "codebuddy" | "codebuddy_cn" | "deepseek"
+  | "grok_cli" | "grok_bot" | "copilot" | "openclaw" | "hermes"
+  | "zcode" | "qwen" | "kimi" | "pi" | "oh_my_pi"
+  | "qoder" | "qoder_cn" | "qoder_work" | "trae" | "trae_cn"
+  | "devin" | "glm" | "minimax" | "minimax_code" | "ark"
+  | "kilo" | "mimo_code" | "teleagent" | "droid" | "cline"
+  | "roo_code" | "goose";
 
 export type SessionStatus =
-  | "waiting_approval"
-  | "waiting_input"
-  | "running"
-  | "error"
-  | "done"
-  | "idle";
+  | "waiting_approval" | "waiting_input" | "running" | "error" | "done" | "idle";
 
 export type SessionSource = "hook" | "log_watcher" | "process" | "simulated";
 export type DockSide = "left" | "right" | "top" | "bottom";
+export type HudMode = "simple" | "notch";
+export type AppearanceMode = "system" | "dark" | "light";
+export type GlowStyle = "blur" | "dots" | "ascii" | "blocks" | "braille" | "binary";
+export type GlowEffect = "breathe" | "flow" | "scan" | "ripple" | "shimmer" | "boot";
 export type ThemePreset = "obsidian" | "cyber" | "slate" | "warm";
 export type MotionLevel = "full" | "subtle" | "reduced";
 export type GlowMode = "hybrid" | "status" | "quota";
 export type RailSnapMode = "free" | "thirds";
+export type UsageStyle = "rings" | "segments" | "bars" | "numbers";
+export type PanelDensity = "comfortable" | "normal" | "compact";
+export type QuotaDisplay = "used" | "remaining";
+export type PanelSectionId = "blocks" | "tokens" | "sessions" | "quotaHistory" | "planValue";
 export type HotkeyAction = "toggle_drawer" | "approve_top" | "deny_top" | "toggle_dock" | "capture_clipboard";
 export type LanguagePref = "system" | "zh-CN" | "en" | "ja";
 export type RiskLevel = "normal" | "high";
 export type RuleScope = "session" | "global";
 export type NotifyKind = "approval_requested" | "session_done" | "session_error" | "quota_early_reset";
-
-export type QuotaStatus =
-  | "ok"
-  | "unavailable"
-  | "auth_required"
-  | "rate_limited"
-  | "error";
+export type QuotaStatus = "ok" | "unavailable" | "auth_required" | "rate_limited" | "error";
 
 export interface QuotaWindow {
   label: string;
@@ -100,6 +72,7 @@ export interface AccountQuotaView {
   balance_currency: string | null;
   note: string | null;
   updated_at_ms: number;
+  reset_credits?: ResetCredits | null;
 }
 
 export interface AccountAnalytics {
@@ -112,14 +85,6 @@ export interface AccountDetail {
   stale: boolean;
   windows: WindowOutlook[];
   plan_value: PlanValue | null;
-}
-
-export interface WindowOutlook {
-  burn_pct_per_hour: number | null;
-  exhaustion_at_ms: number | null;
-  cycle_estimate: boolean;
-  early_reset_at_ms: number | null;
-  history?: { at_ms: number; used_pct: number }[];
 }
 
 export interface PlanValue {
@@ -170,6 +135,38 @@ export interface HotkeyBindingStatus {
   error: string | null;
 }
 
+export interface VisualConfigPatch {
+  hud_mode?: HudMode;
+  appearance?: AppearanceMode;
+  glow_style?: GlowStyle;
+  glow_effect?: GlowEffect;
+  living_bots?: boolean;
+  theme?: ThemePreset;
+  surface_opacity?: number;
+  motion_level?: MotionLevel;
+  glow_mode?: GlowMode;
+  glow_warn_pct?: number;
+  glow_danger_pct?: number;
+  rail_auto_hide?: boolean;
+  rail_snap_mode?: RailSnapMode;
+  usage_style?: UsageStyle;
+  mark_size?: number;
+  logo_spacing?: number;
+  ring_width?: number;
+  separates_agents?: boolean;
+  grey_numbers?: boolean;
+  grey_number_opacity?: number;
+  shortest_window_first?: boolean;
+  panel_density?: PanelDensity;
+  panel_sections?: string[];
+  panel_show_reset?: boolean;
+  agent_order?: string[];
+  quota_display?: QuotaDisplay;
+  show_messages?: boolean;
+  show_requests?: boolean;
+  show_agent_flights?: boolean;
+}
+
 export interface HudConfig {
   dock_side: DockSide;
   rail_y_ratio: number;
@@ -186,6 +183,11 @@ export interface HudConfig {
   wsl_bridge_enabled: boolean;
   wsl_bridge_port: number;
   wsl_scan_enabled: boolean;
+  hud_mode?: HudMode;
+  appearance?: AppearanceMode;
+  glow_style?: GlowStyle;
+  glow_effect?: GlowEffect;
+  living_bots?: boolean;
   theme: ThemePreset;
   surface_opacity: number;
   motion_level: MotionLevel;
@@ -207,6 +209,22 @@ export interface HudConfig {
   custom_prices?: Record<string, CustomPrice>;
   relay_multipliers?: Record<string, number>;
   ledger_retention_days?: number;
+  usage_style: UsageStyle;
+  mark_size: number;
+  logo_spacing: number;
+  ring_width: number;
+  separates_agents: boolean;
+  grey_numbers: boolean;
+  grey_number_opacity: number;
+  shortest_window_first: boolean;
+  panel_density: PanelDensity;
+  panel_sections: string[];
+  panel_show_reset: boolean;
+  agent_order: string[];
+  quota_display: QuotaDisplay;
+  show_messages: boolean;
+  show_requests: boolean;
+  show_agent_flights: boolean;
 }
 
 export interface SessionView {
@@ -304,29 +322,3 @@ export interface E2eHookTestResult {
   elapsed_ms: number;
   passed: boolean;
 }
-
-import type { CustomPrice, PriceRegion, UsageSummary } from "./ledgerTypes";
-
-export type {
-  CustomPrice,
-  HeatmapDay,
-  HeatmapResponse,
-  LedgerRange,
-  ModelUsageStat,
-  PriceCurrency,
-  PriceListEntry,
-  PriceListResponse,
-  PriceOrigin,
-  PriceRegion,
-  RelayPriceInfo,
-  SessionUsageDetail,
-  SessionUsageRef,
-  StatisticsBucket,
-  StatisticsQuery,
-  StatisticsResponse,
-  StatisticsTotals,
-  TokenBreakdown,
-  TurnCall,
-  TurnInfo,
-} from "./ledgerTypes";
-export type { DailyUsageBucket, UsageBreakdownItem, UsageSummary } from "./ledgerTypes";

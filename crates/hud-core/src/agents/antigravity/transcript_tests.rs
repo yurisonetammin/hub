@@ -239,6 +239,7 @@ fn scan_discovers_all_three_surfaces_simultaneously() {
         appdata: None,
         local_appdata: None,
         now_ms: 1_761_458_400_000,
+        web_sessions: Default::default(),
     };
     let mut tracker = TrackerState::default();
     let out = scan(&ctx, &mut tracker);

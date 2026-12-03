@@ -8,6 +8,7 @@ pub mod droid;
 pub mod glm_ark;
 pub mod goose;
 pub mod grok;
+pub(crate) mod grok_weekly;
 pub mod hermes;
 pub mod kimi;
 pub mod minimax;
@@ -15,9 +16,13 @@ pub mod openclaw;
 pub mod pi;
 pub mod plans_relays;
 pub mod qoder;
+pub mod qoder_auth;
+pub(crate) mod qoder_parse;
 pub mod qwen;
 pub mod trae;
+pub mod trae_auth;
 pub mod zcode;
+pub(crate) mod zcode_auth;
 
 #[cfg(test)]
 mod eco_tests;

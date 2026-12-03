@@ -2,13 +2,14 @@
 mod account;
 mod copilot;
 mod crypto;
-mod items;
+pub(crate) mod items;
 mod limits;
 mod resources;
 mod summary;
 mod transcript;
 mod usage;
 mod vscdb;
+pub mod web;
 
 #[cfg(windows)]
 mod windows;
@@ -62,7 +63,7 @@ pub fn poll_accounts(ctx: &ScanContext) -> Vec<AccountQuotaView> {
     account::poll_accounts(ctx)
 }
 
-fn project_roots(ctx: &ScanContext) -> Vec<(AgentKind, PathBuf)> {
+pub(crate) fn project_roots(ctx: &ScanContext) -> Vec<(AgentKind, PathBuf)> {
     let mut roots = Vec::new();
     let mut seen: HashSet<(AgentKind, PathBuf)> = HashSet::new();
     let mut push_if_dir = |agent: AgentKind, path: PathBuf| {

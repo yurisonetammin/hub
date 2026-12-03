@@ -8,6 +8,15 @@ pub mod session_limits;
 pub mod transcript;
 pub mod usage;
 
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows as platform;
+#[cfg(not(windows))]
+mod unix_stub;
+#[cfg(not(windows))]
+use unix_stub as platform;
+
 pub use scanner::{scan_codex_home, scan_rollout_file};
 
 use crate::agents::types::{AccountQuotaView, ScanContext, ScanOutput, TrackerState};

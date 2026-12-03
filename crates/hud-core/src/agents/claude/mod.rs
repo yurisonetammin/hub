@@ -1,4 +1,5 @@
 pub mod account;
+pub(crate) mod desktop_token;
 pub mod registry_file;
 pub mod routes;
 pub mod transcript;

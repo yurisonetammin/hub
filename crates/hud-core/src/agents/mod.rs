@@ -1,5 +1,7 @@
 pub mod common;
+pub mod crypto;
 pub mod registry;
+pub mod title_clean;
 pub mod usage_delta;
 pub mod types;
 

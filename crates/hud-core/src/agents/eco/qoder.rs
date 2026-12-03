@@ -4,43 +4,53 @@ use crate::agents::common::{
     read_jsonl_incremental,
 };
 use crate::agents::types::{
-    AccountQuotaView, QuotaStatus, QuotaWindow, ScanContext, ScanOutput, SessionDelta,
-    TrackerState, UsageDelta,
+    AccountQuotaView, ScanContext, ScanOutput, SessionDelta, TrackerState, UsageDelta,
 };
 use crate::protocol::{AgentKind, SessionStatus};
-use reqwest::blocking::Client;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
-
-const MAX_AUTH_DAT: u64 = 512 * 1024;
 
 pub(crate) struct QoderSpec {
     pub agent: AgentKind,
     pub id: &'static str,
     pub label: &'static str,
+    pub provider: &'static str,
+    pub china: bool,
+    pub web_host: Option<&'static str>,
     pub env_var: Option<&'static str>,
     pub home_dir: &'static str,
     pub dat_dir: &'static str,
+    pub dat_apps: &'static [&'static str],
+    pub vscdb_dirs: &'static [&'static str],
+    pub vscdb_apps: &'static [&'static str],
     pub openapi: &'static str,
 }
 
 pub(crate) const SPECS: [QoderSpec; 3] = [
     QoderSpec {
-        agent: AgentKind::Qoder, id: "qoder", label: "Qoder",
+        agent: AgentKind::Qoder, id: "qoder", label: "Qoder", provider: "qoder", china: false,
+        web_host: Some("qoder.com"),
         env_var: Some("QODER_CONFIG_DIR"), home_dir: ".qoder",
-        dat_dir: "com.qoder.app.stable", openapi: "https://openapi.qoder.sh",
+        dat_dir: "com.qoder.app.stable", dat_apps: &["Qoder App", "Qoder"],
+        vscdb_dirs: &["Qoder"], vscdb_apps: &["Qoder", "Qoder App"],
+        openapi: "https://openapi.qoder.sh",
     },
     QoderSpec {
-        agent: AgentKind::QoderCn, id: "qoder_cn", label: "Qoder CN",
+        agent: AgentKind::QoderCn, id: "qoder_cn", label: "Qoder CN", provider: "qoder-cn", china: true,
+        web_host: Some("qoder.com.cn"),
         env_var: Some("QODERCN_CONFIG_DIR"), home_dir: ".qoder-cn",
-        dat_dir: "com.qoder.cn.stable", openapi: "https://openapi.qoder.com.cn",
+        dat_dir: "com.qoder.cn.stable", dat_apps: &["Qoder CN", "QoderCN", "Qoder App"],
+        vscdb_dirs: &["QoderCN", "Qoder CN"], vscdb_apps: &["QoderCN", "Qoder CN", "Qoder"],
+        openapi: "https://openapi.qoder.com.cn",
     },
     QoderSpec {
-        agent: AgentKind::QoderWork, id: "qoder_work", label: "QoderWork",
+        agent: AgentKind::QoderWork, id: "qoder_work", label: "QoderWork", provider: "qoder-work", china: false,
+        web_host: Some("qoder.com"),
         env_var: None, home_dir: ".qoderwork",
-        dat_dir: "com.qoder.work.stable", openapi: "https://openapi.qoder.sh",
+        dat_dir: "com.qoder.work.stable", dat_apps: &["QoderWork", "Qoder Work"],
+        vscdb_dirs: &["QoderWork"], vscdb_apps: &["QoderWork", "Qoder"],
+        openapi: "https://openapi.qoder.sh",
     },
 ];
 
@@ -55,15 +65,7 @@ pub fn scan(ctx: &ScanContext, tracker: &mut TrackerState) -> ScanOutput {
 }
 
 pub fn poll_accounts(ctx: &ScanContext) -> Vec<AccountQuotaView> {
-    let Some(ref appdata) = ctx.appdata else { return Vec::new() };
-    let mut out = Vec::new();
-    for spec in &SPECS {
-        let auth_path = appdata.join(spec.dat_dir).join("auth.v1.dat");
-        if let Some(view) = read_auth_dat(&auth_path, spec, ctx.now_ms) {
-            out.push(view);
-        }
-    }
-    out
+    super::qoder_auth::poll_accounts(ctx)
 }
 
 fn project_roots(ctx: &ScanContext, spec: &QoderSpec) -> Vec<PathBuf> {
@@ -217,59 +219,4 @@ fn extract_typed_words(v: &Value) -> Option<&str> {
         return None;
     }
     v["message"]["content"].as_str().map(str::trim).filter(|s| !s.is_empty())
-}
-
-fn read_auth_dat(path: &Path, spec: &QoderSpec, now_ms: i64) -> Option<AccountQuotaView> {
-    let meta = fs::metadata(path).ok()?;
-    if !meta.is_file() || meta.len() > MAX_AUTH_DAT { return None; }
-    let bytes = fs::read(path).ok()?;
-    if !bytes.starts_with(b"{") { return None; }
-    let root: Value = serde_json::from_slice(&bytes).ok()?;
-    let token = root["token"].as_str().or_else(|| root["accessToken"].as_str())?;
-    let email = root["email"].as_str().map(str::to_owned);
-    let client = Client::builder().timeout(Duration::from_secs(6)).build().ok()?;
-    let resp = client
-        .get(format!("{}/sash/api/v2/me/usage", spec.openapi))
-        .bearer_auth(token)
-        .send()
-        .ok()?;
-    if matches!(resp.status().as_u16(), 401 | 403) {
-        return Some(AccountQuotaView {
-            id: format!("{}:{}", spec.id, email.as_deref().unwrap_or("default")),
-            agent: spec.agent, provider: spec.label.into(), account_label: email, plan: None,
-            status: QuotaStatus::AuthRequired, windows: Vec::new(),
-            balance: None, balance_currency: None,
-            note: Some(format!("{} sign-in expired.", spec.label)), updated_at_ms: now_ms,
-        });
-    }
-    let body: Value = resp.json().ok()?;
-    parse_qoder_usage(spec.agent, spec.id, spec.label, email, &body, now_ms)
-}
-
-pub(crate) fn parse_qoder_usage(
-    agent: AgentKind,
-    id_prefix: &str,
-    label: &str,
-    email: Option<String>,
-    raw: &Value,
-    now_ms: i64,
-) -> Option<AccountQuotaView> {
-    let root = raw.get("result").or_else(|| raw.get("data")).filter(|v| v.is_object()).unwrap_or(raw);
-    let usage = root.get("qoderUsage").or_else(|| root.get("qoder_usage")).unwrap_or(root);
-    let used = usage["usedCredits"].as_f64().or_else(|| usage["used"].as_f64()).unwrap_or(0.0);
-    let total = usage["totalCredits"].as_f64().or_else(|| usage["total"].as_f64())?;
-    if !total.is_finite() || total <= 0.0 { return None; }
-    let pct = (used / total * 100.0).clamp(0.0, 100.0);
-    let plan = usage["planName"].as_str().or_else(|| root["planName"].as_str()).map(str::to_owned);
-    Some(AccountQuotaView {
-        id: format!("{id_prefix}:{}", email.as_deref().unwrap_or("default")),
-        agent, provider: label.into(), account_label: email, plan,
-        status: if pct >= 100.0 { QuotaStatus::RateLimited } else { QuotaStatus::Ok },
-        windows: vec![QuotaWindow {
-            label: "Credits".into(), used_pct: Some(pct),
-            remaining_pct: Some((100.0 - pct).clamp(0.0, 100.0)),
-            used: Some(used), limit: Some(total), unit: Some("credits".into()), resets_at_ms: None,
-        }],
-        balance: None, balance_currency: None, note: None, updated_at_ms: now_ms,
-    })
 }

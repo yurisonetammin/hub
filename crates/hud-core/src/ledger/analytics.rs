@@ -16,7 +16,9 @@ mod export;
 mod reports;
 mod sessions;
 mod statistics;
+mod statistics_helpers;
 mod summary;
+pub(crate) mod window_metrics;
 
 /// Everything cost resolution needs, captured from `HudConfig` + relay readings.
 #[derive(Clone, Copy)]
@@ -163,6 +165,31 @@ impl<'a> RateCache<'a> {
         let Ok(agent) = AgentKind::from_str(agent) else { return 0.0 };
         let rates = self.rates(&agent, provider, model, is_local_free);
         pricing::cost_usd(&rates, self.pricing.fx_cny_per_usd, &tokens)
+    }
+
+    /// Returns `(unified_usd, usd_only, cny_only)` for one usage rollup row.
+    fn cost_split(
+        &self,
+        agent: &str,
+        provider: &str,
+        model: &str,
+        is_local_free: bool,
+        tokens: TokenBreakdown,
+    ) -> (f64, f64, f64) {
+        let Ok(agent) = AgentKind::from_str(agent) else {
+            return (0.0, 0.0, 0.0);
+        };
+        let rates = self.rates(&agent, provider, model, is_local_free);
+        let native = (tokens.input as f64 * rates.input
+            + (tokens.output + tokens.reasoning) as f64 * rates.output
+            + tokens.cache_read as f64 * rates.cache_read
+            + tokens.cache_write as f64 * rates.cache_write)
+            / 1_000_000.0;
+        let unified_usd = pricing::cost_usd(&rates, self.pricing.fx_cny_per_usd, &tokens);
+        match rates.currency {
+            crate::protocol::PriceCurrency::Usd => (unified_usd, native, 0.0),
+            crate::protocol::PriceCurrency::Cny => (unified_usd, 0.0, native),
+        }
     }
 }
 

@@ -3,6 +3,7 @@
 //! Split out of `protocol.rs` to keep files small; re-exported from the crate
 //! root through `protocol::*`.
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 use super::AgentKind;
 
@@ -132,6 +133,14 @@ impl TokenBreakdown {
     pub fn total(&self) -> u64 {
         self.input + self.output + self.reasoning + self.cache_read + self.cache_write
     }
+    /// Selected tokens honoring `exclude_cache_read`.
+    pub fn selected(&self, exclude_cache_read: bool) -> u64 {
+        if exclude_cache_read {
+            self.input + self.output + self.reasoning + self.cache_write
+        } else {
+            self.total()
+        }
+    }
     /// Prompt-side tokens: fresh input plus everything that re-enters the context.
     pub fn prompt(&self) -> u64 {
         self.input + self.cache_read + self.cache_write
@@ -186,6 +195,12 @@ pub struct StatisticsQuery {
     /// Override bucket width in minutes (15/30/60/1440); defaults depend on range.
     #[serde(default)]
     pub bucket_minutes: Option<u32>,
+    /// Exclude cache-read tokens from `selected_tokens` and stacked series.
+    #[serde(default)]
+    pub exclude_cache_read: bool,
+    /// Optional single local day (`YYYY-MM-DD`); narrows range to that day when set.
+    #[serde(default)]
+    pub day: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -193,8 +208,13 @@ pub struct StatisticsBucket {
     pub bucket_start_ms: i64,
     pub tokens: TokenBreakdown,
     pub total_tokens: u64,
+    #[serde(default)]
+    pub selected_tokens: u64,
     pub cost_usd: f64,
     pub calls: u64,
+    /// Selected token count per agent in this bucket (for stacked bar charts).
+    #[serde(default)]
+    pub by_agent: BTreeMap<String, u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -204,6 +224,19 @@ pub struct StatisticsTotals {
     pub cost_usd: f64,
     pub calls: u64,
     /// cache_read / prompt tokens over the queried window (0..1).
+    pub cache_hit_rate: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StatisticsPrevious {
+    pub total_tokens: u64,
+    #[serde(default)]
+    pub selected_tokens: u64,
+    pub cost_usd: f64,
+    #[serde(default)]
+    pub cost_cny: f64,
+    pub calls: u64,
+    pub session_count: usize,
     pub cache_hit_rate: f64,
 }
 
@@ -220,17 +253,57 @@ pub struct ModelUsageStat {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentUsageDetail {
+    pub agent: String,
+    pub tokens: TokenBreakdown,
+    pub selected_tokens: u64,
+    pub cost_usd: f64,
+    pub cost_cny: f64,
+    pub session_count: usize,
+    pub calls: u64,
+    pub models: Vec<ModelUsageStat>,
+    /// Selected tokens per bucket (aligned 1:1 with `StatisticsResponse.buckets`).
+    pub series: Vec<u64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ActivityStreak {
+    pub active_days: u32,
+    pub span_days: u32,
+    pub first_date: Option<String>,
+    pub avg_active_day_tokens: u64,
+    pub peak_day_date: Option<String>,
+    pub peak_day_tokens: u64,
+    pub current_streak_days: u32,
+    pub longest_streak_days: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StatisticsResponse {
     pub from_ms: i64,
     pub to_ms: i64,
     pub bucket_minutes: u32,
     pub buckets: Vec<StatisticsBucket>,
     pub totals: StatisticsTotals,
+    #[serde(default)]
+    pub selected_tokens: u64,
     pub by_agent: Vec<UsageBreakdownItem>,
     pub by_model: Vec<UsageBreakdownItem>,
     pub by_project: Vec<UsageBreakdownItem>,
     pub models: Vec<ModelUsageStat>,
-    /// Smallest seen prompt ("context used") for the queried window.
+    /// Largest seen prompt ("context used") for the queried window.
     pub context_used_max: u64,
+    #[serde(default)]
+    pub previous: Option<StatisticsPrevious>,
+    #[serde(default)]
+    pub session_count: usize,
+    #[serde(default)]
+    pub cost_usd_only: f64,
+    #[serde(default)]
+    pub cost_cny_only: f64,
+    #[serde(default)]
+    pub agent_details: Vec<AgentUsageDetail>,
+    #[serde(default)]
+    pub streak: ActivityStreak,
 }
 

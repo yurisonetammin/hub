@@ -1,4 +1,5 @@
 pub mod sign_in;
+pub mod web_sessions;
 
 use crate::AppSharedState;
 use hud_core::{
@@ -31,7 +32,12 @@ pub struct ManualRelays {
 }
 
 pub fn initialize(app: &AppHandle, manager: &HudStateManager, directory: Option<&Path>) {
-    let directory = directory.map_or_else(default_data_dir, Path::to_owned).join("relay-credentials");
+    let base_dir = directory.map_or_else(default_data_dir, Path::to_owned);
+    let web_store = web_sessions::WebSessionsStore::open(&base_dir);
+    manager.replace_web_sessions(web_store.snapshot());
+    app.manage(web_store);
+
+    let directory = base_dir.join("relay-credentials");
     let entries = load(&directory);
     if let Ok(entries) = &entries {
         manager.replace_manual_relays(entries.clone());
@@ -98,6 +104,14 @@ impl ManualRelays {
 fn require_drawer(window: &WebviewWindow) -> Result<(), String> {
     if !window.label().starts_with("hud-rail") {
         return Err("Open the HUD drawer to manage accounts.".into());
+    }
+    Ok(())
+}
+
+pub(super) fn require_ui_window(window: &WebviewWindow) -> Result<(), String> {
+    let label = window.label();
+    if !label.starts_with("hud-rail") && label != "hud-settings" {
+        return Err("Open the HUD drawer or Settings to sign in.".into());
     }
     Ok(())
 }

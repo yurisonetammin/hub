@@ -104,7 +104,7 @@ pub fn parse_glm_quota(root: &Value, account_id: &str, now_ms: i64) -> Option<Ac
         balance: None,
         balance_currency: None,
         note: None,
-        updated_at_ms: now_ms,
+        updated_at_ms: now_ms, reset_credits: None,
     })
 }
 
@@ -225,7 +225,7 @@ pub fn parse_ark_usage(body: &Value, now_ms: i64) -> Option<AccountQuotaView> {
             balance: None,
             balance_currency: None,
             note: Some("Run `arkcli auth login` to read Volcengine Ark quota.".to_string()),
-            updated_at_ms: now_ms,
+            updated_at_ms: now_ms, reset_credits: None,
         });
     }
     let label = viewer["user_name"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("Volcengine Ark").to_string();
@@ -287,7 +287,7 @@ pub fn parse_ark_usage(body: &Value, now_ms: i64) -> Option<AccountQuotaView> {
         balance: None,
         balance_currency: None,
         note: None,
-        updated_at_ms: now_ms,
+        updated_at_ms: now_ms, reset_credits: None,
     })
 }
 

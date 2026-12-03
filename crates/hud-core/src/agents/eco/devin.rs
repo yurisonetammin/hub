@@ -210,7 +210,7 @@ pub(crate) fn parse_user_status_json(parsed: &Value, now_ms: i64) -> Option<Acco
         id: format!("devin:{}", email.as_deref().unwrap_or("default")),
         agent: AgentKind::Devin, provider: "Devin".into(), account_label: email, plan,
         status: QuotaStatus::Ok, windows, balance: None, balance_currency: None,
-        note: Some("Read from Devin CLI cache".into()), updated_at_ms: observed,
+        note: Some("Read from Devin CLI cache".into()), updated_at_ms: observed, reset_credits: None,
     })
 }
 

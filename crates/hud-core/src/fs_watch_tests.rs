@@ -169,6 +169,7 @@ fn watch_roots_lists_existing_scanner_dirs_without_watching_home() {
         appdata: Some(appdata_path.clone()),
         local_appdata: None,
         now_ms: 0,
+        web_sessions: Default::default(),
     };
     let roots = watch_roots(&ctx);
 

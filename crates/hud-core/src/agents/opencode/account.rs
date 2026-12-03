@@ -143,7 +143,7 @@ pub fn parse_opencode_go_usage(root: &Value, key_fingerprint: &str, now_ms: i64)
         balance: None,
         balance_currency: None,
         note: None,
-        updated_at_ms: now_ms,
+        updated_at_ms: now_ms, reset_credits: None,
     })
 }
 
@@ -201,7 +201,7 @@ pub fn poll_accounts(ctx: &ScanContext) -> Vec<AccountQuotaView> {
                     balance: None,
                     balance_currency: None,
                     note: Some(err),
-                    updated_at_ms: ctx.now_ms,
+                    updated_at_ms: ctx.now_ms, reset_credits: None,
                 });
             }
         }

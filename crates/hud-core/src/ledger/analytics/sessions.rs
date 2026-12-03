@@ -12,6 +12,7 @@ use crate::protocol::{
     SessionUsageRef, StatisticsTotals,
     TokenBreakdown, TurnCall, TurnInfo,
 };
+mod enrich;
 mod rows;
 
 use chrono::Utc;
@@ -20,23 +21,25 @@ use std::str::FromStr;
 impl UsageStore {
     // ---------------------------------------------------------- session views
 
-    /// Top sessions by total tokens within the last 30 days (bucket rollups).
+    /// Top sessions within the last 90 days (bucket rollups joined with `session_mapping`).
     pub fn session_refs(&self, limit: usize, pricing: &PriceCtx<'_>) -> Vec<SessionUsageRef> {
-        let since_ms = Utc::now().timestamp_millis() - 30 * 86_400_000;
+        let since_ms = Utc::now().timestamp_millis() - 90 * 86_400_000;
+        let sql_limit = (limit.saturating_mul(4)).max(600) as i64;
         let sql = format!(
             "SELECT e.agent, e.session_id, COALESCE(sm.parent_id, ''), e.project, e.model,
-                    COALESCE(e.provider,''), e.is_local_free, {SELECT_BUCKET_SUMS}, MIN(e.at_ms), MAX(e.at_ms)
+                    COALESCE(e.provider,''), e.is_local_free, {SELECT_BUCKET_SUMS}, MIN(e.at_ms), MAX(e.at_ms),
+                    COALESCE(sm.title, ''), COALESCE(sm.cwd, ''), COALESCE(sm.client_surface, '')
              FROM usage_bucket e
              LEFT JOIN session_mapping sm ON sm.agent = e.agent AND sm.session_id = e.session_id
              WHERE e.at_ms >= ?1
              GROUP BY e.agent, e.session_id, e.provider, e.model, e.is_local_free
-             ORDER BY SUM(e.input + e.output + e.reasoning + e.cache_read + e.cache_write) DESC
-             LIMIT 400"
+             ORDER BY MAX(e.at_ms) DESC
+             LIMIT ?2"
         );
         let Ok(mut stmt) = self.conn.prepare(&sql) else {
             return Vec::new();
         };
-        let Ok(rows) = stmt.query_map(rusqlite::params![since_ms], |r| {
+        let Ok(rows) = stmt.query_map(rusqlite::params![since_ms, sql_limit], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -48,12 +51,15 @@ impl UsageStore {
                 row_sums(r, 7)?,
                 r.get::<_, i64>(13)?,
                 r.get::<_, i64>(14)?,
+                r.get::<_, String>(15)?,
+                r.get::<_, String>(16)?,
+                r.get::<_, String>(17)?,
             ))
         }) else {
             return Vec::new();
         };
         let mut refs: Vec<SessionUsageRef> = Vec::new();
-        for (agent, session_id, parent, project, model, provider, is_local_free, sums, first, last) in rows.flatten() {
+        for (agent, session_id, parent, project, model, provider, is_local_free, sums, first, last, title, cwd, surface) in rows.flatten() {
             let Ok(agent) = AgentKind::from_str(&agent) else { continue };
             let cost = pricing.cost(agent, &provider, &model, is_local_free, &sums.tokens());
             if let Some(existing) = refs
@@ -69,13 +75,38 @@ impl UsageStore {
                 existing.cost_usd += cost;
                 existing.calls += sums.calls;
                 existing.first_at_ms = existing.first_at_ms.min(first);
+                if existing.title.is_none() && !title.trim().is_empty() {
+                    existing.title = Some(title);
+                }
+                if existing.cwd.is_none() && !cwd.trim().is_empty() {
+                    existing.cwd = Some(cwd.clone());
+                }
+                if existing.project == "未知项目" && !project.trim().is_empty() && project != "未知项目" {
+                    existing.project = project;
+                }
+                if existing.client_surface.is_none() && !surface.trim().is_empty() {
+                    existing.client_surface = Some(surface);
+                }
                 existing.last_at_ms = existing.last_at_ms.max(last);
             } else {
+                let resolved_project = if !project.trim().is_empty() && project != "未知项目" {
+                    project
+                } else {
+                    std::path::Path::new(cwd.trim_end_matches(['\\', '/']))
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| "未知项目".into())
+                };
                 refs.push(SessionUsageRef {
                     agent,
                     parent_session_id: if parent.is_empty() { None } else { Some(parent) },
+                    title: if title.trim().is_empty() { None } else { Some(title) },
+                    cwd: if cwd.trim().is_empty() { None } else { Some(cwd) },
+                    client_surface: if surface.trim().is_empty() { None } else { Some(surface) },
                     session_id: session_id.clone(),
-                    project: if project.trim().is_empty() { "未知项目".into() } else { project },
+                    project: resolved_project,
                     model,
                     tokens: sums.tokens(),
                     total_tokens: sums.total(),
@@ -84,15 +115,20 @@ impl UsageStore {
                     first_at_ms: first,
                     last_at_ms: last,
                     cache_hit_rate: hit_rate(&sums),
+                    turn_count: 0,
+                    context_used: 0,
+                    context_window: 0,
+                    turn_bars: Vec::new(),
                 });
             }
         }
-        refs.truncate(limit);
         refs.sort_by(|a, b| {
-            b.total_tokens
-                .cmp(&a.total_tokens)
-                .then_with(|| b.last_at_ms.cmp(&a.last_at_ms))
+            b.last_at_ms
+                .cmp(&a.last_at_ms)
+                .then_with(|| b.total_tokens.cmp(&a.total_tokens))
         });
+        refs.truncate(limit);
+        self.enrich_session_refs(&mut refs);
         refs
     }
 

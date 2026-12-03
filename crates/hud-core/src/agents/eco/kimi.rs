@@ -255,7 +255,7 @@ fn auth_required_view(now_ms: i64) -> AccountQuotaView {
         id: "kimi:api".into(), agent: AgentKind::Kimi, provider: "Kimi".into(),
         account_label: Some("Kimi".into()), plan: None, status: QuotaStatus::AuthRequired,
         windows: Vec::new(), balance: None, balance_currency: None,
-        note: Some("Kimi credentials rejected (401/403).".into()), updated_at_ms: now_ms,
+        note: Some("Kimi credentials rejected (401/403).".into()), updated_at_ms: now_ms, reset_credits: None,
     }
 }
 
@@ -281,7 +281,7 @@ pub(crate) fn parse_kimi_usage(body: &Value, now_ms: i64) -> Option<AccountQuota
         id: "kimi:code".into(), agent: AgentKind::Kimi, provider: "Kimi Code".into(),
         account_label: Some("Kimi Code".into()), plan: body["plan"].as_str().map(str::to_owned),
         status: QuotaStatus::Ok, windows, balance: None, balance_currency: None,
-        note: None, updated_at_ms: now_ms,
+        note: None, updated_at_ms: now_ms, reset_credits: None,
     })
 }
 
@@ -292,6 +292,6 @@ pub(crate) fn parse_moonshot_balance(body: &Value, now_ms: i64) -> Option<Accoun
         account_label: Some("Moonshot API".into()), plan: Some("Pay-as-you-go".into()),
         status: if bal > 0.0 { QuotaStatus::Ok } else { QuotaStatus::RateLimited },
         windows: Vec::new(), balance: Some(bal), balance_currency: Some("CNY".into()),
-        note: None, updated_at_ms: now_ms,
+        note: None, updated_at_ms: now_ms, reset_credits: None,
     })
 }

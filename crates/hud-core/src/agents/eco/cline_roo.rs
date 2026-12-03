@@ -278,7 +278,7 @@ pub fn parse_cline_pass_limits(body: &Value, account_id: &str, email: Option<Str
     Some(AccountQuotaView {
         id: format!("cline:{account_id}"), agent: AgentKind::Cline, provider: "ClinePass".into(),
         account_label: email, plan: (!windows.is_empty()).then(|| "ClinePass".into()),
-        status, windows, balance: None, balance_currency: None, note: None, updated_at_ms: now_ms,
+        status, windows, balance: None, balance_currency: None, note: None, updated_at_ms: now_ms, reset_credits: None,
     })
 }
 
@@ -305,9 +305,9 @@ pub fn poll_accounts(ctx: &ScanContext) -> Vec<AccountQuotaView> {
         if auth["expiresAt"].as_i64().or_else(|| jwt_exp_ms(bare)).is_some_and(|e| e <= ctx.now_ms + 60_000) {
             return vec![AccountQuotaView {
                 id: format!("cline:{acct_id}"), agent: AgentKind::Cline, provider: "ClinePass".into(),
-                account_label: email, plan: None, status: QuotaStatus::AuthRequired, windows: vec![],
+                account_label: email, plan: None, status: QuotaStatus::Unavailable, windows: vec![],
                 balance: None, balance_currency: None,
-                note: Some("Cline sign-in expired; open Cline to refresh.".into()), updated_at_ms: ctx.now_ms,
+                note: Some("Cline renews its sign-in the next time it runs; ClinePass updates then.".into()), updated_at_ms: ctx.now_ms, reset_credits: None,
             }];
         }
         format!("workos:{bare}")

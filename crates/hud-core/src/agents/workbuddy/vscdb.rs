@@ -3,6 +3,7 @@
 use super::platform;
 use crate::agents::common::with_readonly_sqlite;
 use crate::agents::types::ScanContext;
+use rusqlite::types::ValueRef;
 use serde_json::Value;
 use std::path::Path;
 
@@ -60,14 +61,25 @@ where
         let mut stmt = conn
             .prepare("SELECT key, value FROM ItemTable WHERE key IN (?1, ?2)")
             .map_err(|e| format!("prepare ItemTable query: {e}"))?;
-        let mapped = stmt
-            .query_map([KEY_GLOBAL, KEY_CN], |row| {
-                let k: String = row.get(0)?;
-                let v: String = row.get(1)?;
-                Ok((k, v))
-            })
+        let mut rows = stmt
+            .query([KEY_GLOBAL, KEY_CN])
             .map_err(|e| format!("query ItemTable: {e}"))?;
-        let out: Vec<(String, String)> = mapped.flatten().collect();
+        let mut out = Vec::new();
+        while let Ok(Some(row)) = rows.next() {
+            let k = match row.get_ref(0).ok() {
+                Some(ValueRef::Text(b)) => std::str::from_utf8(b).ok().map(str::to_owned),
+                _ => None,
+            };
+            let v = match row.get_ref(1).ok() {
+                Some(ValueRef::Text(b)) | Some(ValueRef::Blob(b)) => {
+                    std::str::from_utf8(b).ok().map(str::to_owned)
+                }
+                _ => None,
+            };
+            if let (Some(key), Some(val)) = (k, v) {
+                out.push((key, val));
+            }
+        }
         Ok(out)
     })?;
 

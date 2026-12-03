@@ -1,9 +1,12 @@
+use super::metrics::{WindowBudget, WindowBudgetStatus, WindowSampling};
 use super::{
     CompletedCycle, QuotaSample, Reading, WindowHistory, WindowOutlook, DAY, HOUR, RESET_TOLERANCE,
     STALE_AFTER,
 };
 use crate::agents::types::QuotaWindow;
 use crate::protocol::AgentKind;
+
+const BUDGET_SLACK_PCT: f64 = 2.0;
 
 pub(super) fn window_duration(agent: AgentKind, label: &str) -> Option<i64> {
     let lower = label.to_ascii_lowercase();
@@ -16,9 +19,68 @@ pub(super) fn window_duration(agent: AgentKind, label: &str) -> Option<i64> {
         Some(30 * DAY)
     } else if matches(&["24h", "daily", "1 day", "1-day"]) {
         Some(DAY)
+    } else if let Some(ms) = parse_token_duration_ms(&lower) {
+        Some(ms)
+    } else if matches!(
+        agent,
+        AgentKind::Copilot
+            | AgentKind::Hermes
+            | AgentKind::Trae
+            | AgentKind::TraeCn
+            | AgentKind::Qoder
+            | AgentKind::QoderCn
+            | AgentKind::QoderWork
+            | AgentKind::Devin
+            | AgentKind::ZCode
+    ) {
+        Some(30 * DAY)
     } else {
         None
     }
+}
+
+/// Resolves window duration from label/agent, falling back to reset proximity for
+/// legacy unlabeled model windows (e.g. Antigravity `Gemini` / `3rd-party`).
+pub(super) fn infer_window_duration(
+    agent: AgentKind,
+    label: &str,
+    resets_at_ms: Option<i64>,
+    now_ms: i64,
+) -> Option<i64> {
+    if let Some(span) = window_duration(agent, label) {
+        return Some(span);
+    }
+    if agent == AgentKind::Antigravity {
+        if let Some(reset) = resets_at_ms {
+            let rem = reset - now_ms;
+            if rem > 0 && rem <= 6 * HOUR {
+                return Some(5 * HOUR);
+            }
+            if rem > 6 * HOUR && rem <= 8 * DAY {
+                return Some(7 * DAY);
+            }
+        }
+    }
+    None
+}
+
+fn parse_token_duration_ms(lower: &str) -> Option<i64> {
+    for tok in lower.split(|c: char| !c.is_ascii_alphanumeric()) {
+        if let Some(num) = tok.strip_suffix('h') {
+            if let Ok(h) = num.parse::<i64>() {
+                if (1..=720).contains(&h) {
+                    return Some(h * HOUR);
+                }
+            }
+        } else if let Some(num) = tok.strip_suffix('d') {
+            if let Ok(d) = num.parse::<i64>() {
+                if (1..=90).contains(&d) {
+                    return Some(d * DAY);
+                }
+            }
+        }
+    }
+    None
 }
 
 fn used_percentage(window: &QuotaWindow) -> Option<f64> {
@@ -87,8 +149,9 @@ impl WindowHistory {
         self.resets_at_ms = window.resets_at_ms;
         self.current_peak = self.current_peak.max(used);
         self.samples.push_back(Reading { at, used });
-        self.samples.retain(|sample| sample.at >= at - 2 * HOUR);
-        while self.samples.len() > 240 {
+        let retention = duration.map_or(2 * HOUR, |span| span.max(2 * HOUR)).min(35 * DAY);
+        self.samples.retain(|sample| sample.at >= at - retention);
+        while self.samples.len() > 500 {
             self.samples.pop_front();
         }
         early_reset
@@ -119,31 +182,89 @@ impl WindowHistory {
     ) -> WindowOutlook {
         let mut view = WindowOutlook {
             early_reset_at_ms: self.early_reset_at_ms.filter(|at| now - at <= DAY),
+            window_duration_ms: duration,
             ..Default::default()
         };
+        let used_now = used_percentage(window).or_else(|| self.samples.back().map(|s| s.used));
+        let cycle_bounds = duration
+            .zip(window.resets_at_ms)
+            .filter(|&(span, end)| span > 0 && now < end && now >= end - span)
+            .map(|(span, end)| (end - span, end, span));
+
+        if let (Some((start, _, span)), Some(used)) = (cycle_bounds, used_now) {
+            let expected = (((now - start) as f64 / span as f64) * 100.0).clamp(0.0, 100.0);
+            let delta = used - expected;
+            let status = if delta > BUDGET_SLACK_PCT {
+                WindowBudgetStatus::Ahead
+            } else if delta < -BUDGET_SLACK_PCT {
+                WindowBudgetStatus::Behind
+            } else {
+                WindowBudgetStatus::OnTrack
+            };
+            view.budget = Some(WindowBudget {
+                expected_used_pct: expected,
+                pace_delta_pct: delta,
+                status,
+            });
+        }
+
         let Some(last) = self.samples.back() else {
             return view;
         };
-        let burn = self.samples.front().and_then(|first| {
+        let pace_lookback = match duration {
+            Some(span) if span >= 28 * DAY => 7 * DAY,
+            Some(span) if span >= 7 * DAY => DAY,
+            Some(span) => (span / 5).max(HOUR),
+            None => 2 * HOUR,
+        };
+        let cutoff = last.at - pace_lookback;
+        let anchor = self
+            .samples
+            .iter()
+            .rev()
+            .find(|s| s.at <= cutoff)
+            .or_else(|| self.samples.front());
+        let burn = anchor.and_then(|first| {
             let elapsed = last.at - first.at;
-            (self.samples.len() >= 3 && elapsed >= 5 * 60_000 && now - last.at <= STALE_AFTER)
+            (self.samples.len() >= 2 && elapsed >= 5 * 60_000 && now - last.at <= STALE_AFTER)
                 .then(|| (last.used - first.used).max(0.0) / (elapsed as f64 / HOUR as f64))
         });
-        // A straight-line cycle forecast has less evidence than a sampled rate.
-        let cycle = duration.zip(window.resets_at_ms).and_then(|(span, end)| {
-            let elapsed = last.at - (end - span);
+        // A straight-line cycle forecast fills in while recent readings are too few,
+        // once 3% of the cycle has elapsed (matching upstream agenthub WINDOW_BASIS_FROM).
+        let cycle = cycle_bounds.and_then(|(start, _, span)| {
+            let elapsed = last.at.max(now) - start;
             (elapsed >= span * 3 / 100 && elapsed <= span)
                 .then(|| last.used / (elapsed as f64 / HOUR as f64))
         });
         view.cycle_estimate = burn.is_none() && cycle.is_some();
         view.burn_pct_per_hour = burn.or(cycle);
-        if let (Some(rate), Some(end)) = (view.burn_pct_per_hour, window.resets_at_ms) {
+
+        if last.used >= 99.5 {
+            view.projected_pct = Some(100.0);
+            view.runs_out_before_reset = true;
+        } else if let (Some(rate), Some(end)) = (view.burn_pct_per_hour, window.resets_at_ms) {
+            if end > now {
+                let hours_left = (end - now) as f64 / HOUR as f64;
+                view.projected_pct = Some((last.used + rate * hours_left).clamp(0.0, 100.0));
+            }
             if rate > 0.0 && last.used < 100.0 {
                 let forecast = last
                     .at
                     .saturating_add(((100.0 - last.used) / rate * HOUR as f64).ceil() as i64);
                 view.exhaustion_at_ms = (forecast < end).then_some(forecast.max(now));
+                view.runs_out_before_reset = view.exhaustion_at_ms.is_some();
             }
+        } else if let Some((_, _, span)) = cycle_bounds {
+            let required_secs = (span as f64 * 0.03 / 1000.0).max(300.0);
+            let elapsed_secs = self
+                .samples
+                .front()
+                .map_or(0.0, |first| (last.at - first.at).max(0) as f64 / 1000.0);
+            view.sampling = Some(WindowSampling {
+                elapsed_secs,
+                required_secs,
+                after_reset: !self.previous_cycles.is_empty(),
+            });
         }
         view
     }

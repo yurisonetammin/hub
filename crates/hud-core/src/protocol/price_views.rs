@@ -18,6 +18,20 @@ pub struct SessionUsageRef {
     pub cache_hit_rate: f64,
     #[serde(default)]
     pub parent_session_id: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub client_surface: Option<String>,
+    #[serde(default)]
+    pub turn_count: usize,
+    #[serde(default)]
+    pub context_used: u64,
+    #[serde(default)]
+    pub context_window: u64,
+    #[serde(default)]
+    pub turn_bars: Vec<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

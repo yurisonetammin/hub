@@ -7,12 +7,16 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::PathBuf;
 
+mod metrics;
 mod plans;
 pub(crate) mod status;
 mod window;
+pub use metrics::{
+    WindowBudget, WindowBudgetStatus, WindowConsumed, WindowReplyRate, WindowSampling,
+};
 use plans::{plan_value, PlanValue};
 use status::ServiceIncident;
-use window::window_duration;
+use window::{infer_window_duration, window_duration};
 
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
@@ -43,6 +47,20 @@ pub struct WindowOutlook {
     /// frontend draws the quota-history line chart from these.
     #[serde(default)]
     pub history: Vec<QuotaSample>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_duration_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projected_pct: Option<f64>,
+    #[serde(default)]
+    pub runs_out_before_reset: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget: Option<WindowBudget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sampling: Option<WindowSampling>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_rate: Option<WindowReplyRate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consumed: Option<WindowConsumed>,
 }
 
 /// One quota-history reading: usage percentage at a point in time.
@@ -81,6 +99,7 @@ pub(crate) struct AccountMonitor {
     history: BTreeMap<String, WindowHistory>,
     projection: AccountAnalytics,
     initial_read: bool,
+    last_ledger_revision: u64,
 }
 
 impl AccountMonitor {
@@ -95,6 +114,7 @@ impl AccountMonitor {
             history,
             projection: AccountAnalytics::default(),
             initial_read: true,
+            last_ledger_revision: u64::MAX,
         }
     }
 
@@ -112,14 +132,15 @@ impl AccountMonitor {
             let prior_good = previous.iter().find(|item| {
                 item.id == account.id && (!item.windows.is_empty() || item.balance.is_some())
             });
-            let fresh =
-                account.status == QuotaStatus::Ok && now - account.updated_at_ms < STALE_AFTER;
+            let fresh = matches!(account.status, QuotaStatus::Ok | QuotaStatus::RateLimited)
+                && now - account.updated_at_ms < STALE_AFTER;
             if account.status != QuotaStatus::Ok && account.status != QuotaStatus::AuthRequired {
                 if let Some(prior) = prior_good {
                     account.windows.clone_from(&prior.windows);
                     account.balance = prior.balance;
                     account.balance_currency.clone_from(&prior.balance_currency);
                     account.plan.clone_from(&prior.plan);
+                    account.reset_credits.clone_from(&prior.reset_credits);
                     account.updated_at_ms = prior.updated_at_ms;
                 }
             }
@@ -147,22 +168,26 @@ impl AccountMonitor {
                     .entry(history_key(&account.id, &window.label))
                     .or_default();
                 let outdated = window.resets_at_ms.is_some_and(|reset| reset <= now);
+                let span = infer_window_duration(account.agent, &window.label, window.resets_at_ms, now);
                 if fresh
                     && !outdated
                     && history.observe(
                         window,
                         account.updated_at_ms,
                         account.plan.as_deref(),
-                        window_duration(account.agent, &window.label),
+                        span,
                     )
                 {
                     early_resets.push(window.label.as_str());
                 }
                 let mut outlook = if detail.stale || outdated {
-                    WindowOutlook::default()
+                    WindowOutlook { window_duration_ms: span, ..Default::default() }
                 } else {
-                    history.outlook(window, now, window_duration(account.agent, &window.label))
+                    history.outlook(window, now, span)
                 };
+                if !detail.stale && !outdated {
+                    metrics::enrich_window_metrics(account, window, &mut outlook, span, ledger, now);
+                }
                 outlook.history = history.series(now);
                 detail.windows.push(outlook);
             }
@@ -202,6 +227,7 @@ impl AccountMonitor {
         }
 
         self.initial_read = false;
+        self.last_ledger_revision = ledger.revision();
         self.history.retain(|_, window| {
             window
                 .samples
@@ -214,6 +240,42 @@ impl AccountMonitor {
 
     pub(crate) fn snapshot(&self) -> AccountAnalytics {
         self.projection.clone()
+    }
+
+    /// Refreshes ledger-derived `reply_rate` and `consumed` metrics on active windows
+    /// whenever the SQLite ledger revision advances between quota polls.
+    pub(crate) fn refresh_usage_metrics(
+        &mut self,
+        accounts: &[AccountQuotaView],
+        ledger: &UsageLedger,
+    ) {
+        let rev = ledger.revision();
+        if rev == self.last_ledger_revision || accounts.is_empty() {
+            return;
+        }
+        self.last_ledger_revision = rev;
+        let now = Utc::now().timestamp_millis();
+        for account in accounts {
+            if account.agent == AgentKind::DeepSeek {
+                continue;
+            }
+            let Some(detail) = self.projection.accounts.get_mut(&account.id) else {
+                continue;
+            };
+            if detail.stale {
+                continue;
+            }
+            for (window, outlook) in account.windows.iter().zip(detail.windows.iter_mut()) {
+                let outdated = window.resets_at_ms.is_some_and(|reset| reset <= now);
+                if outdated {
+                    continue;
+                }
+                let span = outlook.window_duration_ms.or_else(|| {
+                    infer_window_duration(account.agent, &window.label, window.resets_at_ms, now)
+                });
+                metrics::enrich_window_metrics(account, window, outlook, span, ledger, now);
+            }
+        }
     }
 
     pub(crate) fn set_relays(&mut self, relays: Vec<RelayView>) {

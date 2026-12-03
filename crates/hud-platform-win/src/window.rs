@@ -46,7 +46,10 @@ pub fn apply_hud_window_style(hwnd_raw: isize) {
 pub fn apply_hud_window_style(_hwnd_raw: isize) {}
 
 mod area;
-pub use area::{compute_canvas, primary_work_area, work_area_for_monitor, HudCanvas, MonitorWorkArea};
+pub use area::{
+    compute_canvas, compute_notch_canvas, primary_work_area, work_area_for_monitor, HudCanvas,
+    MonitorWorkArea,
+};
 
 #[cfg(windows)]
 mod focus;

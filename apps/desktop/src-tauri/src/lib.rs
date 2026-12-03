@@ -10,6 +10,7 @@ mod local_services;
 mod snapshot_stream;
 pub mod mcp;
 mod recovery;
+mod standalone_windows;
 mod surface_watch;
 
 #[cfg(test)]
@@ -250,6 +251,8 @@ pub fn run() {
 
             // System Tray
             let toggle_item = MenuItem::with_id(app, "toggle", tr!("tray.toggle_drawer"), true, None::<&str>)?;
+            let settings_item = MenuItem::with_id(app, "open_settings", standalone_windows::tr_or("tray.open_settings", "drawer.tab_rules"), true, None::<&str>)?;
+            let stats_item = MenuItem::with_id(app, "open_statistics", standalone_windows::tr_or("tray.open_statistics", "ledger.analytics"), true, None::<&str>)?;
             let dock_left = MenuItem::with_id(app, "dock_left", tr!("tray.dock_left"), true, None::<&str>)?;
             let dock_right = MenuItem::with_id(app, "dock_right", tr!("tray.dock_right"), true, None::<&str>)?;
             let next_mon = MenuItem::with_id(app, "next_monitor", tr!("tray.next_monitor"), true, None::<&str>)?;
@@ -257,7 +260,7 @@ pub fn run() {
             let repo_item = MenuItem::with_id(app, "reposition", tr!("tray.reposition"), true, None::<&str>)?;
             let dnd_item = MenuItem::with_id(app, "dnd", tr!("tray.dnd"), true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", tr!("tray.quit"), true, None::<&str>)?;
-            let tray_menu = Menu::with_items(app, &[&toggle_item, &dock_left, &dock_right, &next_mon, &sim_item, &repo_item, &dnd_item, &quit_item])?;
+            let tray_menu = Menu::with_items(app, &[&toggle_item, &settings_item, &stats_item, &dock_left, &dock_right, &next_mon, &sim_item, &repo_item, &dnd_item, &quit_item])?;
 
             let mgr_tray_menu = manager.clone();
             let mgr_tray_click = manager.clone();
@@ -268,6 +271,8 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(move |app, event| match event.id.as_ref() {
                     "toggle" => toggle_drawer(app, &mgr_tray_menu),
+                    "open_settings" => standalone_windows::spawn_open_settings(app.clone(), None),
+                    "open_statistics" => standalone_windows::spawn_open_statistics(app.clone(), None),
                     "dock_left" => {
                         let _ = mgr_tray_menu.set_rail_collapsed(false);
                         let cfg = mgr_tray_menu.update_config(|c| c.dock_side = DockSide::Left);
@@ -463,6 +468,13 @@ pub fn run() {
             commands::toggle_dnd,
             commands::update_hud_settings,
             commands::update_appearance,
+            commands::visuals::update_hud_visual_config,
+            commands::set_hud_mode,
+            commands::set_appearance,
+            commands::set_glow_visuals,
+            commands::set_living_bots,
+            standalone_windows::open_settings_window,
+            standalone_windows::open_statistics_window,
             commands::update_hotkeys,
             commands::set_language,
             commands::get_autostart_status,

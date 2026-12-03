@@ -34,7 +34,7 @@ fn session_deep_link(
         // As Open does, the link also launches the Codex desktop app when it
         // is closed.
         AgentKind::Codex
-            if client_surface == Some("Desktop") || title == "Codex Desktop" =>
+            if client_surface.is_none() || client_surface == Some("Desktop") || title == "Codex Desktop" =>
         {
             uuid::Uuid::parse_str(session_id)
                 .ok()
@@ -68,42 +68,59 @@ fn session_deep_link(
 pub fn jump_to_session_cmd(
     state: State<'_, AppSharedState>,
     session_id: String,
+    agent: Option<AgentKind>,
+    cwd: Option<String>,
 ) -> Result<String, String> {
-    let session = state
-        .manager
-        .get_session(&session_id)
+    let live = state.manager.get_session(&session_id);
+    let resolved_agent = live
+        .as_ref()
+        .map(|s| s.agent)
+        .or(agent)
         .ok_or_else(|| tr!("session.not_found"))?;
-    // Antigravity has no URI scheme: a conversation is opened precisely
-    // through its DevTools port, else the fuzzy window raise stands in.
-    if session.agent == AgentKind::Antigravity {
+    let meta = state.manager.ledger_session_meta(resolved_agent, &session_id);
+    let resolved_title = live
+        .as_ref()
+        .map(|s| s.title.clone())
+        .or_else(|| meta.as_ref().and_then(|(t, _, _)| t.clone()))
+        .unwrap_or_else(|| resolved_agent.label().to_string());
+    let resolved_cwd = live
+        .as_ref()
+        .and_then(|s| s.cwd.clone())
+        .or_else(|| cwd.filter(|c| !c.trim().is_empty()))
+        .or_else(|| meta.as_ref().and_then(|(_, c, _)| c.clone()));
+    let resolved_surface = live
+        .as_ref()
+        .and_then(|s| s.client_surface.clone())
+        .or_else(|| meta.as_ref().and_then(|(_, _, surf)| surf.clone()));
+    let pid = live.as_ref().and_then(|s| s.pid);
+
+    if resolved_agent == AgentKind::Antigravity {
         if let Ok(true) = antigravity_nav::open_session(&session_id) {
-            return Ok(session.title);
+            return Ok(resolved_title);
         }
     }
     if let Some(url) = session_deep_link(
-        session.agent,
+        resolved_agent,
         &session_id,
-        session.client_surface.as_deref(),
-        &session.title,
+        resolved_surface.as_deref(),
+        &resolved_title,
     ) {
         if deep_link::open_session_url(&url).is_ok() {
-            return Ok(session.title);
+            return Ok(resolved_title);
         }
     }
-    if session.agent == AgentKind::Codex
-        && (session.client_surface.as_deref() == Some("Desktop")
-            || session.title == "Codex Desktop")
+    if resolved_agent == AgentKind::Codex
+        && (resolved_surface.is_none()
+            || resolved_surface.as_deref() == Some("Desktop")
+            || resolved_title == "Codex Desktop")
     {
         if let Ok(thread) = uuid::Uuid::parse_str(&session_id) {
-            // The wake link revives an idle thread in the running app; the
-            // registered codex://threads link above already opened a closed
-            // one, so this stays the distinct fallback.
             if wake_codex_thread(thread) {
-                return Ok(session.title);
+                return Ok(resolved_title);
             }
         }
     }
-    jump_to_session(session.pid, session.cwd.as_deref(), session.agent)
+    jump_to_session(pid, resolved_cwd.as_deref(), resolved_agent)
 }
 
 #[tauri::command]

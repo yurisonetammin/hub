@@ -34,8 +34,22 @@ pub fn decode_jwt_claims(token: &str) -> Option<Value> {
     serde_json::from_slice::<Value>(&decoded).ok()
 }
 
-/// Extracts Cursor auth token and cached email from `ItemTable` in `state.vscdb`.
+/// Extracts Cursor auth token and cached email from `ItemTable` in `state.vscdb`,
+/// without safe-storage decryption.
 pub fn read_sign_in_from_conn(conn: &Connection, now_ms: i64) -> Result<CursorSignIn, SignInError> {
+    read_sign_in_with_unsealer(conn, now_ms, |_| Err("encrypted".into()))
+}
+
+/// Extracts Cursor auth token and cached email from `ItemTable` in `state.vscdb`,
+/// opening `cursor-safe-storage:v1:` tokens with `unsealer`.
+pub fn read_sign_in_with_unsealer<F>(
+    conn: &Connection,
+    now_ms: i64,
+    unsealer: F,
+) -> Result<CursorSignIn, SignInError>
+where
+    F: FnOnce(&[u8]) -> Result<String, String>,
+{
     let mut stmt = conn
         .prepare("SELECT key, value FROM ItemTable WHERE key IN ('cursorAuth/accessToken', 'cursorAuth/cachedEmail')")
         .map_err(|e| SignInError::InvalidFormat(e.to_string()))?;
@@ -62,12 +76,17 @@ pub fn read_sign_in_from_conn(conn: &Connection, now_ms: i64) -> Result<CursorSi
         }
     }
 
-    let Some(token) = stored_token else {
+    let Some(stored) = stored_token else {
         return Err(SignInError::SignedOut);
     };
-    if token.starts_with(SEALED_PREFIX) {
-        return Err(SignInError::EncryptedToken);
-    }
+    let token = if let Some(encoded) = stored.strip_prefix(SEALED_PREFIX) {
+        let encrypted = STANDARD
+            .decode(encoded.trim())
+            .map_err(|_| SignInError::EncryptedToken)?;
+        unsealer(&encrypted).map_err(|_| SignInError::EncryptedToken)?
+    } else {
+        stored
+    };
     if token.bytes().any(|b| matches!(b, 0 | b'\r' | b'\n')) {
         return Err(SignInError::InvalidFormat("control characters in token".into()));
     }

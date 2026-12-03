@@ -1,10 +1,14 @@
+use super::statistics_helpers::{
+    build_filter, previous_window, query_previous_period, query_session_counts_by_agent,
+    query_streak, resolve_window,
+};
 use super::{
     align_bucket, hit_rate, largest_contexts, row_sums, PriceCtx, RateCache, Sums,
 };
 use crate::ledger::pricing;
 use crate::ledger::store::{UsageStore, BUCKET_MS};
 use crate::protocol::{
-    LedgerRange, ModelUsageStat, StatisticsBucket, StatisticsQuery, StatisticsResponse,
+    AgentUsageDetail, ModelUsageStat, StatisticsBucket, StatisticsQuery, StatisticsResponse,
     StatisticsTotals, UsageBreakdownItem,
 };
 use chrono::{Local, Utc};
@@ -14,42 +18,41 @@ use std::collections::BTreeMap;
 const SELECT_BUCKET_SUMS: &str =
     "SUM(input), SUM(output), SUM(reasoning), SUM(cache_read), SUM(cache_write), SUM(calls)";
 
+#[derive(Default)]
+struct BucketAcc {
+    sums: Sums,
+    cost_usd: f64,
+    by_agent: BTreeMap<String, u64>,
+}
+
+#[derive(Default)]
+struct AgentAcc {
+    sums: Sums,
+    cost_usd: f64,
+    cost_cny: f64,
+    models: BTreeMap<String, (Sums, f64)>,
+}
+
 impl UsageStore {
     // ------------------------------------------------------------- statistics
 
     /// Range statistics with re-binned buckets for the analytics dashboard.
-    /// Reads pre-aggregated 15-minute rollups; only the peak-context probe and
-    /// filtered falls back touch the raw event table.
+    /// Reads pre-aggregated 15-minute rollups; only the peak-context probe
+    /// touches the raw event table.
     pub fn statistics(&self, query: &StatisticsQuery, pricing: &PriceCtx<'_>) -> StatisticsResponse {
         let now_ms = Utc::now().timestamp_millis();
-        let (from_ms, to_ms) = query.range.window_ms(now_ms, Local::now());
-        let bucket_minutes = query.bucket_minutes.unwrap_or(match query.range {
-            LedgerRange::Today => 60,
-            LedgerRange::Last7d | LedgerRange::Last30d | LedgerRange::Last90d => 1440,
-            LedgerRange::Last1y => 10_080,
-        }) as i64;
-        let bucket_minutes = bucket_minutes.clamp(15, 10_080);
-
-        let mut filter_sql = String::from("at_ms >= ?1 AND at_ms <= ?2");
-        let mut params: Vec<rusqlite::types::Value> = vec![from_ms.into(), to_ms.into()];
-        if let Some(ref agent) = query.agent {
-            filter_sql.push_str(&format!(" AND agent = ?{}", params.len() + 1));
-            params.push(agent.clone().into());
-        }
-        if let Some(ref model) = query.model {
-            filter_sql.push_str(&format!(" AND model = ?{}", params.len() + 1));
-            params.push(model.clone().into());
-        }
-        if let Some(ref project) = query.project {
-            filter_sql.push_str(&format!(" AND project = ?{}", params.len() + 1));
-            params.push(project.clone().into());
-        }
+        let local = Local::now();
+        let (from_ms, to_ms, bucket_minutes) = resolve_window(query, now_ms, local);
+        let (filter_sql, params) = build_filter(from_ms, to_ms, query, "");
         let param_iter = || rusqlite::params_from_iter(params.iter());
 
         let rate_cache = RateCache::new(*pricing, largest_contexts(&self.conn));
-        let mut buckets: BTreeMap<i64, (Sums, f64)> = BTreeMap::new();
+        let mut buckets: BTreeMap<i64, BucketAcc> = BTreeMap::new();
+        let mut agents: BTreeMap<String, AgentAcc> = BTreeMap::new();
         let mut totals = Sums::default();
         let mut totals_cost = 0.0;
+        let mut cost_usd_only = 0.0;
+        let mut cost_cny_only = 0.0;
 
         let sql = format!(
             "SELECT (at_ms/{BUCKET_MS})*{BUCKET_MS}, agent, COALESCE(provider,''), model, is_local_free, {SELECT_BUCKET_SUMS}
@@ -68,27 +71,36 @@ impl UsageStore {
                 ))
             }) {
                 for (b15, agent, provider, model, is_local_free, sums) in rows.flatten() {
-                    let cost = rate_cache.cost(&agent, &provider, &model, is_local_free, sums.tokens());
+                    let tokens = sums.tokens();
+                    let (cost, usd_only, cny_only) =
+                        rate_cache.cost_split(&agent, &provider, &model, is_local_free, tokens);
+                    let row_selected = tokens.selected(query.exclude_cache_read);
                     let aligned = align_bucket(b15, bucket_minutes);
-                    let entry = buckets.entry(aligned).or_insert_with(|| (Sums::default(), 0.0));
-                    entry.0.add(
-                        sums.input as i64,
-                        sums.output as i64,
-                        sums.reasoning as i64,
-                        sums.cache_read as i64,
-                        sums.cache_write as i64,
-                    );
-                    entry.0.calls += sums.calls;
-                    entry.1 += cost;
-                    totals.add(
-                        sums.input as i64,
-                        sums.output as i64,
-                        sums.reasoning as i64,
-                        sums.cache_read as i64,
-                        sums.cache_write as i64,
-                    );
-                    totals.calls += sums.calls;
+
+                    let b_entry = buckets.entry(aligned).or_default();
+                    add_sums(&mut b_entry.sums, &sums);
+                    b_entry.cost_usd += cost;
+                    if row_selected > 0 {
+                        *b_entry.by_agent.entry(agent.clone()).or_insert(0) += row_selected;
+                    }
+
+                    let a_entry = agents.entry(agent).or_default();
+                    add_sums(&mut a_entry.sums, &sums);
+                    a_entry.cost_usd += usd_only;
+                    a_entry.cost_cny += cny_only;
+                    let model_key = if model.trim().is_empty() {
+                        "unknown".to_string()
+                    } else {
+                        model
+                    };
+                    let m_entry = a_entry.models.entry(model_key).or_default();
+                    add_sums(&mut m_entry.0, &sums);
+                    m_entry.1 += cost;
+
+                    add_sums(&mut totals, &sums);
                     totals_cost += cost;
+                    cost_usd_only += usd_only;
+                    cost_cny_only += cny_only;
                 }
             }
         }
@@ -102,37 +114,84 @@ impl UsageStore {
             }
         }
 
+        let sessions_by_agent = query_session_counts_by_agent(&self.conn, query, from_ms, to_ms);
+        let session_count: usize = sessions_by_agent.values().sum();
+        let (prev_from, prev_to) = previous_window(query, from_ms, to_ms, local);
+        let previous = query_previous_period(&self.conn, query, prev_from, prev_to, &rate_cache);
+        let streak = query_streak(&self.conn, query, from_ms, to_ms);
+
         let by_agent = self.breakdown(&filter_sql, &params, "agent", pricing);
         let by_model = self.breakdown(&filter_sql, &params, "model", pricing);
         let by_project = self.breakdown(&filter_sql, &params, "project", pricing);
         let models = self.model_stats(&filter_sql, &params, pricing);
 
-        StatisticsResponse {
-            from_ms,
-            to_ms,
-            bucket_minutes: bucket_minutes as u32,
-            buckets: buckets
-                .into_iter()
-                .map(|(start, (sums, cost))| StatisticsBucket {
+        let buckets_vec: Vec<StatisticsBucket> = buckets
+            .into_iter()
+            .map(|(start, acc)| {
+                let tokens = acc.sums.tokens();
+                StatisticsBucket {
                     bucket_start_ms: start,
-                    total_tokens: sums.total(),
-                    tokens: sums.tokens(),
-                    cost_usd: cost,
-                    calls: sums.calls,
-                })
-                .collect(),
+                    total_tokens: acc.sums.total(),
+                    selected_tokens: tokens.selected(query.exclude_cache_read),
+                    tokens,
+                    cost_usd: acc.cost_usd,
+                    calls: acc.sums.calls,
+                    by_agent: acc.by_agent,
+                }
+            })
+            .collect();
+
+        let mut agent_details: Vec<AgentUsageDetail> = agents
+            .into_iter()
+            .map(|(agent, acc)| {
+                let tokens = acc.sums.tokens();
+                let selected_tokens = tokens.selected(query.exclude_cache_read);
+                let series = buckets_vec
+                    .iter()
+                    .map(|b| b.by_agent.get(&agent).copied().unwrap_or(0))
+                    .collect();
+                let mut agent_models: Vec<ModelUsageStat> = acc
+                    .models
+                    .into_iter()
+                    .map(|(model, (sums, cost))| {
+                        let largest = self.largest_context(&model);
+                        ModelUsageStat {
+                            context_window: pricing::context_window_for(&model, None, largest),
+                            model, tokens: sums.tokens(), total_tokens: sums.total(),
+                            cost_usd: cost, calls: sums.calls, cache_hit_rate: hit_rate(&sums),
+                        }
+                    })
+                    .collect();
+                agent_models.sort_by(|a, b| {
+                    b.tokens.selected(query.exclude_cache_read)
+                        .cmp(&a.tokens.selected(query.exclude_cache_read))
+                        .then_with(|| b.total_tokens.cmp(&a.total_tokens))
+                        .then_with(|| a.model.cmp(&b.model))
+                });
+                AgentUsageDetail {
+                    session_count: sessions_by_agent.get(&agent).copied().unwrap_or(0),
+                    agent, tokens, selected_tokens, cost_usd: acc.cost_usd, cost_cny: acc.cost_cny,
+                    calls: acc.sums.calls, models: agent_models, series,
+                }
+            })
+            .collect();
+        agent_details.sort_by(|a, b| {
+            b.selected_tokens.cmp(&a.selected_tokens)
+                .then_with(|| b.tokens.total().cmp(&a.tokens.total()))
+                .then_with(|| a.agent.cmp(&b.agent))
+        });
+
+        let totals_tokens = totals.tokens();
+        StatisticsResponse {
+            from_ms, to_ms, bucket_minutes: bucket_minutes as u32,
+            buckets: buckets_vec,
+            selected_tokens: totals_tokens.selected(query.exclude_cache_read),
             totals: StatisticsTotals {
-                tokens: totals.tokens(),
-                total_tokens: totals.total(),
-                cost_usd: totals_cost,
-                calls: totals.calls,
-                cache_hit_rate: hit_rate(&totals),
+                tokens: totals_tokens, total_tokens: totals.total(),
+                cost_usd: totals_cost, calls: totals.calls, cache_hit_rate: hit_rate(&totals),
             },
-            by_agent,
-            by_model,
-            by_project,
-            models,
-            context_used_max,
+            by_agent, by_model, by_project, models, context_used_max,
+            previous, session_count, cost_usd_only, cost_cny_only, agent_details, streak,
         }
     }
 
@@ -215,14 +274,7 @@ impl UsageStore {
             let entry = map
                 .entry(if model.trim().is_empty() { "unknown".to_string() } else { model })
                 .or_default();
-            entry.0.add(
-                sums.input as i64,
-                sums.output as i64,
-                sums.reasoning as i64,
-                sums.cache_read as i64,
-                sums.cache_write as i64,
-            );
-            entry.0.calls += sums.calls;
+            add_sums(&mut entry.0, &sums);
             entry.1 += cost;
         }
         map.into_iter()
@@ -251,4 +303,15 @@ impl UsageStore {
             .map(|v| v.max(0) as u64)
             .unwrap_or(0)
     }
+}
+
+fn add_sums(dst: &mut Sums, src: &Sums) {
+    dst.add(
+        src.input as i64,
+        src.output as i64,
+        src.reasoning as i64,
+        src.cache_read as i64,
+        src.cache_write as i64,
+    );
+    dst.calls += src.calls;
 }

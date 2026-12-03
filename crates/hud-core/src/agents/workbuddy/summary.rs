@@ -44,9 +44,13 @@ pub fn parse_workbuddy_summary(
     reset_ms: Option<i64>,
     now_ms: i64,
 ) -> Result<AccountQuotaView, String> {
-    let packages = summary["Packages"]
-        .as_array()
-        .ok_or_else(|| "WorkBuddy credit usage has an unsupported format.".to_string())?;
+    let has_groups = summary["CreditGroups"].is_array();
+    let has_total = amount(&summary["TotalCredits"]).is_some();
+    let packages = match summary["Packages"].as_array() {
+        Some(arr) => arr.as_slice(),
+        None if has_groups || has_total => &[],
+        None => return Err("WorkBuddy credit usage has an unsupported format.".to_string()),
+    };
     let (mut pkg_total, mut pkg_left) = (0.0, 0.0);
     for package in packages
         .iter()
@@ -135,7 +139,7 @@ pub fn parse_workbuddy_summary(
         balance: (plan_total > 0.0 || reward_total > 0.0 || available > 0.0).then_some(available),
         balance_currency: Some("credits".to_owned()),
         note,
-        updated_at_ms: now_ms,
+        updated_at_ms: now_ms, reset_credits: None,
     })
 }
 

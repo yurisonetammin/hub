@@ -1,13 +1,14 @@
 //! Windows-specific helpers for WorkBuddy / CodeBuddy credential decryption:
 //! - Locates WorkBuddy's installed Electron binary and queries its in-memory
 //!   storage key via `ELECTRON_RUN_AS_NODE=1` (read-only, no window, 5s timeout).
-//! - Unseals Electron `safeStorage` (`v10` + 12-byte nonce + AES-256-GCM) via
-//!   Win32 DPAPI (`CryptUnprotectData`) against `<AppData>/<App>/Local State`.
-use super::crypto::{aes_256_gcm_open, NODE_KEY_SCRIPT};
+//! - Delegates Electron `safeStorage` DPAPI unsealing to `agents::crypto`.
+use super::crypto::NODE_KEY_SCRIPT;
+use crate::agents::crypto::{
+    find_installed_exe, find_running_exe, find_shortcut_exe,
+    unseal_safe_storage as shared_unseal_safe_storage,
+};
 use crate::agents::types::ScanContext;
-use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::Value;
-use std::ffi::c_void;
 use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -16,30 +17,6 @@ use std::time::{Duration, Instant};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const AUTH_TAIL: &str = "CodeBuddyExtension/Data/Public/auth/workbuddy-desktop.info";
-
-#[repr(C)]
-struct CryptIntegerBlob {
-    cb_data: u32,
-    pb_data: *mut u8,
-}
-
-#[link(name = "crypt32")]
-extern "system" {
-    fn CryptUnprotectData(
-        data_in: *const CryptIntegerBlob,
-        data_descr: *mut *mut u16,
-        optional_entropy: *const CryptIntegerBlob,
-        reserved: *mut c_void,
-        prompt_struct: *const c_void,
-        flags: u32,
-        data_out: *mut CryptIntegerBlob,
-    ) -> i32;
-}
-
-#[link(name = "kernel32")]
-extern "system" {
-    fn LocalFree(hmem: *mut c_void) -> *mut c_void;
-}
 
 pub fn workbuddy_auth_candidates(ctx: &ScanContext) -> Vec<PathBuf> {
     let mut out = Vec::new();
@@ -71,6 +48,9 @@ pub fn codebuddy_vscdb_candidates(ctx: &ScanContext, china: bool) -> Vec<PathBuf
 
 pub fn find_workbuddy_exe(ctx: &ScanContext) -> Option<PathBuf> {
     let mut candidates = Vec::new();
+    if let Some(explicit) = std::env::var_os("WORKBUDDY_EXE") {
+        candidates.push(PathBuf::from(explicit));
+    }
     if let Some(ref local) = ctx.local_appdata {
         candidates.push(local.join("Programs/WorkBuddy/WorkBuddy.exe"));
     } else if let Some(ref home) = ctx.primary_home {
@@ -84,7 +64,12 @@ pub fn find_workbuddy_exe(ctx: &ScanContext) -> Option<PathBuf> {
         .unwrap_or_else(|| PathBuf::from(r"C:\Program Files (x86)"));
     candidates.push(pf.join("WorkBuddy/WorkBuddy.exe"));
     candidates.push(pf86.join("WorkBuddy/WorkBuddy.exe"));
-    candidates.into_iter().find(|p| p.is_file())
+    if let Some(found) = candidates.into_iter().find(|p| p.is_file()) {
+        return Some(found);
+    }
+    find_running_exe("WorkBuddy.exe")
+        .or_else(|| find_installed_exe("WorkBuddy", "WorkBuddy.exe"))
+        .or_else(|| find_shortcut_exe("WorkBuddy.exe"))
 }
 
 pub fn fetch_workbuddy_at_rest_secret(ctx: &ScanContext) -> Result<String, String> {
@@ -102,7 +87,7 @@ pub fn fetch_workbuddy_at_rest_secret(ctx: &ScanContext) -> Result<String, Strin
         .spawn()
         .map_err(|e| format!("Could not launch WorkBuddy in Node mode: {e}"))?;
 
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(12);
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
@@ -136,73 +121,6 @@ pub fn fetch_workbuddy_at_rest_secret(ctx: &ScanContext) -> Result<String, Strin
     Err("WorkBuddy did not return a valid storage key payload.".into())
 }
 
-/// Unseals Electron's `safeStorage.encryptString` (`v10` + 12-byte nonce +
-/// AES-256-GCM ciphertext/tag) using the DPAPI key in `<app_data>/<app>/Local State`.
 pub fn unseal_safe_storage(app_data: &Path, app: &str, encrypted: &[u8]) -> Result<String, String> {
-    let rest = encrypted
-        .strip_prefix(b"v10")
-        .ok_or_else(|| format!("{app} encrypted secret missing v10 prefix."))?;
-    if rest.len() < 28 {
-        return Err(format!("{app} encrypted secret is truncated."));
-    }
-    let state_text = std::fs::read_to_string(app_data.join(app).join("Local State"))
-        .map_err(|_| format!("{app} Local State file not found."))?;
-    let state: Value = serde_json::from_str(&state_text)
-        .map_err(|_| format!("{app} Local State JSON is malformed."))?;
-    let encoded = state["os_crypt"]["encrypted_key"]
-        .as_str()
-        .ok_or_else(|| format!("{app} Local State missing os_crypt.encrypted_key."))?;
-    let raw = STANDARD
-        .decode(encoded.trim())
-        .map_err(|_| format!("{app} encrypted_key base64 decode failed."))?;
-    let dpapi = raw
-        .strip_prefix(b"DPAPI")
-        .ok_or_else(|| format!("{app} encrypted_key missing DPAPI header."))?;
-
-    let input = CryptIntegerBlob {
-        cb_data: dpapi.len() as u32,
-        pb_data: dpapi.as_ptr().cast_mut(),
-    };
-    let mut output = CryptIntegerBlob {
-        cb_data: 0,
-        pb_data: std::ptr::null_mut(),
-    };
-    let ok = unsafe {
-        CryptUnprotectData(
-            &input,
-            std::ptr::null_mut(),
-            std::ptr::null(),
-            std::ptr::null_mut(),
-            std::ptr::null(),
-            0,
-            &mut output,
-        )
-    };
-    if ok == 0 {
-        return Err(format!("DPAPI CryptUnprotectData denied for {app}."));
-    }
-
-    struct LocalGuard(*mut u8);
-    impl Drop for LocalGuard {
-        fn drop(&mut self) {
-            if !self.0.is_null() {
-                unsafe {
-                    LocalFree(self.0.cast());
-                }
-            }
-        }
-    }
-    let _guard = LocalGuard(output.pb_data);
-    if output.cb_data != 32 || output.pb_data.is_null() {
-        return Err(format!("Unexpected DPAPI key length for {app}."));
-    }
-    let key: [u8; 32] = unsafe { std::slice::from_raw_parts(output.pb_data, 32) }
-        .try_into()
-        .map_err(|_| format!("Invalid DPAPI key slice for {app}."))?;
-    let nonce: &[u8; 12] = rest[..12]
-        .try_into()
-        .map_err(|_| format!("Invalid nonce length for {app}."))?;
-    let plain = aes_256_gcm_open(&key, nonce, b"", &rest[12..])
-        .ok_or_else(|| format!("{app} encrypted sign-in could not be unlocked."))?;
-    String::from_utf8(plain).map_err(|_| format!("{app} decrypted sign-in is not UTF-8."))
+    shared_unseal_safe_storage(app_data, app, encrypted)
 }

@@ -28,6 +28,8 @@ impl HudStateManager {
         let mut guard = self.inner.lock().expect("HudStateInner mutex poisoned");
         let inserted = guard.ledger.record_deltas(deltas);
         if inserted > 0 {
+            let inner = &mut *guard;
+            inner.account_monitor.refresh_usage_metrics(&inner.accounts, &inner.ledger);
             self.broadcast_locked(&mut guard);
         }
         inserted
@@ -152,6 +154,15 @@ impl HudStateManager {
             .session_detail(&guard.config, Some(&guard.relay_readings), agent, session_id)
     }
 
+    pub fn ledger_session_meta(
+        &self,
+        agent: AgentKind,
+        session_id: &str,
+    ) -> Option<(Option<String>, Option<String>, Option<String>)> {
+        let guard = self.inner.lock().expect("HudStateInner mutex poisoned");
+        guard.ledger.session_meta(agent, session_id)
+    }
+
     pub fn ledger_heatmap(&self) -> HeatmapResponse {
         let guard = self.inner.lock().expect("HudStateInner mutex poisoned");
         guard.ledger.heatmap(&guard.config, Some(&guard.relay_readings))
@@ -187,5 +198,68 @@ impl HudStateManager {
     pub fn ledger_load_blob(&self, key: &str) -> Option<String> {
         let guard = self.inner.lock().expect("HudStateInner mutex poisoned");
         guard.ledger.load_blob(key)
+    }
+
+    // ----------------------------------------- session-title backfill helpers
+
+    pub(crate) fn ledger_sessions_missing_meta(
+        &self,
+        days: i64,
+        limit: usize,
+    ) -> Vec<(AgentKind, String)> {
+        let guard = self.inner.lock().expect("HudStateInner mutex poisoned");
+        guard.ledger.sessions_missing_meta(days, limit)
+    }
+
+    pub(crate) fn ledger_known_session_agents(
+        &self,
+        days: i64,
+    ) -> std::collections::HashMap<String, Vec<AgentKind>> {
+        let guard = self.inner.lock().expect("HudStateInner mutex poisoned");
+        guard.ledger.known_session_agents(days)
+    }
+
+    /// Persists recovered conversation titles/cwds into SQLite `session_mapping`
+    /// and upgrades any matching live `SessionView` whose title is still generic.
+    pub(crate) fn apply_session_meta_batch(
+        &self,
+        rows: &[crate::ledger::store::session_meta::SessionMetaWrite],
+    ) -> usize {
+        if rows.is_empty() {
+            return 0;
+        }
+        let mut guard = self.inner.lock().expect("HudStateInner mutex poisoned");
+        let written = guard.ledger.write_session_meta_batch(rows);
+        let mut live_changed = false;
+        for row in rows {
+            if let Some(sess) = guard.sessions.get_mut(&row.session_id) {
+                if sess.agent != row.agent {
+                    continue;
+                }
+                let prev_fallback = super::derive_title(sess.agent, None, sess.cwd.as_deref());
+                let agent_fallback = super::derive_title(sess.agent, None, None);
+                if sess.cwd.is_none() {
+                    if let Some(cwd) = row.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                        sess.cwd = Some(cwd.to_owned());
+                        live_changed = true;
+                    }
+                }
+                if let Some(title) = row.title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    let next_fallback = super::derive_title(sess.agent, None, sess.cwd.as_deref());
+                    if sess.title.trim().is_empty()
+                        || sess.title == prev_fallback
+                        || sess.title == next_fallback
+                        || sess.title == agent_fallback
+                    {
+                        sess.title = super::derive_title(sess.agent, Some(title), sess.cwd.as_deref());
+                        live_changed = true;
+                    }
+                }
+            }
+        }
+        if written > 0 || live_changed {
+            self.broadcast_locked(&mut guard);
+        }
+        written
     }
 }

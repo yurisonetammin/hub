@@ -37,6 +37,9 @@ pub fn read_home_session_limits(codex_home: &Path, now_ms: i64) -> Vec<AccountQu
         let limits_payload = json!({
             "accountId": rec.workspace,
             "rateLimits": bucket,
+            "rateLimitResetCredits": rec.limits.get("rate_limit_reset_credits")
+                .or_else(|| rec.limits.get("rateLimitResetCredits"))
+                .cloned().unwrap_or(Value::Null),
         });
         let account_payload = json!({
             "planType": rec.limits["plan_type"],
@@ -262,7 +265,7 @@ pub fn parse_rate_limits_to_view(
         balance: None,
         balance_currency: None,
         note: None,
-        updated_at_ms,
+        updated_at_ms, reset_credits: super::account::parse_reset_credits(limits),
     })
 }
 

@@ -1,4 +1,6 @@
 import type { HudSnapshot, MotionLevel, ThemePreset } from "./types";
+import type { ResolvedAppearance } from "./appearance";
+import { lightPresetSurface } from "./appearance";
 import { STATUS_META } from "./components/AgentBadge";
 import { quotaGlowMetric } from "./quota";
 
@@ -13,38 +15,55 @@ export interface ThemeTokens {
 export const THEME_PRESETS: Record<ThemePreset, ThemeTokens> = {
   obsidian: {
     label: "极夜黑曜",
-    rgb: "9, 13, 24",
-    border: "rgba(100, 116, 139, 0.35)",
-    swatch: "#0f172a",
-    accentHex: "#38bdf8",
+    rgb: "20, 20, 22",
+    border: "rgba(255, 255, 255, 0.12)",
+    swatch: "#1c1c1e",
+    accentHex: "#0a84ff",
   },
   cyber: {
     label: "赛博霓虹",
-    rgb: "11, 14, 34",
-    border: "rgba(34, 211, 238, 0.38)",
+    rgb: "14, 18, 30",
+    border: "rgba(34, 211, 238, 0.32)",
     swatch: "#164e63",
     accentHex: "#22d3ee",
   },
   slate: {
     label: "冷灰极简",
-    rgb: "24, 29, 40",
-    border: "rgba(148, 163, 184, 0.35)",
-    swatch: "#334155",
-    accentHex: "#94a3b8",
+    rgb: "28, 28, 30",
+    border: "rgba(255, 255, 255, 0.14)",
+    swatch: "#2c2c2e",
+    accentHex: "#98989d",
   },
   warm: {
     label: "暖棕护眼",
-    rgb: "28, 22, 20",
-    border: "rgba(245, 158, 11, 0.32)",
+    rgb: "28, 24, 22",
+    border: "rgba(245, 158, 11, 0.30)",
     swatch: "#451a03",
     accentHex: "#f59e0b",
   },
 };
 
-export function surfaceRgba(theme: ThemePreset, opacity: number): string {
+export function surfaceRgba(
+  theme: ThemePreset,
+  opacity: number,
+  appearance: ResolvedAppearance = "dark",
+): string {
+  if (appearance === "light") {
+    return lightPresetSurface(theme, opacity).bg;
+  }
   const t = THEME_PRESETS[theme] ?? THEME_PRESETS.obsidian;
   const clamped = Math.max(0.65, Math.min(0.98, opacity));
   return `rgba(${t.rgb}, ${clamped})`;
+}
+
+export function surfaceBorder(
+  theme: ThemePreset,
+  appearance: ResolvedAppearance = "dark",
+): string {
+  if (appearance === "light") {
+    return lightPresetSurface(theme, 0.92).border;
+  }
+  return (THEME_PRESETS[theme] ?? THEME_PRESETS.obsidian).border;
 }
 
 export function resolveQuotaColor(

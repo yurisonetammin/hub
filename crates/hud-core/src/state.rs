@@ -41,7 +41,7 @@ struct HudStateInner {
     account_monitor: AccountMonitor,
     relay_readings: RelayReadings,
     manual_relays: BTreeMap<String, ManualRelay>,
-    cursor_web_cookie: Option<String>,
+    web_sessions: BTreeMap<String, crate::agents::crypto::WebSession>,
     config: HudConfig,
     http_bridge_url: Option<String>,
     http_bridge_token: Option<String>,
@@ -117,7 +117,7 @@ impl HudStateManager {
                 account_monitor: AccountMonitor::new(base_dir.map(|dir| dir.join("quota-history.json"))),
                 relay_readings: RelayReadings::default(),
                 manual_relays: BTreeMap::new(),
-                cursor_web_cookie: None,
+                web_sessions: BTreeMap::new(),
                 config,
                 http_bridge_url: None,
                 http_bridge_token: None,
@@ -336,6 +336,7 @@ impl HudStateManager {
         guard.config.glow_warn_pct = guard.config.glow_warn_pct.clamp(20, 90);
         let min_danger = (guard.config.glow_warn_pct + 5).min(100);
         guard.config.glow_danger_pct = guard.config.glow_danger_pct.clamp(min_danger, 100);
+        sanitize_visual_config(&mut guard.config);
         // Ledger pricing + retention limits.
         guard.config.fx_cny_per_usd = guard.config.fx_cny_per_usd.clamp(0.5, 100.0);
         guard.config.ledger_retention_days = guard.config.ledger_retention_days.clamp(7, 3650);
@@ -552,6 +553,10 @@ impl HudStateManager {
         let parent = delta.parent_session_id.clone();
         let agent = delta.agent;
         let session_id = delta.session_id.clone();
+        let persist_meta = (delta.source != SessionSource::Process).then(|| {
+            let proj = delta.cwd.as_deref().and_then(|c| std::path::Path::new(c).file_name()).and_then(|n| n.to_str()).map(str::to_string);
+            (proj, delta.cwd.clone(), delta.title_hint.clone(), delta.client_surface.clone())
+        });
         let changed = if let Some(existing) = guard.sessions.get_mut(&delta.session_id) {
             if existing.source == SessionSource::Hook
                 && delta.source != SessionSource::Hook
@@ -570,7 +575,10 @@ impl HudStateManager {
         if let Some(parent) = parent {
             guard
                 .ledger
-                .record_session_facts(vec![(agent, session_id, None, Some(parent))]);
+                .record_session_facts(vec![(agent, session_id.clone(), None, Some(parent))]);
+        }
+        if let Some((proj, cwd, title, surf)) = persist_meta {
+            guard.ledger.record_session_meta(agent, &session_id, proj.as_deref(), cwd.as_deref(), title.as_deref(), surf.as_deref());
         }
         if changed {
             self.broadcast_locked(&mut guard);
@@ -645,7 +653,7 @@ pub fn derive_title(agent: AgentKind, title_hint: Option<&str>, cwd: Option<&str
     if let Some(hint) = title_hint {
         let trimmed = hint.trim();
         if !trimmed.is_empty() {
-            return trimmed.chars().take(42).collect();
+            return trimmed.chars().take(80).collect();
         }
     }
     if let Some(dir) = cwd {
@@ -661,7 +669,9 @@ pub fn derive_title(agent: AgentKind, title_hint: Option<&str>, cwd: Option<&str
 
 fn load_config_from_path(path: &Path) -> Option<HudConfig> {
     let raw = std::fs::read_to_string(path).ok()?;
-    serde_json::from_str(&raw).ok()
+    let mut cfg: HudConfig = serde_json::from_str(&raw).ok()?;
+    sanitize_visual_config(&mut cfg);
+    Some(cfg)
 }
 
 fn save_config_to_path(path: &Path, config: &HudConfig) -> std::io::Result<()> {

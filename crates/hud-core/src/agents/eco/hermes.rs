@@ -35,7 +35,7 @@ pub fn poll_accounts(ctx: &ScanContext) -> Vec<AccountQuotaView> {
             account_label: None, plan: None, status: QuotaStatus::Unavailable, windows: Vec::new(),
             balance: None, balance_currency: None,
             note: Some("Token expired; Hermes renews it on next run".into()),
-            updated_at_ms: ctx.now_ms,
+            updated_at_ms: ctx.now_ms, reset_credits: None,
         }];
     }
     let Ok(client) = reqwest::blocking::Client::builder().timeout(Duration::from_secs(8)).build()
@@ -51,7 +51,7 @@ pub fn poll_accounts(ctx: &ScanContext) -> Vec<AccountQuotaView> {
             account_label: None, plan: None, status: QuotaStatus::AuthRequired, windows: Vec::new(),
             balance: None, balance_currency: None,
             note: Some("Nous Portal sign-in rejected; re-authenticate in Hermes".into()),
-            updated_at_ms: ctx.now_ms,
+            updated_at_ms: ctx.now_ms, reset_credits: None,
         }],
         Ok(r) if r.status().is_success() => r
             .json::<Value>()
@@ -279,6 +279,6 @@ pub(crate) fn parse_nous_account(body: &Value, now_ms: i64) -> Option<AccountQuo
         agent: AgentKind::Hermes, provider: "Nous Portal".into(), account_label: email,
         plan: sub["plan_name"].as_str().map(str::to_owned), status: QuotaStatus::Ok, windows,
         balance: purchased, balance_currency: purchased.map(|_| "USD".into()),
-        note: None, updated_at_ms: now_ms,
+        note: None, updated_at_ms: now_ms, reset_credits: None,
     })
 }

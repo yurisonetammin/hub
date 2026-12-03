@@ -213,6 +213,54 @@ pub fn compute_canvas(
     }
 }
 
+/// Lays out the top-center Notch ("Dynamic Island") canvas on one display.
+/// The compact bar (`rail_*`) sits flush against the top edge, centered
+/// horizontally; the expandable panel (`drawer_*`) drops down directly below
+/// it with symmetric side margins inside `canvas_w` for glow and shadows.
+pub fn compute_notch_canvas(
+    work: MonitorWorkArea,
+    bar_logical_w: f64,
+    bar_logical_h: f64,
+    panel_logical_w: f64,
+    panel_logical_h: f64,
+    canvas_logical_w: f64,
+    canvas_logical_h: f64,
+) -> HudCanvas {
+    let scale = work.dpi_scale.max(1.0);
+    let work_w = (work.right - work.left).max(1);
+    let work_h = (work.bottom - work.top).max(1);
+
+    let canvas_w = ((canvas_logical_w * scale).round() as i32).max(1).min(work_w);
+    let canvas_h = ((canvas_logical_h * scale).round() as i32).max(1).min(work_h);
+
+    let bar_w = ((bar_logical_w * scale).round() as i32).max(1).min(canvas_w);
+    let bar_h = ((bar_logical_h * scale).round() as i32).max(1).min(canvas_h);
+    let panel_w = ((panel_logical_w * scale).round() as i32).max(1).min(canvas_w);
+    let panel_h = ((panel_logical_h * scale).round() as i32)
+        .max(0)
+        .min((canvas_h - bar_h).max(0));
+
+    let canvas_x = work.left + ((work_w - canvas_w) / 2).max(0);
+    let canvas_y = work.top;
+    let rail_x = ((canvas_w - bar_w) / 2).max(0);
+    let drawer_x = ((canvas_w - panel_w) / 2).max(0);
+
+    HudCanvas {
+        x: canvas_x,
+        y: canvas_y,
+        width: canvas_w,
+        height: canvas_h,
+        rail_x,
+        rail_y: 0,
+        rail_w: bar_w,
+        rail_h: bar_h,
+        drawer_x,
+        drawer_y: bar_h,
+        drawer_w: panel_w,
+        drawer_h: panel_h,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,5 +323,32 @@ mod tests {
             assert!(canvas.width >= 1 && canvas.height >= 1, "{side:?}");
             assert!(canvas.rail_x >= 0 && canvas.drawer_x >= 0, "{side:?}");
         }
+    }
+
+    #[test]
+    fn notch_canvas_anchors_top_center_and_aligns_bar_and_panel() {
+        let canvas = compute_notch_canvas(work(), 300.0, 38.0, 460.0, 540.0, 480.0, 588.0);
+        assert_eq!((canvas.x, canvas.y, canvas.width, canvas.height), (720, 0, 480, 588));
+        assert_eq!((canvas.rail_x, canvas.rail_y, canvas.rail_w, canvas.rail_h), (90, 0, 300, 38));
+        assert_eq!(
+            (canvas.drawer_x, canvas.drawer_y, canvas.drawer_w, canvas.drawer_h),
+            (10, 38, 460, 540)
+        );
+    }
+
+    #[test]
+    fn notch_canvas_clamps_into_tiny_work_area() {
+        let tiny = MonitorWorkArea {
+            left: 100,
+            top: 20,
+            right: 400,
+            bottom: 320,
+            dpi_scale: 1.0,
+        };
+        let canvas = compute_notch_canvas(tiny, 300.0, 38.0, 460.0, 540.0, 480.0, 588.0);
+        assert_eq!((canvas.x, canvas.y, canvas.width, canvas.height), (100, 20, 300, 300));
+        assert_eq!(canvas.rail_y, 0);
+        assert_eq!(canvas.drawer_y, canvas.rail_h);
+        assert!(canvas.drawer_y + canvas.drawer_h <= canvas.height);
     }
 }

@@ -3,19 +3,11 @@ use crate::agents::common::{
     file_mtime_ms, make_event_key, parse_rfc3339_ms, project_from_cwd, with_readonly_sqlite,
 };
 use crate::agents::types::{
-    AccountQuotaView, QuotaStatus, QuotaWindow, ScanContext, ScanOutput, SessionDelta,
-    TrackerState, UsageDelta,
+    AccountQuotaView, ScanContext, ScanOutput, SessionDelta, TrackerState, UsageDelta,
 };
 use crate::protocol::{AgentKind, SessionStatus};
-use reqwest::blocking::Client;
-use serde_json::Value;
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
-
-const BALANCE_URL: &str = "https://zcode.z.ai/api/v1/zcode-plan/billing/balance";
-const MAX_CREDS_BYTES: u64 = 512 * 1024;
 
 pub fn scan(ctx: &ScanContext, tracker: &mut TrackerState) -> ScanOutput {
     let mut out = ScanOutput::default();
@@ -28,13 +20,7 @@ pub fn scan(ctx: &ScanContext, tracker: &mut TrackerState) -> ScanOutput {
 }
 
 pub fn poll_accounts(ctx: &ScanContext) -> Vec<AccountQuotaView> {
-    for home in &ctx.homes {
-        let creds_path = home.join(".zcode/v2/credentials.json");
-        if let Some(view) = read_zcode_account(&creds_path, ctx.now_ms) {
-            return vec![view];
-        }
-    }
-    Vec::new()
+    super::zcode_auth::poll_accounts(ctx)
 }
 
 fn zcode_db_paths(ctx: &ScanContext) -> Vec<PathBuf> {
@@ -172,64 +158,4 @@ fn parse_sql_time_ms(raw: &str) -> Option<i64> {
         return Some(if n > 10_000_000_000 { n } else { n * 1000 });
     }
     parse_rfc3339_ms(trimmed)
-}
-
-fn read_zcode_account(creds_path: &Path, now_ms: i64) -> Option<AccountQuotaView> {
-    let meta = fs::metadata(creds_path).ok()?;
-    if !meta.is_file() || meta.len() > MAX_CREDS_BYTES { return None; }
-    let creds: Value = serde_json::from_slice(&fs::read(creds_path).ok()?).ok()?;
-    let raw_token = creds["zcodejwttoken"].as_str()?.trim();
-    // Skip encrypted `enc:v1:` blobs unless plaintext JWT is present.
-    if raw_token.is_empty() || raw_token.starts_with("enc:v1:") {
-        return None;
-    }
-    let email = creds["email"].as_str().map(str::to_owned);
-    let client = Client::builder().timeout(Duration::from_secs(6)).build().ok()?;
-    let resp = client.get(BALANCE_URL).bearer_auth(raw_token).send().ok()?;
-    if matches!(resp.status().as_u16(), 401 | 403) {
-        return Some(AccountQuotaView {
-            id: format!("zcode:{}", email.as_deref().unwrap_or("default")),
-            agent: AgentKind::ZCode, provider: "ZCode".into(), account_label: email,
-            plan: None, status: QuotaStatus::AuthRequired, windows: Vec::new(),
-            balance: None, balance_currency: None,
-            note: Some("ZCode sign-in expired; sign in again in ZCode.".into()),
-            updated_at_ms: now_ms,
-        });
-    }
-    let body: Value = resp.json().ok()?;
-    parse_zcode_balance(&body, email, now_ms)
-}
-
-pub(crate) fn parse_zcode_balance(
-    root: &Value,
-    email: Option<String>,
-    now_ms: i64,
-) -> Option<AccountQuotaView> {
-    if root["success"] == false { return None; }
-    let data = root.get("data").filter(|d| d.is_object()).unwrap_or(root);
-    let plans = data["plans"].as_array().map(Vec::as_slice).unwrap_or_default();
-    let active = plans.iter().find(|p| p["status"] == "active").or_else(|| plans.first());
-    let plan = active
-        .and_then(|p| p["name"].as_str().or_else(|| p["plan_name"].as_str()))
-        .map(str::to_owned);
-    let balance = data["balance"].as_f64().or_else(|| data["remaining_credits"].as_f64());
-    let mut windows = Vec::new();
-    if let (Some(used), Some(total)) = (
-        active.and_then(|p| p["used"].as_f64()),
-        active.and_then(|p| p["total"].as_f64()).filter(|&t| t > 0.0),
-    ) {
-        let pct = (used / total * 100.0).clamp(0.0, 100.0);
-        windows.push(QuotaWindow {
-            label: "Plan quota".into(), used_pct: Some(pct),
-            remaining_pct: Some((100.0 - pct).clamp(0.0, 100.0)),
-            used: Some(used), limit: Some(total), unit: Some("credits".into()), resets_at_ms: None,
-        });
-    }
-    if plan.is_none() && balance.is_none() && windows.is_empty() { return None; }
-    Some(AccountQuotaView {
-        id: format!("zcode:{}", email.as_deref().unwrap_or("default")),
-        agent: AgentKind::ZCode, provider: "ZCode".into(), account_label: email, plan,
-        status: QuotaStatus::Ok, windows, balance,
-        balance_currency: balance.map(|_| "CNY".into()), note: None, updated_at_ms: now_ms,
-    })
 }

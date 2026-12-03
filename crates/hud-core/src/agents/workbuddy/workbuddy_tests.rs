@@ -26,6 +26,7 @@ fn test_ctx(root: &Path) -> ScanContext {
         appdata: Some(root.join("AppData").join("Roaming")),
         local_appdata: Some(root.join("AppData").join("Local")),
         now_ms: 1_794_314_700_000,
+        web_sessions: Default::default(),
     }
 }
 
@@ -575,4 +576,52 @@ fn parses_official_workbuddy_codebuddy_and_enterprise_quota_responses() {
         now.timestamp_millis(),
     );
     assert_eq!(explicit.status, QuotaStatus::AuthRequired);
+
+    // 5. ScanContext web_session helper matches provider@host keys cleanly.
+    let mut wb_ctx = test_ctx(dir.path());
+    assert!(wb_ctx.web_session("workbuddy", "www.workbuddy.cn").is_none());
+    wb_ctx.web_sessions.insert(
+        "workbuddy@www.workbuddy.cn".into(),
+        crate::agents::crypto::WebSession {
+            host: "www.workbuddy.cn".into(),
+            cookie: "wb_sid=123".into(),
+            user_agent: crate::agents::crypto::WEB_USER_AGENT.into(),
+        },
+    );
+    assert_eq!(
+        wb_ctx
+            .web_session("workbuddy", "www.workbuddy.cn")
+            .map(|s| s.cookie.as_str()),
+        Some("wb_sid=123")
+    );
+
+    // 6. CodeBuddy vscdb accepts SQLite BLOB values, and WorkBuddy summary accepts CreditGroups without Packages.
+    let cb_db = dir.path().join("cb_blob.vscdb");
+    {
+        let conn = rusqlite::Connection::open(&cb_db).unwrap();
+        conn.execute("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value BLOB)", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO ItemTable VALUES (?1, ?2)",
+            rusqlite::params![super::vscdb::KEY_GLOBAL, br#"{"accessToken":"u1+jwt-blob"}"#.as_slice()],
+        )
+        .unwrap();
+    }
+    let cb_auth = super::vscdb::read_codebuddy_vscdb(&cb_db, false, false, |_| Err("unused".into()))
+        .unwrap()
+        .expect("BLOB CodeBuddy auth");
+    assert_eq!(cb_auth.access_token, "jwt-blob");
+
+    let no_pkg = super::summary::parse_workbuddy_summary(
+        &json!({
+            "TotalCredits": 80.0,
+            "CreditGroups": [{ "CapacityUnit": "credits", "Kind": "plan", "CycleTotalCapacity": 100.0, "CycleRemainCapacity": 80.0 }]
+        }),
+        None,
+        None,
+        now.timestamp_millis(),
+    )
+    .unwrap();
+    assert_eq!(no_pkg.balance, Some(80.0));
+    assert!((no_pkg.windows[0].used_pct.unwrap() - 20.0).abs() < 1e-6);
 }

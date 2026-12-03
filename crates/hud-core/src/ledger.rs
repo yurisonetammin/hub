@@ -20,7 +20,7 @@ mod list_prices;
 mod lru;
 mod pricing;
 mod persist;
-mod store;
+pub(crate) mod store;
 
 pub use crate::agents::registry::model_rate_per_1m;
 pub use pricing::{context_window_for, estimate_cost_usd, estimate_cost_usd_detailed};
@@ -276,6 +276,13 @@ impl UsageLedger {
         self.bump_revision();
     }
 
+    pub fn record_session_meta(&mut self, agent: AgentKind, session_id: &str, project: Option<&str>, cwd: Option<&str>, title: Option<&str>, surface: Option<&str>) {
+        self.store.write_session_meta(agent, session_id, project, cwd, title, surface);
+    }
+    pub fn session_meta(&self, agent: AgentKind, session_id: &str) -> Option<(Option<String>, Option<String>, Option<String>)> {
+        self.store.read_session_meta(agent, session_id)
+    }
+
     pub fn clear(&mut self) {
         self.store.clear_usage();
         self.bump_revision();
@@ -377,6 +384,10 @@ mod tests {
             UsageMark::compaction(AgentKind::ClaudeCode, "sess", now - 500),
         ]);
         ledger.record_session_facts(vec![(AgentKind::ClaudeCode, "sess".into(), None, Some("parent".into()))]);
+        ledger.record_session_meta(
+            AgentKind::ClaudeCode, "sess", Some("Agent HUD"),
+            Some(r"E:\agentgongztai\Agent HUD"), Some("Fix hover panel"), Some("Desktop"),
+        );
 
         let config = HudConfig::default();
         let detail = ledger.session_detail(&config, None, AgentKind::ClaudeCode, "sess").unwrap();
@@ -386,6 +397,11 @@ mod tests {
         let refs = ledger.session_refs(&config, None, 10);
         assert_eq!(refs.len(), 1);
         assert_eq!(refs[0].parent_session_id.as_deref(), Some("parent"));
+        assert_eq!(refs[0].title.as_deref(), Some("Fix hover panel"));
+        assert_eq!(refs[0].cwd.as_deref(), Some(r"E:\agentgongztai\Agent HUD"));
+        assert_eq!(refs[0].client_surface.as_deref(), Some("Desktop"));
+        assert_eq!(refs[0].turn_bars, vec![1_100]);
+        assert_eq!(refs[0].context_used, 1_000);
     }
 
     #[test]

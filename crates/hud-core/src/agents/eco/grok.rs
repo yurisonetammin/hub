@@ -131,6 +131,7 @@ pub fn parse_grok_updates(
     let mut session_id = format!("grok:{file_stem}");
     let mut model = tracker.session_meta.get(&session_id).and_then(|m| m.model.clone());
     let mut cwd = tracker.session_meta.get(&session_id).and_then(|m| m.cwd.clone());
+    let mut title = tracker.session_meta.get(&session_id).and_then(|m| m.title.clone());
     let mut status = SessionStatus::Running;
     let mut activity = "Grok CLI 会话活动中".to_string();
     let mut latest_ms = 0i64;
@@ -157,6 +158,9 @@ pub fn parse_grok_updates(
         }
         match u["sessionUpdate"].as_str().unwrap_or("") {
             "user_message_chunk" => {
+                if title.is_none() {
+                    title = u["content"]["text"].as_str().or_else(|| u["text"].as_str()).and_then(|s| crate::agents::title_clean::sanitize_title(s, 80));
+                }
                 status = SessionStatus::Running;
                 activity = "Grok CLI 正在生成响应".to_string();
             }
@@ -210,9 +214,9 @@ pub fn parse_grok_updates(
         let meta = tracker.session_meta.entry(session_id.clone()).or_default();
         meta.model = model.clone();
         meta.cwd = cwd.clone();
+        meta.title = title.clone();
         let mut delta = SessionDelta::new(AgentKind::GrokCli, session_id, status, activity, latest_ms);
-        delta.model = model;
-        delta.cwd = cwd;
+        delta.model = model; delta.cwd = cwd; delta.title_hint = title;
         delta.client_surface = Some("CLI".to_string());
         out.sessions.push(delta);
     }
@@ -308,7 +312,7 @@ pub fn parse_grok_bot_quota(val: &Value, slot: &str, now_ms: i64) -> Option<Acco
         balance: None,
         balance_currency: None,
         note: Some("Cached from Grok Bot desktop persistence".to_string()),
-        updated_at_ms: observed,
+        updated_at_ms: observed, reset_credits: None,
     })
 }
 
@@ -316,13 +320,9 @@ pub fn poll_accounts(ctx: &ScanContext) -> Vec<AccountQuotaView> {
     let Some(dir) = grok_bot_cache_dir(ctx) else { return Vec::new() };
     let Some(slot) = read_cache_entry(&dir, ACCOUNT_KEY, 1)
         .and_then(|v| v.as_str().filter(|s| !s.is_empty()).map(str::to_string))
-    else {
-        return Vec::new();
-    };
+    else { return Vec::new() };
+    if let Some(live) = super::grok_weekly::poll_live(ctx, &slot) { return vec![live]; }
     let qkey = format!("{PREFIX}{}.weekly-usage.cache", pct_encode(&slot));
-    read_cache_entry(&dir, &qkey, 3)
-        .or_else(|| read_cache_entry(&dir, &qkey, 2))
-        .and_then(|val| parse_grok_bot_quota(&val, &slot, ctx.now_ms))
-        .into_iter()
-        .collect()
+    read_cache_entry(&dir, &qkey, 3).or_else(|| read_cache_entry(&dir, &qkey, 2))
+        .and_then(|val| parse_grok_bot_quota(&val, &slot, ctx.now_ms)).into_iter().collect()
 }

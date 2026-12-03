@@ -1,10 +1,10 @@
-use crate::{bindings_from_config, position_windows, AppSharedState};
+use crate::{bindings_from_config, hud_screens, position_windows, AppSharedState};
 use chrono::{Duration as ChronoDuration, Local, Utc};
 use hud_core::{
     agents::registry, hooks_config, watchers::refresh_account_quotas_now, AgentKind,
-    ApprovalDecision, E2eHookTestResult, GlowMode, HealthDiagnostics, HookConfigStatus,
-    HudSnapshot, HudStateManager, IpcRequest, IpcResponse, MotionLevel, RailSnapMode,
-    SessionSource, SessionStatus, ThemePreset,
+    AppearanceMode, ApprovalDecision, E2eHookTestResult, GlowEffect, GlowMode, GlowStyle,
+    HealthDiagnostics, HookConfigStatus, HudMode, HudSnapshot, HudStateManager, IpcRequest,
+    IpcResponse, MotionLevel, RailSnapMode, SessionSource, SessionStatus, ThemePreset,
 };
 use hud_l10n::tr;
 use hud_platform_win::{
@@ -37,6 +37,7 @@ pub fn open_target_drawer(app: &AppHandle, manager: &HudStateManager) {
 pub mod interaction;
 pub mod screens;
 pub mod ledger;
+pub mod visuals;
 
 #[tauri::command]
 pub fn get_snapshot(state: State<'_, AppSharedState>) -> HudSnapshot {
@@ -131,7 +132,13 @@ pub fn update_appearance(
     glow_danger_pct: Option<u8>,
     rail_auto_hide: Option<bool>,
     rail_snap_mode: Option<RailSnapMode>,
+    hud_mode: Option<HudMode>,
+    appearance: Option<AppearanceMode>,
+    glow_style: Option<GlowStyle>,
+    glow_effect: Option<GlowEffect>,
+    living_bots: Option<bool>,
 ) -> HudSnapshot {
+    let mode_changed = hud_mode.is_some();
     let cfg = state.manager.update_config(|c| {
         if let Some(v) = theme {
             c.theme = v;
@@ -158,12 +165,74 @@ pub fn update_appearance(
             c.rail_snap_mode = v;
             c.rail_y_ratio = snap_rail_y_ratio(c.rail_y_ratio, v);
         }
+        if let Some(v) = hud_mode {
+            c.hud_mode = v;
+        }
+        if let Some(v) = appearance {
+            c.appearance = v;
+        }
+        if let Some(v) = glow_style {
+            c.glow_style = v;
+        }
+        if let Some(v) = glow_effect {
+            c.glow_effect = v;
+        }
+        if let Some(v) = living_bots {
+            c.living_bots = v;
+        }
     });
 
     if !cfg.rail_auto_hide {
         let _ = state.manager.set_rail_collapsed(false);
     }
+    if mode_changed {
+        hud_screens::reconcile(&app, &state.manager);
+    }
     position_windows(&app, &cfg, state.manager.is_rail_collapsed());
+    state.manager.snapshot()
+}
+
+#[tauri::command]
+pub fn set_hud_mode(
+    app: AppHandle,
+    state: State<'_, AppSharedState>,
+    mode: HudMode,
+) -> HudSnapshot {
+    let _ = state.manager.update_config(|c| c.hud_mode = mode);
+    hud_screens::reconcile(&app, &state.manager);
+    hud_screens::position_all(&app);
+    state.manager.snapshot()
+}
+
+#[tauri::command]
+pub fn set_appearance(
+    state: State<'_, AppSharedState>,
+    appearance: AppearanceMode,
+) -> HudSnapshot {
+    let _ = state.manager.update_config(|c| c.appearance = appearance);
+    state.manager.snapshot()
+}
+
+#[tauri::command]
+pub fn set_glow_visuals(
+    state: State<'_, AppSharedState>,
+    style: Option<GlowStyle>,
+    effect: Option<GlowEffect>,
+) -> HudSnapshot {
+    let _ = state.manager.update_config(|c| {
+        if let Some(s) = style {
+            c.glow_style = s;
+        }
+        if let Some(e) = effect {
+            c.glow_effect = e;
+        }
+    });
+    state.manager.snapshot()
+}
+
+#[tauri::command]
+pub fn set_living_bots(state: State<'_, AppSharedState>, enabled: bool) -> HudSnapshot {
+    let _ = state.manager.update_config(|c| c.living_bots = enabled);
     state.manager.snapshot()
 }
 

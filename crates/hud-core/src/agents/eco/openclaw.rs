@@ -104,6 +104,7 @@ pub(crate) fn scan_transcript_file(
 
     let meta = tracker.session_meta.entry(session_id.clone()).or_default();
     let mut cwd = meta.cwd.clone();
+    let mut title = meta.title.clone();
     let mut model = meta.model.clone().unwrap_or_else(|| "claude-sonnet-4".into());
     let mut last_ts = mtime_ms;
     let mut activity = "OpenClaw 会话活动".to_string();
@@ -123,6 +124,17 @@ pub(crate) fn scan_transcript_file(
             }
             "message" => {
                 let m = &v["message"];
+                if m["role"] == "user" && title.is_none() {
+                    let raw = m["content"].as_str().or_else(|| {
+                        m["content"].as_array().and_then(|arr| {
+                            arr.iter().find(|p| p["type"] == "text").and_then(|p| p["text"].as_str())
+                        })
+                    });
+                    if let Some(cleaned) = raw.and_then(|s| crate::agents::title_clean::sanitize_title(s, 80)) {
+                        title = Some(cleaned);
+                    }
+                    continue;
+                }
                 if m["role"] != "assistant" || !m["usage"].is_object() {
                     continue;
                 }
@@ -192,6 +204,7 @@ pub(crate) fn scan_transcript_file(
 
     let meta_entry = tracker.session_meta.entry(session_id.clone()).or_default();
     meta_entry.cwd = cwd.clone();
+    meta_entry.title = title.clone();
     meta_entry.model = Some(model.clone());
 
     let status = if archived {
@@ -201,7 +214,7 @@ pub(crate) fn scan_transcript_file(
     };
     let mut delta = SessionDelta::new(AgentKind::OpenClaw, session_id, status, activity, last_ts);
     delta.cwd = cwd;
-    delta.title_hint = agent_folder;
+    delta.title_hint = title.or(agent_folder);
     delta.model = Some(model);
     out.sessions.push(delta);
 }

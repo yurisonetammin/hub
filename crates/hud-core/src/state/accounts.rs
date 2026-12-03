@@ -1,5 +1,6 @@
 //! Account, relay and service-incident state helpers. Split from
 //! `state.rs` for size.
+use crate::agents::crypto::WebSession;
 use crate::agents::eco::plans_relays::ManualRelay;
 use crate::account_monitor::status::ServiceIncident;
 use crate::protocol::AgentKind;
@@ -17,15 +18,28 @@ impl HudStateManager {
         self.inner.lock().expect("HudStateInner mutex poisoned").manual_relays.clone()
     }
 
-    pub fn set_cursor_web_cookie(&self, cookie: Option<String>) -> bool {
+    pub fn replace_web_sessions(&self, sessions: BTreeMap<String, WebSession>) {
         let mut inner = self.inner.lock().expect("HudStateInner mutex poisoned");
-        if inner.cursor_web_cookie == cookie { return false; }
-        inner.cursor_web_cookie = cookie;
-        true
+        inner.web_sessions = sessions;
     }
 
-    pub(crate) fn cursor_web_cookie(&self) -> Option<String> {
-        self.inner.lock().expect("HudStateInner mutex poisoned").cursor_web_cookie.clone()
+    pub fn set_web_session(&self, key: String, session: Option<WebSession>) -> bool {
+        let mut inner = self.inner.lock().expect("HudStateInner mutex poisoned");
+        let changed = match session {
+            Some(s) => {
+                let diff = inner.web_sessions.get(&key) != Some(&s);
+                if diff {
+                    inner.web_sessions.insert(key, s);
+                }
+                diff
+            }
+            None => inner.web_sessions.remove(&key).is_some(),
+        };
+        changed
+    }
+
+    pub(crate) fn web_sessions(&self) -> BTreeMap<String, WebSession> {
+        self.inner.lock().expect("HudStateInner mutex poisoned").web_sessions.clone()
     }
 
     pub(crate) fn set_service_incident(&self, agent: AgentKind, incident: Option<ServiceIncident>) {

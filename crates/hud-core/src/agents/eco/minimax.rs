@@ -76,7 +76,7 @@ fn make_view(
 ) -> AccountQuotaView {
     AccountQuotaView {
         id, agent, provider: provider.to_string(), account_label: plan.clone(), plan,
-        status, windows, balance: None, balance_currency: None, note, updated_at_ms,
+        status, windows, balance: None, balance_currency: None, note, updated_at_ms, reset_credits: None,
     }
 }
 

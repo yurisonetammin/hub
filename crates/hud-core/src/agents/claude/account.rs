@@ -228,7 +228,7 @@ pub fn build_account_quota(
         balance: None,
         balance_currency: None,
         note: final_note,
-        updated_at_ms,
+        updated_at_ms, reset_credits: None,
     })
 }
 
@@ -257,7 +257,7 @@ fn read_oauth_access_token(config_dir: &Path) -> Option<String> {
         .map(str::to_string)
 }
 
-fn fetch_oauth_usage(token: &str) -> Result<Value, String> {
+pub(crate) fn fetch_oauth_usage(token: &str) -> Result<Value, String> {
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(8))
         .build()
@@ -316,6 +316,12 @@ pub fn poll_accounts(ctx: &ScanContext) -> Vec<AccountQuotaView> {
             if seen_ids.insert(view.id.clone()) {
                 results.push(view);
             }
+        }
+    }
+    if results.iter().all(|v| v.windows.is_empty()) {
+        if let Some(desktop) = super::desktop_token::poll_desktop_account(ctx) {
+            results.retain(|v| v.id != desktop.id && !v.windows.is_empty());
+            results.push(desktop);
         }
     }
     results

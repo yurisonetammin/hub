@@ -13,6 +13,7 @@ fn test_ctx(home: &std::path::Path) -> ScanContext {
         appdata: Some(home.join("AppData/Roaming")),
         local_appdata: Some(home.join("AppData/Local")),
         now_ms: 1_795_000_000_000,
+        web_sessions: Default::default(),
     }
 }
 
@@ -296,11 +297,11 @@ fn deepseek_trae_qoder_zcode_kimi_qwen_parsers() {
     assert_eq!(ds_bal.balance, Some(42.5));
 
     // 2. TRAE storage auth + entitlement
-    let auth = trae::parse_storage_auth(&json!({
+    let auth = trae_auth::parse_storage_auth(&json!({
         "iCubeAuthInfo://icube.cloudide": json!({"token":"tok123","account":{"email":"t@trae.ai"}}).to_string()
     }))
     .unwrap();
-    let trae_q = trae::parse_entitlement_response(
+    let trae_q = trae_auth::parse_entitlement_response(
         AgentKind::Trae, "trae", "TRAE", &auth,
         &json!({"data": {"is_credits_billing": true, "user_entitlement_pack_list": [{"entitlement_base_info": {"product_type": 1, "quota": {"basic_usage_limit": 600.0}}, "usage": {"basic_usage_amount": 150.0}}]}}),
         now,
@@ -310,7 +311,7 @@ fn deepseek_trae_qoder_zcode_kimi_qwen_parsers() {
     assert!((trae_q.windows[0].used_pct.unwrap() - 25.0).abs() < 1e-6);
 
     // 3. Qoder usage
-    let qoder_q = qoder::parse_qoder_usage(
+    let qoder_q = qoder_parse::parse_qoder_usage(
         AgentKind::Qoder, "qoder", "Qoder", Some("q@qoder.com".into()),
         &json!({"result": {"qoderUsage": {"usedCredits": 40.0, "totalCredits": 200.0, "planName": "Pro"}}}),
         now,
@@ -331,7 +332,7 @@ fn deepseek_trae_qoder_zcode_kimi_qwen_parsers() {
     let mut zout = ScanOutput::default();
     zcode::scan_zcode_db(&zdb, &mut tracker, &mut zout);
     assert_eq!(zout.sessions.len(), 1);
-    let zb = zcode::parse_zcode_balance(
+    let zb = zcode_auth::parse_zcode_balance(
         &json!({"success": true, "data": {"balance": 88.0, "plans": [{"status": "active", "name": "Pro", "used": 10.0, "total": 100.0}]}}),
         Some("z@z.ai".into()),
         now,
@@ -461,4 +462,150 @@ fn minimax_glm_ark_grok_copilot_cline_goose_parsers() {
     // Integration: eco::scan runs all 18 modules cleanly against an empty temp home
     let empty_ctx = test_ctx(dir.path());
     let _ = scan(&empty_ctx, &mut tracker);
+}
+
+#[test]
+fn p1_auth_decryption_multi_dir_and_quota_parsers() {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
+
+    // 1. TRAE multi-dir fallback: first dir ("Trae") missing, second ("TRAE") present
+    let dir = TempDir::new().unwrap();
+    let appdata = dir.path().join("AppData/Roaming");
+    let trae_storage = appdata.join("TRAE/User/globalStorage/storage.json");
+    fs::create_dir_all(trae_storage.parent().unwrap()).unwrap();
+    fs::write(
+        &trae_storage,
+        json!({
+            "iCubeAuthInfo://icube.cloudide": {
+                "token": "trae-jwt-1",
+                "account": { "userId": "u-tr", "email": "tr@example.com" }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let auth = trae_auth::read_local_auth(&appdata, &trae_auth::GLOBAL).expect("TRAE fallback");
+    assert_eq!(auth.token, "trae-jwt-1");
+    assert_eq!(auth.email.as_deref(), Some("tr@example.com"));
+    assert!(trae::decrypt_byte_crypto("not-valid-cipher").is_none());
+
+    // 2. ZCode enc:v1: decryption + ZCode 4.0 data.balances array parsing
+    let home = dir.path();
+    let creds_path = home.join(".zcode/v2/credentials.json");
+    fs::create_dir_all(creds_path.parent().unwrap()).unwrap();
+    let ctx = test_ctx(home);
+    let key = zcode_auth::key_from_secret("unit-test-zcode-secret");
+    std::env::set_var("ZCODE_CREDENTIAL_SECRET", "unit-test-zcode-secret");
+    let nonce_bytes = [9u8; 12];
+    let mut buf = b"jwt-secret-token".to_vec();
+    let less_safe = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &key).unwrap());
+    let tag = less_safe
+        .seal_in_place_separate_tag(Nonce::assume_unique_for_key(nonce_bytes), Aad::empty(), &mut buf)
+        .unwrap();
+    let enc_v1 = format!(
+        "enc:v1:{}.{}.{}",
+        URL_SAFE_NO_PAD.encode(nonce_bytes),
+        URL_SAFE_NO_PAD.encode(tag.as_ref()),
+        URL_SAFE_NO_PAD.encode(&buf)
+    );
+    let opened = zcode_auth::open_credential_value(&enc_v1, &creds_path, &ctx).unwrap();
+    assert_eq!(opened, "jwt-secret-token");
+    std::env::remove_var("ZCODE_CREDENTIAL_SECRET");
+
+    let zb4 = zcode_auth::parse_zcode_balance(
+        &json!({
+            "success": true,
+            "data": {
+                "plans": [{ "name": "Pro", "status": "active" }],
+                "balances": [{
+                    "name": "5h", "total_units": 200.0, "used_units": 50.0, "period_end": 1893456000
+                }]
+            }
+        }),
+        Some("zc@example.com".into()),
+        1_795_000_000_000,
+    )
+    .unwrap();
+    assert_eq!(zb4.windows.len(), 1);
+    assert!((zb4.windows[0].used_pct.unwrap() - 25.0).abs() < 1e-6);
+
+    // 3. Grok Bot GetSandUsageStatus parsing
+    let gb = grok_weekly::parse_sand_usage_status(
+        &json!({
+            "usagePercent": 15.0,
+            "hasNonZeroIncludedLimit": true,
+            "nextResetTimestampUtc": "2099-01-01T00:00:00Z",
+            "isUnified": true,
+            "cursorPlanName": "SuperGrok"
+        }),
+        Some(&json!({ "spendLimitUsage": { "individualLimit": 2000.0, "individualUsed": 400.0 } })),
+        "auth0|user_123",
+        Some("gb@example.com".into()),
+        1_795_000_000_000,
+    )
+    .unwrap();
+    assert_eq!(gb.plan.as_deref(), Some("SuperGrok"));
+    assert_eq!(gb.windows.len(), 2);
+    assert!((gb.windows[0].used_pct.unwrap() - 15.0).abs() < 1e-6);
+    assert!((gb.windows[1].used_pct.unwrap() - 20.0).abs() < 1e-6);
+
+    // 4. Cline expired token maps to Unavailable rather than AuthRequired
+    let cline_settings = home.join(".cline/data/settings/providers.json");
+    fs::create_dir_all(cline_settings.parent().unwrap()).unwrap();
+    fs::write(
+        &cline_settings,
+        json!({
+            "providers": {
+                "cline": {
+                    "settings": {
+                        "auth": {
+                            "accessToken": "tok-1",
+                            "expiresAt": 1_000_i64,
+                            "accountId": "acct-1"
+                        }
+                    }
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let cline_res = cline_roo::poll_accounts(&ctx);
+    assert_eq!(cline_res.len(), 1);
+    assert_eq!(cline_res[0].status, QuotaStatus::Unavailable);
+
+    // 5. Qoder totalQuota.quotaSummary + orgResourcePackage + SQLite BLOB read
+    let qoder_summary = qoder_parse::parse_qoder_usage(
+        AgentKind::Qoder,
+        "qoder",
+        "Qoder",
+        Some("q@example.com".into()),
+        &json!({
+            "data": {
+                "totalQuota": { "quotaSummary": { "usedValue": 50.0, "limitValue": 200.0 } },
+                "sharedQuota": { "quotaSummary": { "usedValue": 10.0, "limitValue": 50.0 } },
+                "orgResourcePackage": { "cap": 100.0, "used": 25.0, "available": true, "expiresAt": "2099-01-01T00:00:00Z" }
+            }
+        }),
+        1_795_000_000_000,
+    )
+    .unwrap();
+    assert_eq!(qoder_summary.windows.len(), 2);
+    assert!((qoder_summary.windows[0].used_pct.unwrap() - 24.0).abs() < 1e-6);
+    assert!((qoder_summary.windows[1].used_pct.unwrap() - 25.0).abs() < 1e-6);
+
+    let qdb = Connection::open_in_memory().unwrap();
+    qdb.execute("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value BLOB)", []).unwrap();
+    qdb.execute(
+        "INSERT INTO ItemTable VALUES (?1, ?2)",
+        rusqlite::params![
+            "secret://aicoding.auth.userInfo",
+            br#"{"token":"tok-blob","email":"blob@qoder.com"}"#.as_slice()
+        ],
+    )
+    .unwrap();
+    let vrows = qoder_auth::read_vscdb_conn(&qdb).unwrap();
+    assert_eq!(vrows.len(), 1);
+    assert!(vrows[0].1.contains("tok-blob"));
 }

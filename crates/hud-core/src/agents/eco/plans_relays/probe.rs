@@ -188,7 +188,7 @@ fn relay_account(
         balance: Some(amount),
         balance_currency: Some(currency.into()),
         note: None,
-        updated_at_ms: now_ms,
+        updated_at_ms: now_ms, reset_credits: None,
     }
 }
 
@@ -211,7 +211,7 @@ pub(crate) fn parse_openrouter_credits(
         balance: Some(remaining),
         balance_currency: Some("USD".into()),
         note: None,
-        updated_at_ms: now_ms,
+        updated_at_ms: now_ms, reset_credits: None,
     })
 }
 
@@ -266,7 +266,7 @@ pub(crate) fn parse_new_api_balance(
         balance: Some(amount),
         balance_currency: Some(currency.into()),
         note: None,
-        updated_at_ms: now_ms,
+        updated_at_ms: now_ms, reset_credits: None,
     })
 }
 
@@ -296,6 +296,6 @@ pub(crate) fn parse_sub2api_usage(
         balance: Some(amount),
         balance_currency: Some(currency),
         note: None,
-        updated_at_ms: now_ms,
+        updated_at_ms: now_ms, reset_credits: None,
     })
 }

@@ -226,6 +226,6 @@ pub(crate) fn parse_qwen_oauth(val: &Value, now_ms: i64) -> Option<AccountQuotaV
         } else {
             "Qwen Code OAuth authenticated (no public quota endpoint).".into()
         }),
-        updated_at_ms: now_ms,
+        updated_at_ms: now_ms, reset_credits: None,
     })
 }

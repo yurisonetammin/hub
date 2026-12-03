@@ -449,3 +449,38 @@ fn parses_5h_and_weekly_rate_limits_auth_jwt_and_session_fallback() {
     assert_eq!(fallback[0].status, QuotaStatus::RateLimited);
     assert_eq!(fallback[0].windows.len(), 2);
 }
+
+#[test]
+fn parses_codex_reset_credits_sorted_by_earliest_expiry() {
+    let limits = json!({
+        "accountId": "ws-rc",
+        "rateLimits": {
+            "limitId": "codex",
+            "planType": "pro",
+            "primary": { "usedPercent": 42.0, "windowDurationMins": 300, "resetsAt": 1793010000 }
+        },
+        "rateLimitResetCredits": {
+            "availableCount": 2,
+            "credits": [
+                { "id": "rc-late", "expiresAt": "2026-12-20T00:00:00Z" },
+                { "id": "rc-early", "expiresAt": 1796500000 }
+            ]
+        }
+    });
+    let view = parse_rate_limits_to_view(
+        &limits,
+        &json!({ "email": "pro@example.com" }),
+        None,
+        None,
+        Path::new("/tmp/codex"),
+        NOW_MS,
+    )
+    .unwrap();
+    let rc = view.reset_credits.expect("reset credits parsed");
+    assert_eq!(rc.available_count, 2);
+    assert_eq!(rc.credits.len(), 2);
+    assert_eq!(rc.credits[0].id, "rc-early");
+    assert_eq!(rc.credits[0].expires_at_ms, Some(1_796_500_000_000));
+    assert_eq!(rc.earliest_expires_at_ms, Some(1_796_500_000_000));
+    assert_eq!(rc.credits[1].id, "rc-late");
+}

@@ -1,7 +1,8 @@
 pub use super::usage_delta::{ScanOutput, UsageDelta, UsageMark};
+use crate::agents::crypto::WebSession;
 use crate::protocol::{AgentKind, SessionSource, SessionStatus, SessionView};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -32,6 +33,22 @@ pub struct QuotaWindow {
     pub resets_at_ms: Option<i64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResetCreditItem {
+    pub id: String,
+    #[serde(default)]
+    pub expires_at_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResetCredits {
+    pub available_count: u64,
+    #[serde(default)]
+    pub earliest_expires_at_ms: Option<i64>,
+    #[serde(default)]
+    pub credits: Vec<ResetCreditItem>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AccountQuotaView {
     pub id: String,
@@ -51,6 +68,8 @@ pub struct AccountQuotaView {
     #[serde(default)]
     pub note: Option<String>,
     pub updated_at_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset_credits: Option<ResetCredits>,
 }
 
 /// Shared environment snapshot handed to every agent scanner and account reader.
@@ -66,9 +85,15 @@ pub struct ScanContext {
     pub local_appdata: Option<PathBuf>,
     /// Current UTC timestamp in milliseconds.
     pub now_ms: i64,
+    /// Persisted or active web login sessions keyed by `"{provider}@{host}"`.
+    pub web_sessions: BTreeMap<String, WebSession>,
 }
 
 impl ScanContext {
+    pub fn web_session(&self, provider: &str, host: &str) -> Option<&WebSession> {
+        self.web_sessions.get(&format!("{provider}@{host}"))
+    }
+
     pub fn from_env(extra_homes: Vec<PathBuf>, now_ms: i64) -> Self {
         let primary_home = std::env::var_os("USERPROFILE")
             .or_else(|| std::env::var_os("HOME"))
@@ -90,6 +115,7 @@ impl ScanContext {
             appdata,
             local_appdata,
             now_ms,
+            web_sessions: BTreeMap::new(),
         }
     }
 }

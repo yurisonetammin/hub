@@ -353,6 +353,7 @@ fn parses_cli_flags_daemon_json_and_saved_oauth_email() {
         appdata: None,
         local_appdata: None,
         now_ms: NOW_MS,
+        web_sessions: Default::default(),
     };
     assert_eq!(read_cli_email(&ctx).as_deref(), Some("saved@example.com"));
 }

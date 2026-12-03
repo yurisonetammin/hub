@@ -185,7 +185,7 @@ pub fn parse_service_account(
         balance: None,
         balance_currency: None,
         note,
-        updated_at_ms: now_ms,
+        updated_at_ms: now_ms, reset_credits: None,
     })
 }
 

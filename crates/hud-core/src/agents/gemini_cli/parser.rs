@@ -95,10 +95,7 @@ pub fn parse_chat_value(
                 last_user_ts_ms = msg_ts;
                 if title.is_none() {
                     if let Some(text) = extract_message_text(&msg["content"]) {
-                        let snippet: String = text.chars().take(60).collect();
-                        if !snippet.is_empty() {
-                            title = Some(snippet);
-                        }
+                        title = crate::agents::title_clean::sanitize_title(&text, 80);
                     }
                 }
             }
@@ -180,7 +177,7 @@ pub fn parse_chat_value(
                                 event_key,
                                 timestamp_ms: msg_ts.unwrap_or(updated_ms),
                                 agent: AgentKind::GeminiCli,
-                                session_id: session_id.clone(),
+                                session_id: format!("gemini:{session_id}"),
                                 project: project_from_cwd(AgentKind::GeminiCli, cwd.as_deref()),
                                 model,
                                 input_tokens: fresh_input,

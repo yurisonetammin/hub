@@ -271,7 +271,7 @@ fn fetch_deepseek_balance(client: &Client, api_key: &str, now_ms: i64) -> Option
             id: "deepseek:api".into(), agent: AgentKind::DeepSeek, provider: "DeepSeek".into(),
             account_label: Some("DeepSeek API".into()), plan: None, status: QuotaStatus::AuthRequired,
             windows: Vec::new(), balance: None, balance_currency: None,
-            note: Some("DeepSeek API key rejected (401/403).".into()), updated_at_ms: now_ms,
+            note: Some("DeepSeek API key rejected (401/403).".into()), updated_at_ms: now_ms, reset_credits: None,
         });
     }
     let body: Value = resp.error_for_status().ok()?.json().ok()?;
@@ -294,7 +294,7 @@ pub(crate) fn parse_balance_json(body: &Value, now_ms: i64) -> Option<AccountQuo
         status: if available { QuotaStatus::Ok } else { QuotaStatus::RateLimited },
         windows: Vec::new(), balance: Some(balance), balance_currency: Some(currency),
         note: (!available).then(|| "DeepSeek balance unavailable for API calls.".into()),
-        updated_at_ms: now_ms,
+        updated_at_ms: now_ms, reset_credits: None,
     })
 }
 

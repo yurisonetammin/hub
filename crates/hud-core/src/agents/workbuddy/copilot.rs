@@ -105,7 +105,7 @@ pub fn auth_required_view(agent: AgentKind, note: String, now_ms: i64) -> Accoun
         balance: None,
         balance_currency: Some("credits".to_owned()),
         note: Some(note),
-        updated_at_ms: now_ms,
+        updated_at_ms: now_ms, reset_credits: None,
     }
 }
 
@@ -308,7 +308,7 @@ fn error_view(agent: AgentKind, note: String, now_ms: i64) -> AccountQuotaView {
         balance: None,
         balance_currency: Some("credits".to_owned()),
         note: Some(note),
-        updated_at_ms: now_ms,
+        updated_at_ms: now_ms, reset_credits: None,
     }
 }
 

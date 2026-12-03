@@ -123,3 +123,13 @@ export function getAgentMeta(agent: AgentKind | string): AgentMeta {
   }
   return m(String(agent), String(agent).slice(0, 2).toUpperCase(), "other", P.slate);
 }
+
+export const WEB_SIGN_IN_AGENTS: ReadonlySet<AgentKind> = new Set([
+  "workbuddy",
+  "cursor",
+  "trae",
+  "trae_cn",
+  "qoder",
+  "qoder_cn",
+  "qoder_work",
+]);

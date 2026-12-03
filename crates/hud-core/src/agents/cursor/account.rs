@@ -1,8 +1,11 @@
 use crate::agents::common::with_readonly_sqlite;
+use crate::agents::crypto::{unseal_safe_storage, unseal_safe_storage_dir};
 use crate::agents::cursor::periods::{
     parse_current_period, parse_summary_period, percentage, BillingPeriod,
 };
-pub use crate::agents::cursor::sign_in::{read_sign_in_from_conn, CursorSignIn, SignInError};
+pub use crate::agents::cursor::sign_in::{
+    read_sign_in_from_conn, read_sign_in_with_unsealer, CursorSignIn, SignInError,
+};
 use crate::agents::types::{AccountQuotaView, QuotaStatus, QuotaWindow, ScanContext};
 use crate::protocol::AgentKind;
 use serde_json::{json, Value};
@@ -13,7 +16,13 @@ pub const USAGE_SUMMARY_URL: &str = "https://cursor.com/api/usage-summary";
 pub const USAGE_COOKIE_NAME: &str = "WorkosCursorSessionToken";
 const DASHBOARD_PERIOD_URL: &str =
     "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage";
-const MERGED_PLAN: &str = "super";
+
+fn is_merged_plan(plan: &Value) -> bool {
+    plan.as_str().is_some_and(|raw| {
+        let lower = raw.trim().to_ascii_lowercase();
+        matches!(lower.as_str(), "plus" | "premium" | "super") || lower.starts_with("unified_")
+    })
+}
 
 /// Builds an `AccountQuotaView` from Cursor summary + period responses.
 pub fn build_account_quota(
@@ -86,7 +95,7 @@ pub fn build_account_quota(
         balance: None,
         balance_currency: None,
         note,
-        updated_at_ms: now_ms,
+        updated_at_ms: now_ms, reset_credits: None,
     }
 }
 
@@ -94,7 +103,9 @@ fn format_plan_name(raw: &str) -> String {
     match raw.to_ascii_lowercase().as_str() {
         "pro" => "Pro".to_string(),
         "pro_plus" | "proplus" => "Pro+".to_string(),
-        "ultra" => "Ultra".to_string(),
+        "ultra" | "unified_ultra" => "Ultra".to_string(),
+        "plus" => "Plus".to_string(),
+        "premium" => "Premium".to_string(),
         "super" => "SuperGrok".to_string(),
         other => other.to_string(),
     }
@@ -189,15 +200,41 @@ fn status_view(status: QuotaStatus, note: impl Into<String>, now_ms: i64) -> Acc
         balance: None,
         balance_currency: None,
         note: Some(note.into()),
-        updated_at_ms: now_ms,
+        updated_at_ms: now_ms, reset_credits: None,
     }
 }
 
-fn poll_one_db(db_path: &Path, now_ms: i64) -> Option<AccountQuotaView> {
-    let sign_in_res = with_readonly_sqlite(db_path, |conn| {
-        Ok(read_sign_in_from_conn(conn, now_ms))
+fn read_db_sign_in(db_path: &Path, ctx: &ScanContext) -> Option<Result<CursorSignIn, SignInError>> {
+    let cursor_dir = db_path.parent().and_then(Path::parent).and_then(Path::parent);
+    with_readonly_sqlite(db_path, |conn| {
+        Ok(read_sign_in_with_unsealer(conn, ctx.now_ms, |encrypted| {
+            if let Some(dir) = cursor_dir {
+                if let Ok(plain) = unseal_safe_storage_dir(dir, "Cursor", encrypted) {
+                    return Ok(plain);
+                }
+            }
+            if let Some(appdata) = ctx.appdata.as_deref() {
+                return unseal_safe_storage(appdata, "Cursor", encrypted);
+            }
+            Err("Cursor Local State unavailable".into())
+        }))
     })
-    .ok()?;
+    .ok()
+}
+
+/// Reads Cursor's decrypted local desktop sign-in if available and unexpired (also reused by Grok Bot).
+pub fn read_local_sign_in(ctx: &ScanContext) -> Option<CursorSignIn> {
+    for db_path in super::discover_state_dbs(ctx) {
+        if let Some(Ok(sign_in)) = read_db_sign_in(&db_path, ctx) {
+            return Some(sign_in);
+        }
+    }
+    None
+}
+
+fn poll_one_db(db_path: &Path, ctx: &ScanContext) -> Option<AccountQuotaView> {
+    let now_ms = ctx.now_ms;
+    let sign_in_res = read_db_sign_in(db_path, ctx)?;
 
     let sign_in = match sign_in_res {
         Ok(s) => s,
@@ -230,7 +267,7 @@ fn poll_one_db(db_path: &Path, now_ms: i64) -> Option<AccountQuotaView> {
 
     match fetch_usage_summary(&sign_in) {
         Ok(body) => {
-            let period = if body["membershipType"] == MERGED_PLAN {
+            let period = if is_merged_plan(&body["membershipType"]) {
                 fetch_current_period(&sign_in.token)
                     .ok()
                     .and_then(|reply| parse_current_period(&reply))
@@ -258,19 +295,30 @@ fn poll_one_db(db_path: &Path, now_ms: i64) -> Option<AccountQuotaView> {
                 balance: None,
                 balance_currency: None,
                 note: Some(err),
-                updated_at_ms: now_ms,
+                updated_at_ms: now_ms, reset_credits: None,
             })
         }
     }
 }
 
 pub fn poll_accounts(ctx: &ScanContext) -> Vec<AccountQuotaView> {
-    let mut out = Vec::new();
+    let mut local_view = None;
     for db_path in super::discover_state_dbs(ctx) {
-        if let Some(view) = poll_one_db(&db_path, ctx.now_ms) {
-            out.push(view);
+        if let Some(view) = poll_one_db(&db_path, ctx) {
+            if matches!(view.status, QuotaStatus::Ok | QuotaStatus::RateLimited) {
+                return vec![view];
+            }
+            local_view = Some(view);
             break;
         }
     }
-    out
+    if let Some(session) = ctx.web_session("cursor", "cursor.com") {
+        let web_view = poll_web_account(&session.cookie, ctx.now_ms);
+        if matches!(web_view.status, QuotaStatus::Ok | QuotaStatus::RateLimited)
+            || local_view.is_none()
+        {
+            return vec![web_view];
+        }
+    }
+    local_view.into_iter().collect()
 }

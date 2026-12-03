@@ -272,4 +272,54 @@ impl UsageStore {
         }
         let _ = tx.commit();
     }
+
+    /// Records real session metadata (project, cwd, title, surface) into `session_mapping`.
+    pub fn write_session_meta(
+        &self,
+        agent: AgentKind,
+        session_id: &str,
+        project: Option<&str>,
+        cwd: Option<&str>,
+        title: Option<&str>,
+        surface: Option<&str>,
+    ) {
+        let project = project.map(str::trim).unwrap_or("");
+        let cwd = cwd.map(str::trim).unwrap_or("");
+        let title = title.map(str::trim).unwrap_or("");
+        let surface = surface.map(str::trim).unwrap_or("");
+        if project.is_empty() && cwd.is_empty() && title.is_empty() && surface.is_empty() {
+            return;
+        }
+        let now_ms = Utc::now().timestamp_millis();
+        let _ = self.conn.execute(
+            "INSERT INTO session_mapping(agent,session_id,project,parent_id,title,cwd,client_surface,updated_at_ms)
+             VALUES(?1,?2,?3,NULL,?4,?5,?6,?7)
+             ON CONFLICT(agent,session_id) DO UPDATE SET
+                project=CASE WHEN excluded.project<>'' THEN excluded.project ELSE session_mapping.project END,
+                title=CASE WHEN excluded.title<>'' THEN excluded.title ELSE session_mapping.title END,
+                cwd=CASE WHEN excluded.cwd<>'' THEN excluded.cwd ELSE session_mapping.cwd END,
+                client_surface=CASE WHEN excluded.client_surface<>'' THEN excluded.client_surface ELSE session_mapping.client_surface END,
+                updated_at_ms=excluded.updated_at_ms",
+            rusqlite::params![agent.cli_arg(), session_id, project, title, cwd, surface, now_ms],
+        );
+    }
+
+    pub fn read_session_meta(
+        &self,
+        agent: AgentKind,
+        session_id: &str,
+    ) -> Option<(Option<String>, Option<String>, Option<String>)> {
+        self.conn
+            .query_row(
+                "SELECT COALESCE(title,''), COALESCE(cwd,''), COALESCE(client_surface,'')
+                 FROM session_mapping WHERE agent=?1 AND session_id=?2",
+                rusqlite::params![agent.cli_arg(), session_id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+            )
+            .ok()
+            .map(|(t, c, s)| {
+                let opt = |v: String| if v.trim().is_empty() { None } else { Some(v) };
+                (opt(t), opt(c), opt(s))
+            })
+    }
 }

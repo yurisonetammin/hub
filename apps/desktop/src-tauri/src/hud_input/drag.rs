@@ -30,6 +30,9 @@ pub fn hud_drag_start(app: AppHandle, window: WebviewWindow) -> Result<(), Strin
     let shared = app
         .try_state::<AppSharedState>()
         .ok_or("HUD state unavailable")?;
+    if shared.manager.config().hud_mode == hud_core::HudMode::Notch {
+        return Ok(());
+    }
     let screen = crate::hud_screens::screen_for_label(&shared.manager, window.label())
         .ok_or("This HUD surface is not attached to a connected screen")?;
     let monitors = hud_platform_win::window::enumerate_monitors();
@@ -45,7 +48,7 @@ pub fn hud_drag_start(app: AppHandle, window: WebviewWindow) -> Result<(), Strin
         (f64::from(work.bottom - work.top) - crate::hud_screens::RAIL_H * scale - margin * 2.0)
             .max(100.0)
     } else {
-        (f64::from(work.right - work.left) - crate::hud_screens::RAIL_W * scale - margin * 2.0)
+        (f64::from(work.right - work.left) - crate::hud_screens::RAIL_HORIZONTAL_W * scale - margin * 2.0)
             .max(100.0)
     };
     let state = app.state::<HudInput>();
@@ -100,6 +103,12 @@ pub(super) fn step_drag(app: &AppHandle, state: &tauri::State<HudInput>, drag: &
         return;
     }
     // Follow live: rebuild the canvas at the dragged ratio and move it.
+    let mode = shared.manager.config().hud_mode;
+    if mode == hud_core::HudMode::Notch {
+        *lock(&state.drag) = None;
+        crate::hud_screens::position_all(app);
+        return;
+    }
     let screens = shared.manager.screens();
     let Some(mut screen) = screens
         .iter()
@@ -112,7 +121,7 @@ pub(super) fn step_drag(app: &AppHandle, state: &tauri::State<HudInput>, drag: &
     screen.rail_y_ratio = drag.current_ratio;
     let monitors = hud_platform_win::window::enumerate_monitors();
     if let Some(work) = crate::hud_screens::work_area_of(&monitors, &screen) {
-        let canvas = crate::hud_screens::canvas_for(work, &screen);
+        let canvas = crate::hud_screens::canvas_for(work, &screen, mode);
         let _ = window.set_position(tauri::PhysicalPosition::new(canvas.x, canvas.y));
     }
 }

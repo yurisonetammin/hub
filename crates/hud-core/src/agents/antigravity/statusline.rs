@@ -130,7 +130,7 @@ pub fn parse_report(report: &Value, now_ms: i64) -> Option<StatuslineAccount> {
         balance: None,
         balance_currency: None,
         note,
-        updated_at_ms: observed_at_ms,
+        updated_at_ms: observed_at_ms, reset_credits: None,
     };
 
     Some(StatuslineAccount {

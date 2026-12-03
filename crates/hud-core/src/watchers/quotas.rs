@@ -11,7 +11,9 @@ pub async fn refresh_account_quotas_now(
     extra_homes: Vec<PathBuf>,
 ) -> Vec<AccountQuotaView> {
     let _refresh = state.lock_account_refresh().await;
-    let ctx = Arc::new(build_scan_context(extra_homes));
+    let mut ctx_val = build_scan_context(extra_homes);
+    ctx_val.web_sessions = state.web_sessions();
+    let ctx = Arc::new(ctx_val);
     type PollFn = fn(&ScanContext) -> Vec<AccountQuotaView>;
     let pollers: [PollFn; 7] = [
         agents::codex::poll_accounts,
@@ -27,10 +29,6 @@ pub async fn refresh_account_quotas_now(
     for poller in pollers.into_iter().chain(agents::eco::ACCOUNT_POLLERS.iter().copied()) {
         let ctx_clone = Arc::clone(&ctx);
         handles.spawn_blocking(move || poller(&ctx_clone));
-    }
-    if let Some(cookie) = state.cursor_web_cookie() {
-        let now_ms = ctx.now_ms;
-        handles.spawn_blocking(move || vec![agents::cursor::account::poll_web_account(&cookie, now_ms)]);
     }
 
     let relay_context = Arc::clone(&ctx);
@@ -58,6 +56,18 @@ pub async fn refresh_account_quotas_now(
             .then_with(|| a.provider.cmp(&b.provider))
     });
     accounts.dedup_by(|a, b| a.id == b.id);
+
+    let ok_agents: std::collections::HashSet<_> = accounts
+        .iter()
+        .filter(|a| matches!(a.status, crate::agents::types::QuotaStatus::Ok | crate::agents::types::QuotaStatus::RateLimited))
+        .map(|a| a.agent)
+        .collect();
+    accounts.retain(|a| {
+        !(ok_agents.contains(&a.agent)
+            && a.status == crate::agents::types::QuotaStatus::AuthRequired
+            && a.windows.is_empty()
+            && a.balance.is_none())
+    });
 
     state.set_account_quotas(accounts, relays)
 }

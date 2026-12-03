@@ -1,13 +1,13 @@
 //! Official Codex account & quota reader: merges live `codex app-server`
 //! (`limits_rpc.rs`), `auth.json` JWT identity claims, and rollout `token_count`
 //! session limits across all discovered `CODEX_HOME` directories.
-pub use super::limits_rpc::find_codex_executable;
-use super::limits_rpc::query_app_server_home;
+pub use super::limits_rpc::{find_codex_executable, find_codex_executables, query_app_server_home};
 use super::providers::discover_codex_homes;
 use super::session_limits::{
     canonical_codex_account_id, parse_rate_limits_to_view, read_home_session_limits,
 };
-use crate::agents::types::{AccountQuotaView, QuotaStatus, ScanContext};
+use crate::agents::common::parse_rfc3339_ms;
+use crate::agents::types::{AccountQuotaView, QuotaStatus, ResetCreditItem, ResetCredits, ScanContext};
 use crate::protocol::AgentKind;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde_json::{json, Value};
@@ -22,12 +22,12 @@ pub fn poll_accounts(ctx: &ScanContext) -> Vec<AccountQuotaView> {
     if homes.is_empty() {
         return Vec::new();
     }
-    let codex_bin = find_codex_executable();
+    let codex_bins = find_codex_executables(ctx);
     let mut merged: Vec<AccountQuotaView> = Vec::new();
     let mut index_by_id: HashMap<String, usize> = HashMap::new();
 
     for home in &homes {
-        let home_views = poll_single_home(home, codex_bin.as_deref(), ctx.now_ms);
+        let home_views = poll_single_home(home, &codex_bins, ctx.now_ms);
         for view in home_views {
             merge_account_view(&mut merged, &mut index_by_id, view);
         }
@@ -35,20 +35,30 @@ pub fn poll_accounts(ctx: &ScanContext) -> Vec<AccountQuotaView> {
     merged
 }
 
-/// Polls a single `CODEX_HOME` directory: live `app-server` if available, plus
-/// rollout `token_count` session limits (standing in for Codex Desktop or when
-/// CLI is unsigned/unavailable).
+/// Polls a single `CODEX_HOME` directory: tries discovered `codex` binaries via
+/// live `app-server` until one succeeds, plus rollout `token_count` session limits.
 pub fn poll_single_home(
     codex_home: &Path,
-    codex_bin: Option<&Path>,
+    codex_bins: &[std::path::PathBuf],
     now_ms: i64,
 ) -> Vec<AccountQuotaView> {
     let session_views = read_home_session_limits(codex_home, now_ms);
-    let live = codex_bin.and_then(|exe| query_app_server_home(exe, codex_home, now_ms));
+    let mut live_fallback = None;
+    for exe in codex_bins {
+        if let Some(view) = query_app_server_home(exe, codex_home, now_ms) {
+            if !view.windows.is_empty() {
+                live_fallback = Some(view);
+                break;
+            }
+            if live_fallback.is_none() {
+                live_fallback = Some(view);
+            }
+        }
+    }
 
     let mut out = Vec::new();
     let mut seen = HashMap::new();
-    if let Some(live_view) = live {
+    if let Some(live_view) = live_fallback {
         // When the CLI has no ChatGPT plan (API key / custom provider / unsigned)
         // and Desktop sessions already recorded a valid account, let sessions lead.
         let keep_live = !live_view.windows.is_empty() || session_views.is_empty();
@@ -80,6 +90,9 @@ fn merge_account_view(
         }
         if existing.plan.is_none() {
             existing.plan = incoming.plan;
+        }
+        if existing.reset_credits.is_none() && incoming.reset_credits.is_some() {
+            existing.reset_credits = incoming.reset_credits;
         }
         if incoming.updated_at_ms > existing.updated_at_ms {
             existing.updated_at_ms = incoming.updated_at_ms;
@@ -206,7 +219,7 @@ pub fn interpret_app_server_result(
             balance: None,
             balance_currency: None,
             note: Some("Codex is not signed in. Run `codex login` with ChatGPT.".to_string()),
-            updated_at_ms: now_ms,
+            updated_at_ms: now_ms, reset_credits: None,
         });
     }
     let note = match account["type"].as_str() {
@@ -237,6 +250,55 @@ pub fn interpret_app_server_result(
         balance: None,
         balance_currency: None,
         note,
-        updated_at_ms: now_ms,
+        updated_at_ms: now_ms, reset_credits: None,
+    })
+}
+
+/// Parses Codex `rateLimitResetCredits` / `rate_limit_reset_credits` payload into
+/// a sorted `ResetCredits` view matching upstream `agenthub` semantics.
+pub(super) fn parse_reset_credits(limits: &Value) -> Option<ResetCredits> {
+    let raw = limits
+        .get("rateLimitResetCredits")
+        .or_else(|| limits.get("rate_limit_reset_credits"))
+        .filter(|v| v.is_object())?;
+    let available_count = raw
+        .get("availableCount")
+        .or_else(|| raw.get("available_count"))
+        .and_then(Value::as_u64)?;
+    let mut credits: Vec<ResetCreditItem> = raw
+        .get("credits")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let id = item.get("id")?.as_str()?.trim().to_owned();
+                    if id.is_empty() {
+                        return None;
+                    }
+                    let raw_exp = item.get("expiresAt").or_else(|| item.get("expires_at"));
+                    let expires_at_ms = raw_exp.and_then(|v| {
+                        if let Some(n) = v.as_f64().filter(|n| n.is_finite() && *n > 0.0) {
+                            Some(if n >= 1e12 { n as i64 } else { (n * 1000.0) as i64 })
+                        } else {
+                            v.as_str().and_then(parse_rfc3339_ms)
+                        }
+                    });
+                    Some(ResetCreditItem { id, expires_at_ms })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    credits.sort_by(|a, b| {
+        a.expires_at_ms
+            .unwrap_or(i64::MAX)
+            .cmp(&b.expires_at_ms.unwrap_or(i64::MAX))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    let earliest_expires_at_ms = credits.iter().filter_map(|c| c.expires_at_ms).min();
+    Some(ResetCredits {
+        available_count,
+        earliest_expires_at_ms,
+        credits,
     })
 }

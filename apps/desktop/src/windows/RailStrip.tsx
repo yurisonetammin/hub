@@ -1,3 +1,4 @@
+import { useMemo, type ReactNode } from "react";
 import {
   ArrowLeftRight,
   BellOff,
@@ -7,18 +8,24 @@ import {
   ChevronUp,
   GripHorizontal,
   GripVertical,
+  PanelTop,
 } from "lucide-react";
 import { api } from "../api";
 import { ClipboardOffer } from "../components/ClipboardOffer";
+import {
+  AgentUsageMark,
+  collectRestingAgents,
+} from "../components/usage-meter";
+import { HUDGlow, type PulseOrigin } from "../glow";
 import { useI18n } from "../i18n";
-import type { AgentKind, HudSnapshot } from "../types";
+import type { AgentKind, HudSnapshot, SessionStatus } from "../types";
 import type { ScreenHudView } from "../screenTypes";
-import { AgentIcon, STATUS_META, getAgentMeta } from "../components/AgentBadge";
 import { nextDockSide } from "../screenLayout";
 
 interface Props {
   snapshot: HudSnapshot;
   screen: ScreenHudView | undefined;
+  light: boolean;
   glowColor: string;
   pulseCls: string;
   quotaColor: string;
@@ -26,38 +33,75 @@ interface Props {
   quotaTitle: string;
   surfaceBg: string;
   borderColor: string;
+  glowActive?: boolean;
+  pulseSeq?: number;
+  pulseOrigin?: PulseOrigin;
+  pulseColor?: string;
+  hudHovered?: boolean;
+  focusAgent?: AgentKind | null;
+  onSelectAgent?: (agent: AgentKind) => void;
+  onHoverAgent?: (agent: AgentKind | null) => void;
+  renderBot?: (props: {
+    agent: AgentKind;
+    status: SessionStatus;
+    size: number;
+    activity?: string;
+    hasActiveTools?: boolean;
+  }) => ReactNode;
 }
 
 /**
- * The rail strip itself, on a vertical edge as a capsule column or on a
- * horizontal edge as a row. Both orientations share the same controls: drag
- * grip (native drag — the window follows the held button), expand, capsules,
- * quota meter, and the dock-side cycle.
+ * Simple mode resting HUD bar (horizontal or vertical pill) matching Agent HUD 0.7.1:
+ * renders all visible agents with `AgentUsageMark` (rings/segments/bars/numbers),
+ * configurable `mark_size` & `logo_spacing`, optional `separates_agents` focus,
+ * WebGPU edge glow, arrival pulse, drag handle, and edge docking.
  */
 export function RailStrip({
   snapshot,
   screen,
+  light,
   glowColor,
-  pulseCls,
   quotaColor,
-  quotaPct,
   quotaTitle,
   surfaceBg,
   borderColor,
+  glowActive = false,
+  pulseSeq = 0,
+  pulseOrigin = "right",
+  pulseColor,
+  hudHovered = false,
+  focusAgent = null,
+  onSelectAgent,
+  onHoverAgent,
+  renderBot,
 }: Props) {
   const { t } = useI18n();
-  const side = screen?.dock_side ?? snapshot.config.dock_side;
+  const cfg = snapshot.config;
+  const side = screen?.dock_side ?? cfg.dock_side;
   const horizontal = side === "top" || side === "bottom";
+  const glowStyle = cfg.glow_style ?? "blur";
+  const glowEffect = cfg.glow_effect ?? "breathe";
+  const reducedMotion = cfg.motion_level === "reduced";
+  const livingBots = cfg.living_bots ?? true;
+  const usageStyle = cfg.usage_style ?? "segments";
+  const ringWidth = cfg.ring_width ?? 1.5;
+  const separates = Boolean(cfg.separates_agents);
 
-  const agentFilter = screen?.agent_filter ?? [];
-  const eligible = (kind: AgentKind) =>
-    agentFilter.length === 0 || agentFilter.includes(kind);
-  const activeItems = snapshot.sessions
-    .filter((s) => eligible(s.agent))
-    .slice(0, 4);
-  const standbyAgents: AgentKind[] = ["codex", "antigravity", "workbuddy"].filter(
-    (agent) => eligible(agent as AgentKind)
-  ) as AgentKind[];
+  const agents = useMemo(
+    () =>
+      collectRestingAgents(snapshot, {
+        agentFilter: screen?.agent_filter ?? [],
+        light,
+      }),
+    [snapshot, screen?.agent_filter, light],
+  );
+
+  // Clamp mark size cleanly to the resting bar's cross-axis so marks never clip.
+  const rawSize = cfg.mark_size ?? 22;
+  const markSize = horizontal
+    ? Math.max(18, Math.min(34, rawSize))
+    : Math.max(18, Math.min(32, rawSize));
+  const markGap = Math.max(2, Math.min(20, cfg.logo_spacing ?? 10));
 
   const edgeRoundClass = horizontal
     ? side === "top"
@@ -68,18 +112,10 @@ export function RailStrip({
       : "rounded-r-2xl rounded-l-none border-l-0";
 
   const handleDragStart = (e: React.PointerEvent) => {
-    // The native poller carries the drag from here and commits on release.
     e.preventDefault();
     void api.dragRailStart().catch(() => {});
   };
 
-  const orientationCls = horizontal ? "flex-row" : "flex-col";
-  const gripIcon = horizontal ? (
-    <GripHorizontal className="h-3.5 w-3.5" />
-  ) : (
-    <GripVertical className="h-3.5 w-3.5 rotate-90" />
-  );
-  const gripCls = horizontal ? "h-8 w-5 cursor-ew-resize" : "h-5 w-8 cursor-ns-resize";
   const ExpandIcon = horizontal
     ? side === "top"
       ? ChevronDown
@@ -88,147 +124,156 @@ export function RailStrip({
       ? ChevronLeft
       : ChevronRight;
 
+  const mutedInk = light ? "#6e6e73" : "#98989d";
+  const pillFill =
+    cfg.theme === "obsidian"
+      ? light
+        ? `rgba(245, 245, 247, ${Math.max(0.76, Math.min(0.98, cfg.surface_opacity))})`
+        : `rgba(11, 11, 12, ${Math.max(0.76, Math.min(0.98, cfg.surface_opacity))})`
+      : surfaceBg;
+  const pillOutline =
+    cfg.theme === "obsidian"
+      ? light
+        ? "rgba(0, 0, 0, 0.10)"
+        : "rgba(255, 255, 255, 0.14)"
+      : borderColor;
+
   return (
     <div
       data-hud-region
-      className={`relative flex ${orientationCls} items-center justify-between border py-2.5 px-2.5 shadow-2xl backdrop-blur-xl transition-all duration-200 ${edgeRoundClass}`}
+      className={`relative flex ${horizontal ? "flex-row" : "flex-col"} h-full w-full items-center justify-between border py-1.5 px-1.5 shadow-2xl backdrop-blur-2xl transition-all duration-200 ${edgeRoundClass}`}
       style={{
-        backgroundColor: surfaceBg,
-        borderColor,
+        backgroundColor: pillFill,
+        borderColor: pillOutline,
       }}
+      title={quotaTitle}
     >
-      {/* Status / quota glow edge strip */}
-      <div
-        className={`absolute rounded-full transition-colors duration-300 ${pulseCls} ${
-          horizontal
-            ? side === "top"
-              ? "top-0 left-3 right-3 h-[3px]"
-              : "bottom-0 left-3 right-3 h-[3px]"
-            : side === "right"
-              ? "right-0 top-3 bottom-3 w-[3px]"
-              : "left-0 top-3 bottom-3 w-[3px]"
-        }`}
-        style={{
-          backgroundColor: glowColor,
-          boxShadow: `0 0 12px ${glowColor}`,
-        }}
-      />
+      {/* WebGPU / Canvas2D Edge Glow + Directional Arrival Pulse */}
+      <div className="pointer-events-none absolute inset-0 z-0">
+        <HUDGlow
+          style={glowStyle}
+          effect={glowEffect}
+          color={glowColor}
+          secondaryColor={quotaColor}
+          active={glowActive}
+          reducedMotion={reducedMotion}
+          pulseSeq={pulseSeq}
+          pulseOrigin={pulseOrigin}
+          pulseColor={pulseColor}
+          edge={side}
+          radius={16}
+        />
+      </div>
 
-      {/* Drag handle + Expand trigger */}
-      <div className="flex flex-col items-center gap-1">
+      {/* Drag grip + expand chevron */}
+      <div
+        className={`relative z-10 flex shrink-0 ${horizontal ? "flex-row" : "flex-col"} items-center gap-0.5`}
+      >
         <button
           type="button"
           onPointerDown={handleDragStart}
-          className={`flex items-center justify-center rounded-md text-slate-500 hover:bg-slate-800/80 hover:text-slate-300 ${gripCls}`}
+          className={`flex items-center justify-center rounded-md transition hover:opacity-100 ${
+            horizontal ? "h-6 w-4 cursor-ew-resize" : "h-4 w-6 cursor-ns-resize"
+          }`}
+          style={{ color: mutedInk, opacity: 0.72 }}
           title={t("rail.drag_hint")}
         >
-          {gripIcon}
+          {horizontal ? (
+            <GripHorizontal className="h-3 w-3" />
+          ) : (
+            <GripVertical className="h-3 w-3 rotate-90" />
+          )}
         </button>
 
         <button
           type="button"
           onClick={() => void api.setDrawerVisible(true)}
-          className="flex h-7 w-8 items-center justify-center rounded-lg bg-slate-900/90 border border-slate-700/70 text-slate-200 hover:bg-slate-800 transition cursor-pointer"
-          title={`${t("rail.expand")} (${snapshot.config.hotkey_toggle_drawer})`}
+          className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-md transition hover:opacity-100"
+          style={{ color: mutedInk, opacity: 0.85 }}
+          title={`${t("rail.expand")} (${cfg.hotkey_toggle_drawer})`}
         >
-          <ExpandIcon data-hud-accent className="h-4 w-4" />
+          <ExpandIcon data-hud-accent className="h-3.5 w-3.5" />
         </button>
       </div>
 
-      {/* Agent Capsules */}
-      <div className={`flex items-center gap-2 my-1 ${horizontal ? "flex-row" : "flex-col"}`}>
-        {activeItems.length > 0
-          ? activeItems.map((sess) => {
-              const aMeta = getAgentMeta(sess.agent);
-              const sMeta = STATUS_META[sess.status];
-              const sessHighRisk = snapshot.approvals.some(
-                (a) => a.session_id === sess.id && a.risk_level === "high"
-              );
-              const detailParts = [
-                aMeta.label,
-                sess.client_surface,
-                sess.model,
-                `${sess.title} (${t(`status.${sess.status}`)})`,
-              ].filter(Boolean);
-              return (
-                <button
-                  key={sess.id}
-                  data-hud-session={sess.id}
-                  type="button"
-                  onClick={() => void api.setDrawerVisible(true)}
-                  className={`relative flex h-9 w-9 items-center justify-center rounded-xl ring-1 transition hover:scale-105 cursor-pointer ${aMeta.badgeBg} ${aMeta.badgeText} ${aMeta.ring}`}
-                  title={detailParts.join(" · ")}
-                >
-                  <AgentIcon agent={sess.agent} size={17} />
-                  <span
-                    className={`absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-slate-950 ${
-                      sessHighRisk || sess.rate_limited
-                        ? "bg-rose-500 hud-glow-pulse"
-                        : sMeta.dotClass
-                    }`}
-                  />
-                  {sess.pending_approval_count > 0 && (
-                    <span
-                      className={`absolute -bottom-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9.5px] font-bold ${
-                        sessHighRisk
-                          ? "bg-rose-500 text-white"
-                          : "bg-amber-400 text-slate-950"
-                      }`}
-                    >
-                      {sess.pending_approval_count}
-                    </span>
-                  )}
-                </button>
-              );
-            })
-          : standbyAgents.map((agent) => {
-              const aMeta = getAgentMeta(agent);
-              return (
-                <button
-                  key={agent}
-                  type="button"
-                  onClick={() => void api.setDrawerVisible(true)}
-                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-800 bg-slate-900/70 text-slate-400 hover:border-slate-700 hover:text-slate-200 transition cursor-pointer"
-                  title={`${aMeta.label} · ${t("rail.idle_label")}`}
-                >
-                  <AgentIcon agent={agent} size={16} />
-                </button>
-              );
-            })}
+      {/* All visible Agent Usage Marks */}
+      <div
+        className={`relative z-10 flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden ${
+          horizontal ? "flex-row px-1" : "flex-col py-1"
+        }`}
+        style={{ gap: Math.min(markGap, horizontal ? 12 : 8) }}
+      >
+        {agents.slice(0, horizontal ? 20 : 10).map((item) => (
+          <AgentUsageMark
+            key={item.agent}
+            agent={item.agent}
+            label={item.label}
+            items={item.items}
+            primaryLabel={item.primaryLabel}
+            level={item.level}
+            status={item.status}
+            waitingCount={item.waiting}
+            hasHighRisk={item.hasHighRisk}
+            usageStyle={usageStyle}
+            markSize={markSize}
+            ringWidth={ringWidth}
+            greyNumbers={Boolean(cfg.grey_numbers)}
+            greyNumberOpacity={cfg.grey_number_opacity ?? 0.65}
+            light={light}
+            livingBots={livingBots}
+            showBot={livingBots && (hudHovered || item.isWorking)}
+            reducedMotion={reducedMotion}
+            showNumber={horizontal || usageStyle === "numbers"}
+            activity={item.activity}
+            hasActiveTools={item.activeTools}
+            focused={separates && focusAgent === item.agent}
+            title={`${item.label} · ${item.primaryLabel}${item.activity ? ` · ${item.activity}` : ""}`}
+            onClick={() => {
+              if (separates && onSelectAgent) {
+                onSelectAgent(item.agent);
+              }
+              void api.setDrawerVisible(true);
+            }}
+            onHover={(hovered) => {
+              if (separates && onHoverAgent) {
+                onHoverAgent(hovered);
+              }
+            }}
+            renderBot={renderBot}
+          />
+        ))}
       </div>
 
-      {/* Quick actions + Quota Glow Bar */}
-      <div className="flex flex-col items-center gap-1.5">
-        {snapshot.config.clipboard_watch && <ClipboardOffer />}
-        {snapshot.config.dnd && (
+      {/* Minimal utility actions */}
+      <div
+        className={`relative z-10 flex shrink-0 ${horizontal ? "flex-row" : "flex-col"} items-center gap-0.5`}
+      >
+        {cfg.clipboard_watch && <ClipboardOffer />}
+        {cfg.dnd && (
           <span
-            className="flex h-6 w-6 items-center justify-center rounded-md bg-amber-500/15 text-amber-300"
+            className="flex h-5 w-5 items-center justify-center rounded-md bg-amber-500/15 text-amber-400"
             title={t("rail.dnd_label")}
           >
-            <BellOff className="h-3.5 w-3.5" />
+            <BellOff className="h-3 w-3" />
           </span>
         )}
-        <div
-          data-hud-widget="quota"
-          className={`${horizontal ? "w-1.5 h-8" : "w-8 h-1.5"} rounded-full bg-slate-800 overflow-hidden`}
-          title={quotaTitle}
+        <button
+          type="button"
+          onClick={() => void api.setHudMode("notch")}
+          className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-md transition hover:opacity-100"
+          style={{ color: mutedInk, opacity: 0.78 }}
+          title={t("rail.switch_notch")}
         >
-          <div
-            className={`${horizontal ? "w-full" : "h-full"} rounded-full transition-all duration-300`}
-            style={{
-              height: horizontal ? `${quotaPct}%` : undefined,
-              width: horizontal ? undefined : `${quotaPct}%`,
-              backgroundColor: quotaColor,
-            }}
-          />
-        </div>
+          <PanelTop className="h-3 w-3" />
+        </button>
         <button
           type="button"
           onClick={() => void api.setDockSide(nextDockSide(side))}
-          className="flex h-7 w-8 items-center justify-center rounded-lg border border-slate-800 bg-slate-900/80 text-slate-400 hover:border-slate-700 hover:text-slate-200 transition cursor-pointer"
+          className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-md transition hover:opacity-100"
+          style={{ color: mutedInk, opacity: 0.78 }}
           title={t("rail.switch_dock")}
         >
-          <ArrowLeftRight className="h-3.5 w-3.5" />
+          <ArrowLeftRight className="h-3 w-3" />
         </button>
       </div>
     </div>

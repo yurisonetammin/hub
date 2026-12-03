@@ -98,17 +98,7 @@ pub fn tool_name(call: &Value) -> Option<&str> {
 
 /// Extracts a short single-line title from a user prompt.
 pub fn derive_prompt_title(prompt: &str) -> Option<String> {
-    let first_line = prompt
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())?;
-    let mut chars = first_line.chars();
-    let short: String = chars.by_ref().take(72).collect();
-    if chars.next().is_some() {
-        Some(format!("{short}…"))
-    } else {
-        Some(short)
-    }
+    crate::agents::title_clean::sanitize_title(prompt, 72)
 }
 
 /// Extracts the last meaningful paragraph from assistant content for activity display.

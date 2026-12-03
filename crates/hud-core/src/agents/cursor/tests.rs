@@ -1,5 +1,8 @@
-use super::account::{build_account_quota, read_sign_in_from_conn, CursorSignIn, SignInError};
-use super::periods::{parse_current_period, parse_summary_period};
+use super::account::{
+    build_account_quota, read_sign_in_from_conn, read_sign_in_with_unsealer, CursorSignIn,
+    SignInError,
+};
+use super::periods::{parse_current_period, parse_summary_period, BillingPeriod};
 use super::sessions::{read_sessions_from_conn, scan_state_db, scan_turn_logs_dir};
 use crate::agents::types::{QuotaStatus, TrackerState, UsageMark};
 use crate::protocol::{AgentKind, SessionStatus};
@@ -269,4 +272,50 @@ fn cursor_sign_in_and_billing_periods_build_quota_view() {
     let cents_period = parse_current_period(&cents_reply).unwrap();
     assert_eq!(cents_period.included_pct, Some(25.0));
     assert_eq!(cents_period.third_party_pct, Some(25.0));
+}
+
+#[test]
+fn cursor_sealed_token_unseals_and_recognizes_merged_plans() {
+    use base64::engine::general_purpose::STANDARD;
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch("CREATE TABLE ItemTable(key TEXT PRIMARY KEY, value TEXT)")
+        .unwrap();
+
+    let valid_jwt = make_jwt("auth0|user_sealed", (NOW / 1000) + 3600);
+    let sealed_val = format!("cursor-safe-storage:v1:{}", STANDARD.encode(b"dpapi-blob"));
+    conn.execute(
+        "INSERT INTO ItemTable VALUES('cursorAuth/accessToken', ?1)",
+        [&sealed_val],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO ItemTable VALUES('cursorAuth/cachedEmail', 'pro@cursor.sh')",
+        [],
+    )
+    .unwrap();
+
+    let unsealed = read_sign_in_with_unsealer(&conn, NOW, |bytes| {
+        assert_eq!(bytes, b"dpapi-blob");
+        Ok(valid_jwt.clone())
+    })
+    .unwrap();
+    assert_eq!(unsealed.user, "user_sealed");
+    assert_eq!(unsealed.email.as_deref(), Some("pro@cursor.sh"));
+
+    let err = read_sign_in_with_unsealer(&conn, NOW, |_| Err("denied".into()));
+    assert_eq!(err, Err(SignInError::EncryptedToken));
+
+    for (raw_plan, expected) in [
+        ("premium", "Premium"),
+        ("plus", "Plus"),
+        ("unified_ultra", "Ultra"),
+    ] {
+        let view = build_account_quota(
+            &unsealed,
+            &json!({ "membershipType": raw_plan }),
+            &BillingPeriod { included_pct: Some(12.0), ..Default::default() },
+            NOW,
+        );
+        assert_eq!(view.plan.as_deref(), Some(expected));
+    }
 }

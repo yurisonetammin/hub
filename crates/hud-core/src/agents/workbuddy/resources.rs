@@ -110,7 +110,7 @@ pub fn parse_codebuddy_resources(
         balance,
         balance_currency: Some("credits".to_owned()),
         note,
-        updated_at_ms: now.timestamp_millis(),
+        updated_at_ms: now.timestamp_millis(), reset_credits: None,
     })
 }
 
@@ -165,7 +165,7 @@ pub fn parse_enterprise_usage(
         balance,
         balance_currency: Some("credits".to_owned()),
         note: None,
-        updated_at_ms: now.timestamp_millis(),
+        updated_at_ms: now.timestamp_millis(), reset_credits: None,
     })
 }
 

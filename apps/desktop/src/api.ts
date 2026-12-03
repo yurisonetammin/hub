@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { HudPointerEvent, InteractiveRegion } from "./screenTypes";
 import type {
   AgentKind,
+  AppearanceMode,
   ApprovalDecision,
   CustomPrice,
   HeatmapResponse,
@@ -14,9 +15,12 @@ import type {
   StatisticsResponse,
   DockSide,
   E2eHookTestResult,
+  GlowEffect,
   GlowMode,
+  GlowStyle,
   HealthDiagnostics,
   HookConfigStatus,
+  HudMode,
   HudNotificationEvent,
   HudSnapshot,
   LanguagePref,
@@ -26,6 +30,7 @@ import type {
   RelaySettings,
   SessionStatus,
   ThemePreset,
+  VisualConfigPatch,
 } from "./types";
 
 export const api = {
@@ -43,8 +48,15 @@ export const api = {
     invoke<boolean>("resolve_approval", { approvalId, decision }),
   dismissReplyPreview: (sessionId: string, replyId: string) =>
     invoke<boolean>("dismiss_reply_preview", { sessionId, replyId }),
-  jumpToSession: (sessionId: string) =>
-    invoke<string>("jump_to_session_cmd", { sessionId }),
+  jumpToSession: (
+    sessionId: string,
+    opts?: { agent?: AgentKind; cwd?: string | null },
+  ) =>
+    invoke<string>("jump_to_session_cmd", {
+      sessionId,
+      agent: opts?.agent ?? null,
+      cwd: opts?.cwd ?? null,
+    }),
   setDockSide: (side: DockSide) => invoke<HudSnapshot>("set_dock_side", { side }),
   listMonitors: () => invoke<MonitorInfoView[]>("list_monitors"),
   setMonitorIndex: (index: number) =>
@@ -99,6 +111,11 @@ export const api = {
     glow_danger_pct?: number;
     rail_auto_hide?: boolean;
     rail_snap_mode?: RailSnapMode;
+    hud_mode?: HudMode;
+    appearance?: AppearanceMode;
+    glow_style?: GlowStyle;
+    glow_effect?: GlowEffect;
+    living_bots?: boolean;
   }) =>
     invoke<HudSnapshot>("update_appearance", {
       theme: settings.theme,
@@ -109,7 +126,29 @@ export const api = {
       glowDangerPct: settings.glow_danger_pct,
       railAutoHide: settings.rail_auto_hide,
       railSnapMode: settings.rail_snap_mode,
+      hudMode: settings.hud_mode,
+      appearance: settings.appearance,
+      glowStyle: settings.glow_style,
+      glowEffect: settings.glow_effect,
+      livingBots: settings.living_bots,
     }),
+  updateVisualConfig: (patch: VisualConfigPatch) =>
+    invoke<HudSnapshot>("update_hud_visual_config", { patch }),
+  setHudMode: (mode: HudMode) =>
+    invoke<HudSnapshot>("set_hud_mode", { mode }),
+  setAppearance: (appearance: AppearanceMode) =>
+    invoke<HudSnapshot>("set_appearance", { appearance }),
+  setGlowVisuals: (settings: { glow_style?: GlowStyle; glow_effect?: GlowEffect }) =>
+    invoke<HudSnapshot>("set_glow_visuals", {
+      style: settings.glow_style ?? null,
+      effect: settings.glow_effect ?? null,
+    }),
+  setLivingBots: (enabled: boolean) =>
+    invoke<HudSnapshot>("set_living_bots", { enabled }),
+  openSettingsWindow: (section?: string) =>
+    invoke<void>("open_settings_window", { section: section ?? null }),
+  openStatisticsWindow: (tab?: string) =>
+    invoke<void>("open_statistics_window", { tab: tab ?? null }),
   updateHotkeys: (settings: {
     hotkeys_enabled?: boolean;
     hotkey_toggle_drawer?: string;
@@ -193,4 +232,8 @@ export const api = {
   /** Native pointer sample from the click-through poller, for this window. */
   subscribePointer: (cb: (pointer: HudPointerEvent) => void) =>
     listen<HudPointerEvent>("hud://pointer", (event) => cb(event.payload)),
+  subscribeSettingsSection: (cb: (section: string) => void) =>
+    listen<string>("hud://settings-section", (event) => cb(event.payload)),
+  subscribeStatisticsTab: (cb: (tab: string) => void) =>
+    listen<string>("hud://statistics-tab", (event) => cb(event.payload)),
 };

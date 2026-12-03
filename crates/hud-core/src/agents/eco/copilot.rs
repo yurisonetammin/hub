@@ -65,6 +65,7 @@ pub fn parse_copilot_events(
     let session_id = format!("copilot:{raw_session_id}");
     let prev = tracker.session_meta.get(&session_id).cloned().unwrap_or_default();
     let mut cwd = prev.cwd;
+    let mut title = prev.title;
     let mut model = prev.model;
     let mut status = SessionStatus::Running;
     let mut activity = "GitHub Copilot 会话活动中".to_string();
@@ -86,6 +87,10 @@ pub fn parse_copilot_events(
         }
         match kind {
             "user.message" | "assistant.turn_start" => {
+                if kind == "user.message" && title.is_none() {
+                    title = d["content"].as_str().or_else(|| d["text"].as_str()).or_else(|| d["message"].as_str())
+                        .and_then(|s| crate::agents::title_clean::sanitize_title(s, 80));
+                }
                 status = SessionStatus::Running;
                 activity = "GitHub Copilot 正在生成响应".to_string();
             }
@@ -148,9 +153,11 @@ pub fn parse_copilot_events(
     if latest_ms > 0 {
         let meta = tracker.session_meta.entry(session_id.clone()).or_default();
         meta.cwd = cwd.clone();
+        meta.title = title.clone();
         meta.model = model.clone();
         let mut delta = SessionDelta::new(AgentKind::Copilot, session_id, status, activity, latest_ms);
         delta.cwd = cwd;
+        delta.title_hint = title;
         delta.model = model;
         delta.client_surface = Some("CLI".to_string());
         out.sessions.push(delta);
@@ -240,7 +247,7 @@ pub fn parse_copilot_quota(
         balance: None,
         balance_currency: None,
         note: None,
-        updated_at_ms: now_ms,
+        updated_at_ms: now_ms, reset_credits: None,
     })
 }
 
@@ -257,6 +264,9 @@ fn discover_github_tokens(ctx: &ScanContext) -> Vec<String> {
         if let Ok(v) = std::env::var(var) {
             push(&v);
         }
+    }
+    if let Some(cred) = crate::agents::crypto::read_generic_credential("gh:github.com:") {
+        push(&cred);
     }
     let mut files: Vec<PathBuf> = Vec::new();
     if let Some(local) = &ctx.local_appdata {

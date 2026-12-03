@@ -1,5 +1,5 @@
 use crate::agents::registry;
-pub use crate::agents::types::{AccountQuotaView, QuotaStatus, QuotaWindow};
+pub use crate::agents::types::{AccountQuotaView, QuotaStatus, QuotaWindow, ResetCreditItem, ResetCredits};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::str::FromStr;
@@ -119,41 +119,8 @@ impl DockSide {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum ThemePreset {
-    #[default]
-    Obsidian,
-    Cyber,
-    Slate,
-    Warm,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum MotionLevel {
-    #[default]
-    Full,
-    Subtle,
-    Reduced,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum GlowMode {
-    #[default]
-    Hybrid,
-    Status,
-    Quota,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum RailSnapMode {
-    #[default]
-    Free,
-    Thirds,
-}
+mod visuals;
+pub use visuals::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -208,162 +175,12 @@ pub enum NotifyKind {
     QuotaEarlyReset,
 }
 
+mod config;
 mod ipc;
 mod screens;
+pub use config::HudConfig;
 pub use ipc::{IpcRequest, IpcResponse};
 pub use screens::{hud_screen_window_label, MonitorInfoView, ScreenHudView, ScreenLayoutOverride};
-
-fn default_true() -> bool { true }
-fn default_rail_y_ratio() -> f64 { 0.42 }
-fn default_screen_id() -> Option<String> { None }
-fn default_timeout_secs() -> u64 { DEFAULT_APPROVAL_TIMEOUT_SECS }
-fn default_daily_budget_usd() -> f64 { 10.0 }
-fn default_wsl_bridge_port() -> u16 { DEFAULT_WSL_BRIDGE_PORT }
-fn default_surface_opacity() -> f64 { 0.92 }
-fn default_glow_warn_pct() -> u8 { 70 }
-fn default_glow_danger_pct() -> u8 { 90 }
-fn default_hotkey_toggle_drawer() -> String { "Alt+Shift+H".to_string() }
-fn default_hotkey_approve_top() -> String { "Alt+Shift+Y".to_string() }
-fn default_hotkey_deny_top() -> String { "Alt+Shift+N".to_string() }
-fn default_hotkey_toggle_dock() -> String { "Alt+Shift+S".to_string() }
-fn default_language() -> String { "system".to_string() }
-fn default_fx_cny_per_usd() -> f64 { 7.2 }
-fn default_ledger_retention_days() -> u32 { 365 }
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct HudConfig {
-    #[serde(default)]
-    pub dock_side: DockSide,
-    #[serde(default = "default_rail_y_ratio")]
-    pub rail_y_ratio: f64,
-    #[serde(default)]
-    pub dnd: bool,
-    #[serde(default = "default_timeout_secs")]
-    pub approval_timeout_secs: u64,
-    #[serde(default)]
-    pub drawer_pinned: bool,
-    #[serde(default = "default_true")]
-    pub sound_enabled: bool,
-    #[serde(default = "default_true")]
-    pub toast_enabled: bool,
-    #[serde(default)]
-    pub auto_approve_safe: bool,
-    #[serde(default)]
-    pub global_allow_tools: Vec<String>,
-    #[serde(default)]
-    pub monitor_index: usize,
-    /// Persistent display identity (`windows-display:<device path>`); preferred
-    /// over the session-only `monitor_index` when the display is connected.
-    #[serde(default = "default_screen_id")]
-    pub screen_id: Option<String>,
-    /// Show the rail on every connected display, not only the target one.
-    #[serde(default)]
-    pub hud_on_all_screens: bool,
-    /// Per-screen layout overrides keyed by `MonitorInfoView.screen_id`.
-    #[serde(default)]
-    pub screen_overrides: std::collections::BTreeMap<String, ScreenLayoutOverride>,
-    #[serde(default = "default_true")]
-    pub hide_on_fullscreen: bool,
-    #[serde(default = "default_daily_budget_usd")]
-    pub daily_budget_usd: f64,
-    #[serde(default = "default_true")]
-    pub wsl_bridge_enabled: bool,
-    #[serde(default = "default_wsl_bridge_port")]
-    pub wsl_bridge_port: u16,
-    #[serde(default)]
-    pub wsl_scan_enabled: bool,
-    #[serde(default)]
-    pub theme: ThemePreset,
-    #[serde(default = "default_surface_opacity")]
-    pub surface_opacity: f64,
-    #[serde(default)]
-    pub motion_level: MotionLevel,
-    #[serde(default)]
-    pub glow_mode: GlowMode,
-    #[serde(default = "default_glow_warn_pct")]
-    pub glow_warn_pct: u8,
-    #[serde(default = "default_glow_danger_pct")]
-    pub glow_danger_pct: u8,
-    #[serde(default)]
-    pub rail_auto_hide: bool,
-    #[serde(default)]
-    pub rail_snap_mode: RailSnapMode,
-    #[serde(default = "default_true")]
-    pub hotkeys_enabled: bool,
-    #[serde(default = "default_hotkey_toggle_drawer")]
-    pub hotkey_toggle_drawer: String,
-    #[serde(default = "default_hotkey_approve_top")]
-    pub hotkey_approve_top: String,
-    #[serde(default = "default_hotkey_deny_top")]
-    pub hotkey_deny_top: String,
-    #[serde(default = "default_hotkey_toggle_dock")]
-    pub hotkey_toggle_dock: String,
-    #[serde(default)]
-    pub clipboard_watch: bool,
-    #[serde(default = "default_language")]
-    pub language: String,
-    #[serde(default)]
-    pub relay_settings: std::collections::BTreeMap<String, crate::agents::eco::plans_relays::RelaySettings>,
-    #[serde(default)]
-    pub price_region: PriceRegion,
-    #[serde(default = "default_fx_cny_per_usd")]
-    pub fx_cny_per_usd: f64,
-    /// Custom unit prices keyed by `model` (or `model#provider`), per 1M tokens.
-    #[serde(default)]
-    pub custom_prices: std::collections::BTreeMap<String, CustomPrice>,
-    /// Per-provider price multipliers for relayed traffic (0 < x <= 100).
-    #[serde(default)]
-    pub relay_multipliers: std::collections::BTreeMap<String, f64>,
-    /// Ledger retention window in days (usage events are pruned beyond it).
-    #[serde(default = "default_ledger_retention_days")]
-    pub ledger_retention_days: u32,
-}
-
-impl Default for HudConfig {
-    fn default() -> Self {
-        Self {
-            dock_side: DockSide::Right,
-            rail_y_ratio: 0.42,
-            dnd: false,
-            approval_timeout_secs: DEFAULT_APPROVAL_TIMEOUT_SECS,
-            drawer_pinned: false,
-            sound_enabled: true,
-            toast_enabled: true,
-            auto_approve_safe: false,
-            global_allow_tools: Vec::new(),
-            monitor_index: 0,
-            screen_id: default_screen_id(),
-            hud_on_all_screens: false,
-            screen_overrides: Default::default(),
-            hide_on_fullscreen: true,
-            daily_budget_usd: 10.0,
-            wsl_bridge_enabled: true,
-            wsl_bridge_port: DEFAULT_WSL_BRIDGE_PORT,
-            wsl_scan_enabled: false,
-            theme: ThemePreset::Obsidian,
-            surface_opacity: 0.92,
-            motion_level: MotionLevel::Full,
-            glow_mode: GlowMode::Hybrid,
-            glow_warn_pct: 70,
-            glow_danger_pct: 90,
-            rail_auto_hide: false,
-            rail_snap_mode: RailSnapMode::Free,
-            hotkeys_enabled: true,
-            hotkey_toggle_drawer: default_hotkey_toggle_drawer(),
-            hotkey_approve_top: default_hotkey_approve_top(),
-            hotkey_deny_top: default_hotkey_deny_top(),
-            hotkey_toggle_dock: default_hotkey_toggle_dock(),
-            clipboard_watch: false,
-            language: default_language(),
-            relay_settings: Default::default(),
-            price_region: PriceRegion::International,
-            fx_cny_per_usd: default_fx_cny_per_usd(),
-            custom_prices: Default::default(),
-            relay_multipliers: Default::default(),
-            ledger_retention_days: default_ledger_retention_days(),
-        }
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionView {

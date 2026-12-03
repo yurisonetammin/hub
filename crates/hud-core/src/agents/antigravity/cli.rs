@@ -95,7 +95,7 @@ pub fn parse_cli_usage(scope: &str, body: &Value, now_ms: i64) -> Result<Account
         balance: None,
         balance_currency: None,
         note,
-        updated_at_ms: now_ms,
+        updated_at_ms: now_ms, reset_credits: None,
     })
 }
 

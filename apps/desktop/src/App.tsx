@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { api } from "./api";
 import { agentTools } from "./agentToolsApi";
+import { useAppearance } from "./appearance";
 import { FlightLayer } from "./components/FlightLayer";
 import { HudDesignFrame, useHudDesign } from "./components/HudDesign";
 import { I18nProvider } from "./i18n";
@@ -8,6 +9,9 @@ import type { SessionView } from "./types";
 import type { HudSnapshotEx } from "./screenTypes";
 import { DrawerView } from "./windows/DrawerView";
 import { RailView } from "./windows/RailView";
+
+const SettingsWindow = lazy(() => import("./windows/SettingsWindow"));
+const StatisticsWindow = lazy(() => import("./windows/StatisticsWindow"));
 
 const INITIAL_SNAPSHOT: HudSnapshotEx = {
   sessions: [],
@@ -45,6 +49,27 @@ const INITIAL_SNAPSHOT: HudSnapshotEx = {
     hotkey_toggle_dock: "Alt+Shift+S",
     clipboard_watch: false,
     language: "system",
+    hud_mode: "simple",
+    appearance: "system",
+    glow_style: "blur",
+    glow_effect: "breathe",
+    living_bots: true,
+    usage_style: "segments",
+    mark_size: 22,
+    logo_spacing: 10,
+    ring_width: 1.5,
+    separates_agents: false,
+    grey_numbers: false,
+    grey_number_opacity: 0.65,
+    shortest_window_first: false,
+    panel_density: "normal",
+    panel_sections: ["blocks", "tokens", "sessions"],
+    panel_show_reset: true,
+    agent_order: [],
+    quota_display: "used",
+    show_messages: true,
+    show_requests: true,
+    show_agent_flights: true,
   },
   hook_exe_path: null,
   pipe_name: "\\\\.\\pipe\\agent-hud-v1",
@@ -75,8 +100,8 @@ const INITIAL_SNAPSHOT: HudSnapshotEx = {
 function previewSnapshot(): HudSnapshotEx {
   const now = Date.now();
   const examples: Pick<SessionView, "id" | "agent" | "status" | "model">[] = [
-    {id: "preview-1", agent: "codex", status: "running", model: "••••"},
-    {id: "preview-2", agent: "claude_code", status: "done"},
+    { id: "preview-1", agent: "codex", status: "running", model: "••••" },
+    { id: "preview-2", agent: "claude_code", status: "done" },
   ];
   return {
     ...INITIAL_SNAPSHOT,
@@ -115,14 +140,29 @@ function previewSnapshot(): HudSnapshotEx {
   };
 }
 
+function WindowLoadingFallback() {
+  return (
+    <div
+      className="flex h-full w-full items-center justify-center text-xs"
+      style={{ backgroundColor: "var(--hud-bg)", color: "var(--hud-text-muted)" }}
+    >
+      Loading…
+    </div>
+  );
+}
+
 export function App() {
   const query = new URLSearchParams(window.location.search);
   const view = query.get("view") || "rail";
   const preview = view === "hud-preview";
+  const isSettings = view === "settings";
+  const isStatistics = view === "statistics";
   const drawer = view === "drawer" || (preview && query.get("surface") === "drawer");
   const captureKey = query.get("capture");
   const design = useHudDesign();
-  const [serverSnapshot, setSnapshot] = useState<HudSnapshotEx>(() => preview ? previewSnapshot() : INITIAL_SNAPSHOT);
+  const [serverSnapshot, setSnapshot] = useState<HudSnapshotEx>(() =>
+    preview ? previewSnapshot() : INITIAL_SNAPSHOT,
+  );
 
   useEffect(() => {
     if (preview) return;
@@ -158,9 +198,40 @@ export function App() {
   const opacity = design?.layout.surfaceOpacity;
   const snapshot: HudSnapshotEx = opacity == null ? serverSnapshot : {
     ...serverSnapshot,
-    config: {...serverSnapshot.config, surface_opacity: opacity},
+    config: { ...serverSnapshot.config, surface_opacity: opacity },
   };
   const screenId = query.get("screen");
+  const resolvedAppearance = useAppearance(
+    snapshot.config.appearance,
+    snapshot.config.theme,
+  );
+
+  if (isSettings) {
+    return (
+      <I18nProvider language={snapshot.config.language}>
+        <Suspense fallback={<WindowLoadingFallback />}>
+          <SettingsWindow
+            snapshot={snapshot}
+            resolvedAppearance={resolvedAppearance}
+            initialSection={query.get("section")}
+          />
+        </Suspense>
+      </I18nProvider>
+    );
+  }
+
+  if (isStatistics) {
+    return (
+      <I18nProvider language={snapshot.config.language}>
+        <Suspense fallback={<WindowLoadingFallback />}>
+          <StatisticsWindow
+            snapshot={snapshot}
+            initialTab={query.get("tab")}
+          />
+        </Suspense>
+      </I18nProvider>
+    );
+  }
 
   return (
     <I18nProvider language={snapshot.config.language}>

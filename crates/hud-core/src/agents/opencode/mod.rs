@@ -101,7 +101,7 @@ fn data_roots(ctx: &ScanContext) -> Vec<PathBuf> {
     roots
 }
 
-fn discover_store_dirs(ctx: &ScanContext, store: &StoreSpec) -> Vec<PathBuf> {
+pub(crate) fn discover_store_dirs(ctx: &ScanContext, store: &StoreSpec) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     let mut seen = HashSet::new();
 

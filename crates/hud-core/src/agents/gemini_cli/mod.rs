@@ -176,7 +176,7 @@ pub fn poll_accounts(ctx: &ScanContext) -> Vec<AccountQuotaView> {
                 balance: None,
                 balance_currency: None,
                 note: Some("Signed in via Google OAuth".to_string()),
-                updated_at_ms: ctx.now_ms,
+                updated_at_ms: ctx.now_ms, reset_credits: None,
             });
             break;
         }

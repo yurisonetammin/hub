@@ -174,12 +174,9 @@ pub fn parse_transcript_lines(
                     }
                 }
                 if title_priority >= 2 && is_prompt {
-                    if let Some(prompt_text) = extract_user_text(&val) {
-                        let snippet: String = prompt_text.chars().take(60).collect();
-                        if !snippet.is_empty() {
-                            title = Some(snippet);
-                            title_priority = 2;
-                        }
+                    if let Some(snippet) = extract_user_text(&val) {
+                        title = Some(snippet);
+                        title_priority = 2;
                     }
                 }
                 if let Some(blocks) = val["message"]["content"].as_array() {
@@ -323,6 +320,5 @@ fn extract_user_text(value: &Value) -> Option<String> {
             parts.iter().find(|p| p["type"] == "text").and_then(|p| p["text"].as_str())
         })
     })?;
-    let trimmed = raw.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_string())
+    crate::agents::title_clean::sanitize_title(raw, 80)
 }

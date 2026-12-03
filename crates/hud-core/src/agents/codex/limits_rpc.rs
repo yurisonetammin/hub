@@ -1,15 +1,15 @@
 //! Stdio JSON-RPC client for `codex app-server --listen stdio://`
 //! (`account/rateLimits/read` + `account/read`).
 use super::account::interpret_app_server_result;
-use crate::agents::types::AccountQuotaView;
+use super::platform;
+use crate::agents::types::{AccountQuotaView, ScanContext};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-const APP_SERVER_TIMEOUT: Duration = Duration::from_secs(8);
+const APP_SERVER_TIMEOUT: Duration = Duration::from_secs(25);
 const GRACE_AFTER_LIMITS: Duration = Duration::from_secs(2);
 
 /// Spawns `codex app-server --listen stdio://` for one `CODEX_HOME` and queries
@@ -19,14 +19,7 @@ pub fn query_app_server_home(
     codex_home: &Path,
     now_ms: i64,
 ) -> Option<AccountQuotaView> {
-    let mut child = Command::new(executable)
-        .args(["app-server", "--listen", "stdio://"])
-        .env("CODEX_HOME", codex_home)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+    let mut child = platform::spawn_app_server(executable, codex_home).ok()?;
     let mut stdin = child.stdin.take()?;
     let stdout = child.stdout.take()?;
 
@@ -137,18 +130,14 @@ fn write_json_line(stdin: &mut impl Write, value: &Value) -> std::io::Result<()>
     stdin.flush()
 }
 
-/// Locates `codex` executable on `PATH` (or common Windows/POSIX install paths).
+/// Locates candidate `codex` executables across Desktop caches, CLI bins, and `PATH`.
+pub fn find_codex_executables(ctx: &ScanContext) -> Vec<PathBuf> {
+    platform::find_codex_executables(ctx)
+}
+
+/// Locates the primary `codex` executable if installed.
 pub fn find_codex_executable() -> Option<PathBuf> {
-    let names = ["codex.exe", "codex.cmd", "codex"];
-    if let Some(path_var) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path_var) {
-            for name in names {
-                let candidate = dir.join(name);
-                if candidate.is_file() {
-                    return Some(candidate);
-                }
-            }
-        }
-    }
-    None
+    platform::find_codex_executables(&ScanContext::from_env(Vec::new(), 0))
+        .into_iter()
+        .next()
 }

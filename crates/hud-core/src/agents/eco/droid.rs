@@ -47,7 +47,7 @@ pub fn poll_accounts(ctx: &ScanContext) -> Vec<AccountQuotaView> {
             account_label: None, plan: None, status: QuotaStatus::AuthRequired,
             windows: Vec::new(), balance: None, balance_currency: None,
             note: Some("FACTORY_API_KEY rejected; update key at app.factory.ai".into()),
-            updated_at_ms: ctx.now_ms,
+            updated_at_ms: ctx.now_ms, reset_credits: None,
         }],
         Ok(r) if r.status().is_success() => r
             .json::<Value>()
@@ -241,7 +241,7 @@ pub(crate) fn parse_limits_response(body: &Value, now_ms: i64) -> Option<Account
     Some(AccountQuotaView {
         id: "droid:api-key".into(), agent: AgentKind::Droid, provider: "Factory Droid".into(),
         account_label: None, plan: None, status: QuotaStatus::Ok, windows,
-        balance, balance_currency: balance.map(|_| "USD".into()), note: None, updated_at_ms: now_ms,
+        balance, balance_currency: balance.map(|_| "USD".into()), note: None, updated_at_ms: now_ms, reset_credits: None,
     })
 }
 

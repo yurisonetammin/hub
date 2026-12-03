@@ -108,6 +108,9 @@ CREATE TABLE IF NOT EXISTS session_mapping(
     session_id TEXT NOT NULL,
     project TEXT NOT NULL DEFAULT '',
     parent_id TEXT,
+    title TEXT NOT NULL DEFAULT '',
+    cwd TEXT NOT NULL DEFAULT '',
+    client_surface TEXT NOT NULL DEFAULT '',
     updated_at_ms INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(agent, session_id)
 ) WITHOUT ROWID;
@@ -152,6 +155,7 @@ CREATE INDEX IF NOT EXISTS usage_bucket_date ON usage_bucket(date);
 
 mod bucket_delta;
 mod persist;
+pub(crate) mod session_meta;
 mod writes;
 
 impl UsageStore {
@@ -268,6 +272,9 @@ fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
              GROUP BY agent, session_id, project, provider, is_local_free, model, (at_ms/{BUCKET_MS})*{BUCKET_MS};"
         ))?;
     }
+    let _ = conn.execute("ALTER TABLE session_mapping ADD COLUMN title TEXT NOT NULL DEFAULT ''", []);
+    let _ = conn.execute("ALTER TABLE session_mapping ADD COLUMN cwd TEXT NOT NULL DEFAULT ''", []);
+    let _ = conn.execute("ALTER TABLE session_mapping ADD COLUMN client_surface TEXT NOT NULL DEFAULT ''", []);
     if version < SCHEMA_VERSION {
         conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
     }

@@ -1,5 +1,65 @@
 @import "tailwindcss";
 
+:root,
+[data-appearance="dark"] {
+  color-scheme: dark;
+  --hud-bg: #282828;
+  --hud-sidebar: #1f1f1f;
+  --hud-card: rgba(255, 255, 255, 0.05);
+  --hud-card-border: rgba(255, 255, 255, 0.07);
+  --hud-border: rgba(255, 255, 255, 0.12);
+  --hud-border-subtle: rgba(255, 255, 255, 0.07);
+  --hud-popover: #303030;
+  --hud-text: #f5f5f7;
+  --hud-text-secondary: #d1d1d6;
+  --hud-text-muted: #98989d;
+  --hud-accent: #0a84ff;
+  --hud-accent-soft: rgba(10, 132, 255, 0.16);
+  --hud-mint: #32d583;
+  --hud-destructive: #ff453a;
+  --hud-island-fill: #0b0b0c;
+  --hud-island-outline: rgba(255, 255, 255, 0.14);
+  --hud-meter-track: rgba(255, 255, 255, 0.14);
+  --hud-segment-selected: rgba(255, 255, 255, 0.22);
+  --hud-switch-off: rgba(255, 255, 255, 0.19);
+  --hud-surface: rgba(28, 28, 30, 0.88);
+  --hud-surface-elevated: rgba(44, 44, 46, 0.9);
+  --hud-surface-muted: rgba(255, 255, 255, 0.06);
+  --hud-shadow: 0 18px 42px rgba(0, 0, 0, 0.52);
+  --hud-notch-bg: rgba(11, 11, 12, 0.96);
+  --hud-notch-border: rgba(255, 255, 255, 0.14);
+}
+
+[data-appearance="light"] {
+  color-scheme: light;
+  --hud-bg: #f5f5f7;
+  --hud-sidebar: #e8e8ea;
+  --hud-card: #ffffff;
+  --hud-card-border: rgba(0, 0, 0, 0.06);
+  --hud-border: rgba(0, 0, 0, 0.09);
+  --hud-border-subtle: rgba(0, 0, 0, 0.06);
+  --hud-popover: #ffffff;
+  --hud-text: #1d1d1f;
+  --hud-text-secondary: #3a3a3c;
+  --hud-text-muted: #6e6e73;
+  --hud-accent: #007aff;
+  --hud-accent-soft: rgba(0, 122, 255, 0.12);
+  --hud-mint: #24b46c;
+  --hud-destructive: #ff3b30;
+  --hud-island-fill: #f5f5f7;
+  --hud-island-outline: rgba(0, 0, 0, 0.10);
+  --hud-meter-track: rgba(0, 0, 0, 0.10);
+  --hud-segment-selected: #ffffff;
+  --hud-switch-off: rgba(0, 0, 0, 0.14);
+  --hud-surface: rgba(255, 255, 255, 0.90);
+  --hud-surface-elevated: #ffffff;
+  --hud-surface-muted: rgba(0, 0, 0, 0.04);
+  --hud-shadow: 0 14px 36px rgba(0, 0, 0, 0.12);
+  --hud-notch-bg: rgba(245, 245, 247, 0.94);
+  --hud-notch-border: rgba(0, 0, 0, 0.10);
+  color: var(--hud-text);
+}
+
 html,
 body,
 #root {
@@ -10,9 +70,103 @@ body,
   background: transparent;
   overflow: hidden;
   user-select: none;
-  font-family: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
-  color: #e6edf7;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  color: var(--hud-text);
   -webkit-font-smoothing: antialiased;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: rgba(10, 132, 255, 0.34);
+  color: inherit;
+}
+
+/* Reusable Agent HUD 0.7.1 design system utilities */
+.hud-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-settings-card {
+  border-radius: 12px;
+  border: 1px solid var(--hud-card-border);
+  background: var(--hud-card);
+}
+
+.hud-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  min-height: 28px;
+  border-radius: 7px;
+  background: var(--hud-meter-track);
+}
+
+.hud-segmented > button,
+.hud-segmented-item {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--hud-text-secondary);
+  background: transparent;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.hud-segmented > button[data-active="true"],
+.hud-segmented > button[aria-pressed="true"],
+.hud-segmented > button[data-state="active"],
+.hud-segmented-item[data-active="true"],
+.hud-segmented-item[aria-pressed="true"] {
+  background: var(--hud-segment-selected);
+  color: var(--hud-text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+
+.hud-switch-mint {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 34px;
+  height: 20px;
+  padding: 2px;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--hud-switch-off);
+  transition: background-color 150ms ease;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.hud-switch-mint[data-checked="true"],
+.hud-switch-mint[aria-checked="true"],
+.hud-switch-mint[data-state="checked"] {
+  background: var(--hud-mint);
+}
+
+.hud-switch-mint > span,
+.hud-switch-thumb {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+  transform: translateX(0);
+  transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.hud-switch-mint[data-checked="true"] > span,
+.hud-switch-mint[aria-checked="true"] > span,
+.hud-switch-mint[data-state="checked"] > span,
+.hud-switch-mint[data-checked="true"] .hud-switch-thumb,
+.hud-switch-mint[aria-checked="true"] .hud-switch-thumb,
+.hud-switch-mint[data-state="checked"] .hud-switch-thumb {
+  transform: translateX(14px);
 }
 
 .hud-scroll::-webkit-scrollbar {
@@ -25,12 +179,120 @@ body,
 }
 
 .hud-scroll::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.25);
+  background: rgba(152, 152, 157, 0.30);
   border-radius: 9999px;
 }
 
 .hud-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.45);
+  background: rgba(152, 152, 157, 0.50);
+}
+
+/* Adaptive Light Mode overrides for legacy dark-first slate utilities */
+[data-appearance="light"] .text-slate-100,
+[data-appearance="light"] .text-slate-200 {
+  color: #1d1d1f;
+}
+
+[data-appearance="light"] .text-slate-300 {
+  color: #3a3a3c;
+}
+
+[data-appearance="light"] .text-slate-400 {
+  color: #6e6e73;
+}
+
+[data-appearance="light"] .text-slate-500 {
+  color: #86868b;
+}
+
+[data-appearance="light"] .text-sky-100,
+[data-appearance="light"] .text-sky-200,
+[data-appearance="light"] .text-sky-300 {
+  color: #007aff;
+}
+
+[data-appearance="light"] .text-emerald-100,
+[data-appearance="light"] .text-emerald-200,
+[data-appearance="light"] .text-emerald-300 {
+  color: #1b8a52;
+}
+
+[data-appearance="light"] .text-amber-200,
+[data-appearance="light"] .text-amber-300 {
+  color: #b45309;
+}
+
+[data-appearance="light"] .text-rose-200,
+[data-appearance="light"] .text-rose-300 {
+  color: #d70015;
+}
+
+[data-appearance="light"] .text-violet-300 {
+  color: #6d28d9;
+}
+
+[data-appearance="light"] .bg-slate-950,
+[data-appearance="light"] .bg-slate-950\/50,
+[data-appearance="light"] .bg-slate-950\/60,
+[data-appearance="light"] .bg-slate-950\/65,
+[data-appearance="light"] .bg-slate-950\/70,
+[data-appearance="light"] .bg-slate-950\/75,
+[data-appearance="light"] .bg-slate-950\/80 {
+  background-color: rgba(245, 245, 247, 0.92);
+}
+
+[data-appearance="light"] .bg-slate-900,
+[data-appearance="light"] .bg-slate-900\/35,
+[data-appearance="light"] .bg-slate-900\/40,
+[data-appearance="light"] .bg-slate-900\/50,
+[data-appearance="light"] .bg-slate-900\/60,
+[data-appearance="light"] .bg-slate-900\/65,
+[data-appearance="light"] .bg-slate-900\/70,
+[data-appearance="light"] .bg-slate-900\/75,
+[data-appearance="light"] .bg-slate-900\/80,
+[data-appearance="light"] .bg-slate-900\/90 {
+  background-color: rgba(255, 255, 255, 0.92);
+}
+
+[data-appearance="light"] .bg-slate-800,
+[data-appearance="light"] .bg-slate-800\/70,
+[data-appearance="light"] .bg-slate-800\/80 {
+  background-color: rgba(232, 232, 234, 0.9);
+}
+
+[data-appearance="light"] .hover\:bg-slate-800:hover,
+[data-appearance="light"] .hover\:bg-slate-800\/60:hover,
+[data-appearance="light"] .hover\:bg-slate-800\/80:hover,
+[data-appearance="light"] .hover\:bg-slate-700:hover {
+  background-color: rgba(0, 0, 0, 0.06);
+}
+
+[data-appearance="light"] .border-slate-800,
+[data-appearance="light"] .border-slate-800\/70,
+[data-appearance="light"] .border-slate-800\/80,
+[data-appearance="light"] .border-slate-800\/90,
+[data-appearance="light"] .border-slate-700,
+[data-appearance="light"] .border-slate-700\/60,
+[data-appearance="light"] .border-slate-700\/70 {
+  border-color: rgba(0, 0, 0, 0.09);
+}
+
+[data-appearance="light"] .ring-slate-950 {
+  --tw-ring-color: #f5f5f7;
+}
+
+[data-appearance="light"] .bg-black\/55 {
+  background-color: rgba(245, 245, 247, 0.92);
+}
+
+[data-appearance="light"] input,
+[data-appearance="light"] select,
+[data-appearance="light"] textarea {
+  color: #1d1d1f;
+}
+
+[data-appearance="light"] .hud-scroll::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.22);
 }
 
 @keyframes hudPulseGlow {

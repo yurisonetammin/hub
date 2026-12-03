@@ -41,6 +41,21 @@ impl UsageLedger {
         self.store.subscription_value(agent, now_ms)
     }
 
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision.get()
+    }
+
+    pub(crate) fn window_usage_metrics(
+        &self,
+        agent: AgentKind,
+        model_scope: Option<&str>,
+        window_start_ms: Option<i64>,
+        now_ms: i64,
+    ) -> analytics::window_metrics::LedgerWindowMetrics {
+        self.store
+            .window_usage_metrics(agent, model_scope, window_start_ms, now_ms)
+    }
+
     pub(crate) fn statistics(
         &self,
         config: &HudConfig,
@@ -166,6 +181,28 @@ impl UsageLedger {
 
     pub fn load_sessions(&self) -> Vec<SessionView> {
         self.store.load_sessions()
+    }
+
+    pub(crate) fn write_session_meta_batch(
+        &mut self,
+        rows: &[super::store::session_meta::SessionMetaWrite],
+    ) -> usize {
+        let written = self.store.write_session_meta_batch(rows);
+        if written > 0 {
+            self.bump_revision();
+        }
+        written
+    }
+
+    pub(crate) fn sessions_missing_meta(&self, days: i64, limit: usize) -> Vec<(AgentKind, String)> {
+        self.store.sessions_missing_meta(days, limit)
+    }
+
+    pub(crate) fn known_session_agents(
+        &self,
+        days: i64,
+    ) -> std::collections::HashMap<String, Vec<AgentKind>> {
+        self.store.known_session_agents(days)
     }
 
     pub fn compact(&mut self) {

@@ -51,6 +51,9 @@ pub fn build_scan_context(extra_homes: Vec<PathBuf>) -> ScanContext {
 mod checkpoints;
 mod families;
 mod quotas;
+mod title_backfill;
+mod title_backfill_eco;
+mod title_backfill_extractors;
 
 use checkpoints::{hydrate_checkpoints, save_tracker_blob, stale_active_files, sync_cursors, tracker_map_signature};
 use families::{family_affected, scanner_families};
@@ -117,6 +120,8 @@ async fn run_session_collector(
 ) {
     let mut tracker = TrackerState::default();
     hydrate_checkpoints(&state, &mut tracker);
+    title_backfill::sync_tracker_meta_to_ledger(&state, &tracker);
+    title_backfill::spawn_title_backfill(state.clone(), Arc::clone(&wsl_homes_probe));
 
     // Watch every top-level dir the scanners read. Roots that fail to register
     // are retried by the watch thread with capped exponential backoff and are

@@ -33,7 +33,7 @@ macro_rules! desc {
     };
 }
 
-pub static ALL_KINDS: [AgentKind; 37] = [
+pub static ALL_KINDS: [AgentKind; 48] = [
     AgentKind::Codex,
     AgentKind::Antigravity,
     AgentKind::WorkBuddy,
@@ -71,9 +71,20 @@ pub static ALL_KINDS: [AgentKind; 37] = [
     AgentKind::Cline,
     AgentKind::RooCode,
     AgentKind::Goose,
+    AgentKind::KimiWork,
+    AgentKind::QwenWork,
+    AgentKind::CommandCode,
+    AgentKind::PrimeAgent,
+    AgentKind::MuseCode,
+    AgentKind::Manus,
+    AgentKind::StepCode,
+    AgentKind::Perplexity,
+    AgentKind::GeminiDesktop,
+    AgentKind::QwenDesktop,
+    AgentKind::DoubaoDesktop,
 ];
 
-pub static DESCRIPTORS: [AgentDescriptor; 37] = [
+pub static DESCRIPTORS: [AgentDescriptor; 48] = [
     desc!(Codex, "codex", &["openai-codex"], "Codex", "openai", &["codex.exe", "chatgpt.exe"], &["codex"], true, &[".codex"], true, "gpt-5-codex"),
     desc!(Antigravity, "antigravity", &["agy"], "Antigravity", "google", &["antigravity.exe", "agy.exe"], &["antigravity"], false, &[".gemini/antigravity"], true, "gemini-2.5-pro"),
     desc!(WorkBuddy, "workbuddy", &["work-buddy"], "WorkBuddy", "tencent", &["workbuddy.exe"], &["workbuddy"], false, &[".workbuddy", "WorkBuddy"], true, "hunyuan-coder"),
@@ -111,6 +122,17 @@ pub static DESCRIPTORS: [AgentDescriptor; 37] = [
     desc!(Cline, "cline", &[], "Cline", "cline", &[], &["cline"], false, &[".cline"], false, "claude-sonnet-4"),
     desc!(RooCode, "roo_code", &["roo-code", "roocode", "roo"], "Roo Code", "cline", &[], &["roo code"], false, &[".roo"], false, "claude-sonnet-4"),
     desc!(Goose, "goose", &[], "Goose", "block", &["goose.exe", "goose-desktop.exe"], &["goose"], true, &[".config/goose", ".local/share/goose"], true, "claude-sonnet-4"),
+    desc!(KimiWork, "kimi_work", &["kimi-work"], "Kimi Work", "moonshot", &[], &["kimi work"], false, &[".kimi"], false, "kimi-k2"),
+    desc!(QwenWork, "qwen_work", &["qwen-work"], "千问办公", "alibaba", &[], &["qwen work", "千问办公"], false, &[".qwen-work"], false, "qwen3-coder"),
+    desc!(CommandCode, "command_code", &["cmdc", "command-code"], "Command Code", "commandcode", &["cmdc.exe", "command-code.exe"], &["command code"], true, &[".command-code", ".cmdc"], false, "command-code"),
+    desc!(PrimeAgent, "prime_agent", &["prime-agent"], "Prime Agent CLI", "prime", &["prime-agent.exe"], &["prime agent"], true, &[".prime-agent"], false, "prime-agent"),
+    desc!(MuseCode, "muse_code", &["muse-code"], "Muse Code CLI", "meta", &["muse-code.exe"], &["muse code"], true, &[".muse"], false, "muse"),
+    desc!(Manus, "manus", &["manus-studio"], "Manus Studio", "manus", &["manus.exe"], &["manus"], false, &[".manus"], false, "manus"),
+    desc!(StepCode, "step_code", &["step-code"], "Step Code Desktop", "stepfun", &["step-code.exe"], &["step code"], false, &[".step-code"], false, "step"),
+    desc!(Perplexity, "perplexity", &[], "Perplexity", "perplexity", &["perplexity.exe"], &["perplexity"], false, &[], false, "sonar"),
+    desc!(GeminiDesktop, "gemini_desktop", &["gemini-desktop"], "Gemini Desktop", "google", &[], &["gemini"], false, &[], false, "gemini-2.5-flash"),
+    desc!(QwenDesktop, "qwen_desktop", &["qwen-desktop", "qianwen"], "千问桌面版", "alibaba", &[], &["千问", "qianwen"], false, &[], false, "qwen3"),
+    desc!(DoubaoDesktop, "doubao_desktop", &["doubao-desktop"], "豆包桌面版", "bytedance", &["doubao.exe"], &["豆包"], false, &[], false, "doubao"),
 ];
 
 pub fn descriptor(kind: AgentKind) -> &'static AgentDescriptor {
@@ -173,9 +195,9 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn registry_covers_all_37_unique_kinds() {
-        assert_eq!(ALL_KINDS.len(), 37);
-        assert_eq!(DESCRIPTORS.len(), 37);
+    fn registry_covers_all_48_unique_kinds() {
+        assert_eq!(ALL_KINDS.len(), 48);
+        assert_eq!(DESCRIPTORS.len(), 48);
         let mut ids = HashSet::new();
         for kind in ALL_KINDS {
             let d = descriptor(kind);

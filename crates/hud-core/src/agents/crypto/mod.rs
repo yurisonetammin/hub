@@ -19,6 +19,8 @@ use unix_stub as discovery;
 
 pub use aes_cbc::aes_128_cbc_open;
 pub use discovery::{find_running_exe, find_shortcut_exe};
+#[cfg(windows)]
+pub(crate) use discovery::find_named_shortcut_exe;
 pub use platform::{
     find_installed_exe, read_generic_credential, unseal_safe_storage, unseal_safe_storage_dir,
 };

@@ -2,7 +2,6 @@ use crate::AppSharedState;
 use hud_core::AgentKind;
 use hud_l10n::tr;
 use hud_platform_win::{
-    antigravity_nav,
     deep_link,
     jump_back::jump_to_session,
     process::wake_codex_thread,
@@ -94,11 +93,6 @@ pub fn jump_to_session_cmd(
         .or_else(|| meta.as_ref().and_then(|(_, _, surf)| surf.clone()));
     let pid = live.as_ref().and_then(|s| s.pid);
 
-    if resolved_agent == AgentKind::Antigravity {
-        if let Ok(true) = antigravity_nav::open_session(&session_id) {
-            return Ok(resolved_title);
-        }
-    }
     if let Some(url) = session_deep_link(
         resolved_agent,
         &session_id,

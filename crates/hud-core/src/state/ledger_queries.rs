@@ -143,6 +143,11 @@ impl HudStateManager {
         guard.ledger.session_refs(&guard.config, Some(&guard.relay_readings), limit)
     }
 
+    pub fn ledger_client_session_refs(&self, limit: usize, client: &crate::clients::ClientDef) -> Vec<SessionUsageRef> {
+        let guard = self.inner.lock().expect("HudStateInner mutex poisoned");
+        guard.ledger.client_session_refs(&guard.config, Some(&guard.relay_readings), limit, client)
+    }
+
     pub fn ledger_session_detail(
         &self,
         agent: AgentKind,

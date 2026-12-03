@@ -1,5 +1,4 @@
 pub(super) mod addons;
-mod antigravity;
 pub(super) mod claude;
 pub(super) mod codex;
 mod codex_rpc;
@@ -9,7 +8,7 @@ use hud_core::{AgentKind, SessionView};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
-pub(super) const START_CLIENTS: &[AgentKind] = &[AgentKind::Codex, AgentKind::ClaudeCode, AgentKind::Antigravity, AgentKind::DeepSeek];
+pub(super) const START_CLIENTS: &[AgentKind] = &[AgentKind::Codex, AgentKind::ClaudeCode, AgentKind::DeepSeek];
 
 pub(super) struct Outcome {
     pub state: &'static str,
@@ -42,7 +41,7 @@ pub(super) fn send(data: &Path, target: &SessionView, id: &str, text: &str, stee
         AgentKind::Codex if steer => codex::steer(&target.id, id, text),
         AgentKind::Codex => codex::send(target, id, text),
         AgentKind::ClaudeCode => claude::send(data, &target.id, id, text, as_user),
-        AgentKind::Antigravity => antigravity::send(&target.id, text),
+        AgentKind::Antigravity => Outcome::failed("Antigravity message delivery is disabled."),
         client if addons::CLIENTS.contains(&client) => addons::send(data, client, &target.id, id, text, steer, model),
         _ if super::stop_mailbox::supports(target) => super::stop_mailbox::enqueue(data, target, id, text),
         _ => Outcome::failed("This client can connect to MCP, but has no registered native delivery route on Windows."),
@@ -53,7 +52,6 @@ pub(super) fn start(data: &Path, agent: AgentKind, id: &str, folder: &Path, text
     match agent {
         AgentKind::Codex => codex::start(id, folder, text, model, effort),
         AgentKind::ClaudeCode => claude::start(data, folder, text, model),
-        AgentKind::Antigravity => antigravity::start(folder, text, model),
         AgentKind::DeepSeek => addons::start(data, id, folder, text, model, effort),
         _ => Outcome::failed("This client cannot start a local session through Agent HUD."),
     }
@@ -63,7 +61,6 @@ pub(super) fn can_start(data: &Path, client: AgentKind) -> bool {
     match client {
         AgentKind::Codex => codex::executable().is_some(),
         AgentKind::ClaudeCode => claude::executable().is_some(),
-        AgentKind::Antigravity => antigravity::running(),
         AgentKind::DeepSeek => addons::can_start(data),
         _ => false,
     }
@@ -80,8 +77,7 @@ pub(super) fn reachability(data: &Path, session: &SessionView, messages_on: bool
         AgentKind::Codex => (Some(true), None),
         AgentKind::ClaudeCode if claude::checked_in(data, &session.id) => (Some(true), None),
         AgentKind::ClaudeCode => (Some(false), Some("This session has not checked in with the Agent HUD Claude Code plugin.")),
-        AgentKind::Antigravity if antigravity::running() => (None, Some("The local service verifies this conversation on send.")),
-        AgentKind::Antigravity => (Some(false), Some("Open Antigravity to receive messages.")),
+        AgentKind::Antigravity => (Some(false), Some("Antigravity message delivery is disabled.")),
         client if addons::CLIENTS.contains(&client) => {
             if addons::reachable(data, client, &session.id) {
                 (Some(true), None)
@@ -99,7 +95,6 @@ pub(super) fn models(data: &Path, client: AgentKind, sessions: &[SessionView]) -
     let listed = match client {
         AgentKind::Codex => codex::models(),
         AgentKind::ClaudeCode => claude::models(),
-        AgentKind::Antigravity => antigravity::models(),
         AgentKind::DeepSeek => addons::models(data),
         _ => Err("The client has no model catalog.".into()),
     };
@@ -120,7 +115,6 @@ pub(super) fn desktop_app(data: &Path, client: AgentKind) -> bool {
     match client {
         AgentKind::Codex => codex::desktop_installed(),
         AgentKind::DeepSeek => addons::desktop_host(data),
-        AgentKind::Antigravity => antigravity::running(),
         _ => false,
     }
 }

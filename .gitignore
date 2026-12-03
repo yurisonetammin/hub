@@ -2,4 +2,6 @@ target/
 node_modules/
 apps/desktop/dist/
 bin/
+apps/desktop/src-tauri/resources/*.exe
+apps/desktop/src-tauri/resources/*.dll
 *.bak

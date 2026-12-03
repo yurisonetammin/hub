@@ -73,7 +73,7 @@ impl HudStateManager {
             tool_name,
             summary,
             raw_args,
-            Some(60),
+            None,
             SessionSource::Hook,
             interaction,
             Some(allows_session_rule),
@@ -106,9 +106,20 @@ impl HudStateManager {
 
         {
             let mut guard = self.inner.lock().expect("HudStateInner mutex poisoned");
-            let effective_timeout = timeout_secs
-                .unwrap_or(guard.config.approval_timeout_secs)
-                .clamp(5, 300);
+            let requested_timeout = timeout_secs.unwrap_or(guard.config.approval_timeout_secs);
+            let effective_timeout = if native {
+                requested_timeout.clamp(5, 3_600)
+            } else {
+                crate::clients::effective_timeout(requested_timeout)
+            };
+            let prior_surface = guard
+                .sessions
+                .get(&session_id)
+                .and_then(|session| session.client_surface.clone());
+            let owner_surface = if native { Some("Desktop".into()) } else { prior_surface };
+            let owner = crate::clients::client_id(agent, owner_surface.as_deref());
+            let client_auto = crate::clients::client_safe_auto(&guard.config, owner);
+            let accepted = crate::clients::accepts_interaction(&guard.config, owner, &interaction);
 
             let can_auto_approve = matches!(interaction, ApprovalInteraction::Tool)
                 && !native
@@ -121,7 +132,7 @@ impl HudStateManager {
                         .global_allow_tools
                         .iter()
                         .any(|t| t.eq_ignore_ascii_case(&tool_name))
-                    || guard.config.auto_approve_safe);
+                    || client_auto);
 
             let auto_reason = if guard
                 .always_allow
@@ -135,7 +146,7 @@ impl HudStateManager {
                 .any(|t| t.eq_ignore_ascii_case(&tool_name))
             {
                 Some("全局工具白名单自动放行")
-            } else if guard.config.auto_approve_safe {
+            } else if client_auto {
                 Some("安全模式自动放行普通操作")
             } else {
                 None
@@ -169,6 +180,11 @@ impl HudStateManager {
             session_entry.updated_at_ms = now;
             if native {
                 session_entry.client_surface = Some("Desktop".into());
+            }
+            if !accepted {
+                let _ = tx.send(ApprovalDecision::Fallback);
+                self.broadcast_locked(&mut guard);
+                return rx;
             }
 
             if can_auto_approve {
@@ -241,6 +257,7 @@ impl HudStateManager {
                     request,
                     responder: tx,
                     native,
+                    owner,
                 },
             );
             self.broadcast_locked(&mut guard);

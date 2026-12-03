@@ -75,6 +75,17 @@ export const ALL_AGENTS: AgentKind[] = [
   "cline",
   "roo_code",
   "goose",
+  "kimi_work",
+  "qwen_work",
+  "command_code",
+  "prime_agent",
+  "muse_code",
+  "manus",
+  "step_code",
+  "perplexity",
+  "gemini_desktop",
+  "qwen_desktop",
+  "doubao_desktop",
 ];
 
 export const AGENT_META: Record<AgentKind, AgentMeta> = {
@@ -115,6 +126,17 @@ export const AGENT_META: Record<AgentKind, AgentMeta> = {
   cline: m("Cline", "CN", "cline", P.fuchsia),
   roo_code: m("Roo Code", "RC", "cline", P.purple),
   goose: m("Goose", "GS", "block", P.lime),
+  kimi_work: m("Kimi Work", "KW", "moonshot", P.cyan),
+  qwen_work: m("千问办公", "QWw", "alibaba", P.indigo),
+  command_code: m("Command Code", "CM", "commandcode", P.lime),
+  prime_agent: m("Prime Agent", "PA", "prime", P.amber),
+  muse_code: m("Muse Code", "MU", "meta", P.rose),
+  manus: m("Manus Studio", "MN", "manus", P.teal),
+  step_code: m("Step Code", "SC", "stepfun", P.purple),
+  perplexity: m("Perplexity", "PX", "perplexity", P.slate),
+  gemini_desktop: m("Gemini Desktop", "GD", "google", P.indigo),
+  qwen_desktop: m("千问桌面版", "QWd", "alibaba", P.indigo),
+  doubao_desktop: m("豆包桌面版", "DB", "bytedance", P.pink),
 };
 
 export function getAgentMeta(agent: AgentKind | string): AgentMeta {

@@ -31,6 +31,8 @@ const PNG_TRAE = new URL("../assets/agents/trae.png", import.meta.url).href;
 const PNG_WORKBUDDY = new URL("../assets/agents/workbuddy.png", import.meta.url).href;
 const PNG_XIAOMIMIMO = new URL("../assets/agents/xiaomimimo.png", import.meta.url).href;
 const PNG_ZCODE = new URL("../assets/agents/zcode.png", import.meta.url).href;
+const PNG_QWEN_WORK = new URL("../assets/agents/qwen-work.png", import.meta.url).href;
+const SVG_OMP = new URL("../assets/agents/omp.svg", import.meta.url).href;
 
 export const SETTINGS_WALLPAPER_URL = new URL(
   "../assets/settings-wallpaper.png",
@@ -73,7 +75,8 @@ export const AGENT_ICON_MAP: Record<AgentKind, AgentIconEntry | null> = {
   qwen: { url: PNG_QWEN },
   kimi: { url: PNG_KIMI, template: true },
   pi: { url: PNG_PI, template: true },
-  oh_my_pi: { url: PNG_PI, template: true },
+  // Official mark from https://omp.sh/favicon.svg (fetched 2026-12-03). Redistribute only within that site's terms.
+  oh_my_pi: { url: SVG_OMP },
   qoder: { url: PNG_QODER, darkUrl: PNG_QODER_DARK },
   qoder_cn: { url: PNG_QODER, darkUrl: PNG_QODER_DARK },
   qoder_work: { url: PNG_QODER, darkUrl: PNG_QODER_DARK },
@@ -91,6 +94,17 @@ export const AGENT_ICON_MAP: Record<AgentKind, AgentIconEntry | null> = {
   cline: { url: PNG_CLINE, template: true },
   roo_code: { url: PNG_ROO_CODE, template: true },
   goose: { url: PNG_GOOSE, template: true },
+  kimi_work: { url: PNG_KIMI, template: true },
+  qwen_work: { url: PNG_QWEN_WORK },
+  command_code: null,
+  prime_agent: null,
+  muse_code: null,
+  manus: null,
+  step_code: null,
+  perplexity: null,
+  gemini_desktop: null,
+  qwen_desktop: null,
+  doubao_desktop: null,
 };
 
 function isDocumentLight(): boolean {

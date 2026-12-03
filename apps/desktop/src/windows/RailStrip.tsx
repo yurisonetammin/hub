@@ -38,11 +38,13 @@ interface Props {
   pulseOrigin?: PulseOrigin;
   pulseColor?: string;
   hudHovered?: boolean;
+  expanded?: boolean;
   focusAgent?: AgentKind | null;
   onSelectAgent?: (agent: AgentKind) => void;
   onHoverAgent?: (agent: AgentKind | null) => void;
   renderBot?: (props: {
     agent: AgentKind;
+    mark?: string;
     status: SessionStatus;
     size: number;
     activity?: string;
@@ -70,6 +72,7 @@ export function RailStrip({
   pulseOrigin = "right",
   pulseColor,
   hudHovered = false,
+  expanded = false,
   focusAgent = null,
   onSelectAgent,
   onHoverAgent,
@@ -221,7 +224,8 @@ export function RailStrip({
             greyNumberOpacity={cfg.grey_number_opacity ?? 0.65}
             light={light}
             livingBots={livingBots}
-            showBot={livingBots && (hudHovered || item.isWorking)}
+            botMark={item.botMark}
+            showBot={livingBots && (expanded || hudHovered || item.isWorking)}
             reducedMotion={reducedMotion}
             showNumber={horizontal || usageStyle === "numbers"}
             activity={item.activity}

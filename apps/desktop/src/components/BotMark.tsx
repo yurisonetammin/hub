@@ -31,6 +31,7 @@ export interface BotMarkProps {
   pointer?: PointerPosition | null;
   subagents?: boolean;
   outline?: number;
+  mark?: string;
 }
 
 /**
@@ -53,6 +54,7 @@ export function BotMark({
   pointer = null,
   subagents = false,
   outline = 0,
+  mark,
 }: BotMarkProps) {
   const light = theme === "light";
   const isClaude = agent === "claude_code";
@@ -131,7 +133,7 @@ export function BotMark({
     if (!canvas || !ctx) return;
 
     const artwork = getAgentArtwork(agent, light, accentColor);
-    const form = makeForm(agent, artwork, light, accentColor);
+    const form = makeForm(agent, artwork, light, accentColor, mark);
     actor.fit(form);
 
     let disposed = false;
@@ -174,7 +176,7 @@ export function BotMark({
       wakeRef.current = null;
       releaseCanvas(canvas);
     };
-  }, [actor, agent, isClaude, light, accentColor, enabled]);
+  }, [actor, agent, isClaude, light, accentColor, enabled, mark]);
 
   const meta = getAgentMeta(agent);
   const iconSize = Math.max(12, Math.round(size * 0.72));

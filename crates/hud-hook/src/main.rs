@@ -1,6 +1,7 @@
 mod client;
 mod response;
 mod stop_delivery;
+mod timeout;
 
 use hud_core::{
     AgentKind, ApprovalDecision, IpcRequest, IpcResponse, SessionSource, SessionStatus,
@@ -33,6 +34,7 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<CliArgs, String
     let mut event_override = None;
     let mut mode = HookMode::Observe;
     let mut timeout_secs = DEFAULT_APPROVAL_TIMEOUT_SECS;
+    let mut timeout_explicit = false;
     let mut pipe_name = default_ipc_pipe_name();
 
     let mut it = iter.into_iter();
@@ -54,6 +56,7 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<CliArgs, String
             }
             "--timeout-secs" => {
                 let val = it.next().ok_or("--timeout-secs requires value")?;
+                timeout_explicit = true;
                 timeout_secs = val.parse::<u64>().unwrap_or(DEFAULT_APPROVAL_TIMEOUT_SECS);
             }
             "--pipe" => {
@@ -67,7 +70,7 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<CliArgs, String
         agent: agent.unwrap_or(AgentKind::Codex),
         event_override,
         mode,
-        timeout_secs: timeout_secs.clamp(5, 300),
+        timeout_secs: timeout::resolve(timeout_explicit, timeout_secs),
         pipe_name,
     })
 }

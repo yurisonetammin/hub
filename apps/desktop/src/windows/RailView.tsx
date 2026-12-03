@@ -133,6 +133,7 @@ export function RailView({ snapshot, screenId }: Props) {
 
   const renderBot = (p: {
     agent: HudSnapshotEx["sessions"][number]["agent"];
+    mark?: string;
     status: HudSnapshotEx["sessions"][number]["status"];
     size: number;
     activity?: string;
@@ -140,6 +141,7 @@ export function RailView({ snapshot, screenId }: Props) {
   }) => (
     <BotMark
       agent={p.agent}
+      mark={p.mark}
       status={p.status}
       size={p.size}
       enabled={livingBots}
@@ -260,6 +262,7 @@ export function RailView({ snapshot, screenId }: Props) {
           pulseOrigin={arrival.pulseOrigin}
           pulseColor={arrival.pulseColor}
           hudHovered={hudHovered}
+          expanded={drawerOpen}
           focusAgent={focusAgent}
           onSelectAgent={handleSelectAgent}
           onHoverAgent={handleHoverAgent}

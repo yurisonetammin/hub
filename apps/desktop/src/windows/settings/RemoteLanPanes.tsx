@@ -230,6 +230,7 @@ export function LanPane({
           )}
         </SettingsRow>
 
+        <SettingsRow title={t("clients.lan_listener")} />
         <SettingsRow
           title={t("tools.browser")}
           subtitle={t("tools.browser_help")}

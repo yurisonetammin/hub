@@ -22,7 +22,7 @@ pub use relay::run_relay;
 pub use sender::CallContext;
 pub use tools::tool;
 
-use hud_core::HudStateManager;
+use hud_core::{AgentKind, HudStateManager};
 use hud_platform_win::ipc::{start_json_pipe_server, PipeServerHandle};
 use hud_platform_win::stop_delivery::{mcp_pipe_name, StopEvent};
 use serde::{Deserialize, Serialize};
@@ -116,6 +116,30 @@ impl McpHost {
         preferences.enabled = enabled;
         self.update_preferences(preferences)?;
         Ok(self.status())
+    }
+
+    pub(crate) fn client_message_state(
+        &self,
+        client: &hud_core::clients::ClientDef,
+    ) -> (&'static str, bool) {
+        let at_stop = hud_platform_win::stop_delivery::stop_limit(client.agent).is_some();
+        let direct = matches!(client.agent, AgentKind::Codex | AgentKind::ClaudeCode)
+            || clients::addons::CLIENTS.contains(&client.agent);
+        if !direct && !at_stop {
+            return ("unsupported", false);
+        }
+        let snapshot = self.0.manager.snapshot();
+        let prefs = self.preferences();
+        if !prefs.enabled || !prefs.allows(sender::client_id(client.agent))
+            || !hud_core::clients::client_enabled(&snapshot.config, client.id)
+        {
+            return ("off", at_stop);
+        }
+        let reachable = snapshot.sessions.iter().any(|session| {
+            hud_core::clients::client_id(session.agent, session.client_surface.as_deref()) == client.id
+                && clients::reachability(&self.0.directory, session, true).0 != Some(false)
+        });
+        (if reachable { "ready" } else { "needs_config" }, at_stop)
     }
 
     pub fn prepare_claude_plugin(&self) -> Result<Value, String> {

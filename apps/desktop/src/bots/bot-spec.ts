@@ -208,7 +208,7 @@ export function botSpecForAgent(
   accentColor?: string,
 ): BotSpec {
   const table = botSpecs(light);
-  const resolved = table[agent] ?? table[SPEC_ALIASES[agent]];
+  const resolved = table[agent] ?? table[SPEC_ALIASES[agent] ?? ""];
   if (resolved) {
     return accentColor ? { ...resolved, paint: accentColor } : resolved;
   }

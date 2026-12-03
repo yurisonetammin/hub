@@ -17,6 +17,7 @@ mod screens;
 mod approval_submission;
 mod ledger_queries;
 mod lifecycle;
+mod client_gate;
 #[cfg(test)]
 mod interaction_tests;
 
@@ -27,6 +28,7 @@ struct PendingApprovalEntry {
     request: ApprovalRequest,
     responder: oneshot::Sender<ApprovalDecision>,
     native: bool,
+    owner: &'static str,
 }
 
 struct HudStateInner {
@@ -168,6 +170,7 @@ impl HudStateManager {
         let mut approvals: Vec<ApprovalRequest> = guard
             .approvals
             .values()
+            .filter(|entry| crate::clients::client_enabled(&guard.config, entry.owner))
             .map(|entry| {
                 *counts.entry(entry.request.session_id.as_str()).or_insert(0) += 1;
                 entry.request.clone()
@@ -210,6 +213,7 @@ impl HudStateManager {
                 .cmp(&b.status.priority_rank())
                 .then_with(|| b.updated_at_ms.cmp(&a.updated_at_ms))
         });
+        crate::clients::hide_disabled(&guard.config, &mut sessions);
 
         let mut rules: Vec<AllowRuleView> = guard
             .config
@@ -796,8 +800,8 @@ mod tests {
         assert_eq!(snap.rules[0].scope, RuleScope::Global);
 
         let rx = mgr.submit_approval(
-            AgentKind::Antigravity,
-            "agy-g".into(),
+            AgentKind::ClaudeCode,
+            "allow-rule".into(),
             None,
             None,
             None,
@@ -823,8 +827,8 @@ mod tests {
     async fn approval_timeout_resolves_with_fallback() {
         let mgr = HudStateManager::new(None, None, DEFAULT_PIPE_NAME);
         let rx = mgr.submit_approval(
-            AgentKind::Antigravity,
-            "agy-1".into(),
+            AgentKind::ClaudeCode,
+            "timeout".into(),
             Some(r"E:\agentgongztai\Agent HUD".into()),
             None,
             None,

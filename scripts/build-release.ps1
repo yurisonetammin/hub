@@ -22,28 +22,33 @@ try {
     Pop-Location
 
     Write-Host "==> 3/5 Running Rust workspace tests & clippy..."
-    cargo test --workspace
+    cargo test --workspace --locked
     if ($LASTEXITCODE -ne 0) { throw "workspace tests failed" }
-    cargo clippy --workspace --all-targets
+    cargo clippy --workspace --all-targets --locked
     if ($LASTEXITCODE -ne 0) { throw "cargo clippy failed" }
 
     Write-Host "==> 4/5 Building release workspace & staging bin/..."
-    cargo build --release --workspace
+    cargo build --release --workspace --locked
     if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed" }
 
     $binDir = Join-Path $root "bin"
     New-Item -ItemType Directory -Force -Path $binDir | Out-Null
     Copy-Item -Force "target/release/agent-hud.exe" (Join-Path $binDir "agent-hud.exe")
     Copy-Item -Force "target/release/agent-hud-hook.exe" (Join-Path $binDir "agent-hud-hook.exe")
-    if (Test-Path "target/release/WebView2Loader.dll") {
-        Copy-Item -Force "target/release/WebView2Loader.dll" (Join-Path $binDir "WebView2Loader.dll")
-    }
+    & (Join-Path $PSScriptRoot "ensure-webview2-dll.ps1") -Profile release
+    if ($LASTEXITCODE -ne 0) { throw "Could not stage the WebView2 loader" }
+    Copy-Item -Force "target/release/WebView2Loader.dll" (Join-Path $binDir "WebView2Loader.dll")
 
     if ($Installer) {
         Write-Host "==> 5/5 Building Windows NSIS installer..."
+        $hookResourceDir = Join-Path $root "apps\desktop\src-tauri\resources"
+        New-Item -ItemType Directory -Force -Path $hookResourceDir | Out-Null
+        foreach ($resource in @("agent-hud-hook.exe", "WebView2Loader.dll")) {
+            Copy-Item -Force (Join-Path $binDir $resource) (Join-Path $hookResourceDir $resource)
+        }
         Push-Location "apps/desktop"
-        npx tauri build --bundles nsis
-        if ($LASTEXITCODE -ne 0) { throw "tauri build --bundles nsis failed" }
+        npx --yes --package @tauri-apps/cli@2.11.0 tauri bundle --ci --bundles nsis --config src-tauri/tauri.installer.conf.json
+        if ($LASTEXITCODE -ne 0) { throw "tauri bundle --bundles nsis failed" }
         Pop-Location
     } else {
         Write-Host "==> 5/5 Skipping NSIS installer (pass -Installer to build setup exe)."

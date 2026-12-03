@@ -10,6 +10,7 @@ import {
   type DensitySpec,
 } from "./panelTheme";
 import { SourceProviderBlock } from "./QuotaSection";
+import { suppressSharedQuotas } from "./sharedQuota";
 
 interface ProviderGroup {
   key: string;
@@ -49,8 +50,7 @@ export function QuotaBlocks({
       return true;
     };
 
-    for (const acc of snapshot.accounts ?? []) {
-      if (!allow(acc.agent)) continue;
+    for (const acc of suppressSharedQuotas((snapshot.accounts ?? []).filter((account) => allow(account.agent)))) {
       if (
         acc.status === "unavailable" &&
         acc.windows.length === 0 &&

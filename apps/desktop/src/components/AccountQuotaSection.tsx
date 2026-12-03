@@ -14,6 +14,7 @@ interface Props {
   accounts: AccountQuotaView[];
   analytics?: AccountAnalytics;
   onToast: (msg: string) => void;
+  clientAgent?: AgentKind;
 }
 
 const STATUS_PILL: Record<QuotaStatus, { cls: string; key: string }> = {
@@ -31,11 +32,12 @@ function fmtBalance(balance: number, currency: string | null): string {
   return cur ? `${formatQuantity(balance)} ${cur}` : formatQuantity(balance);
 }
 
-export function AccountQuotaSection({ accounts, analytics, onToast }: Props) {
+export function AccountQuotaSection({ accounts, analytics, onToast, clientAgent }: Props) {
   const { t } = useI18n();
   const [refreshing, setRefreshing] = useState(false);
   const [showInactive, setShowInactive] = useState(false);
-  const [signInAgent, setSignInAgent] = useState<AgentKind>("cursor");
+  const webAgents = clientAgent ? WEB_ACCOUNTS.filter((agent) => agent === clientAgent) : WEB_ACCOUNTS;
+  const [signInAgent, setSignInAgent] = useState<AgentKind>(clientAgent ?? "cursor");
   const [showRemaining, setShowRemaining] = useState(() => localStorage.getItem("quota.showRemaining") === "1");
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -118,16 +120,16 @@ export function AccountQuotaSection({ accounts, analytics, onToast }: Props) {
         </button>
       </div>
 
-      {Object.entries(analytics?.incidents ?? {}).map(([agent, incident]) => (
+      {Object.entries(analytics?.incidents ?? {}).filter(([agent]) => !clientAgent || agent === clientAgent).map(([agent, incident]) => (
         <QuotaIncident key={agent} vendor={getAgentMeta(agent as AgentKind).label} incident={incident} />
       ))}
 
-      <details className="rounded-lg border border-slate-800 px-2 py-1.5 text-[10.5px]">
+      {webAgents.length > 0 && (!clientAgent || activeAccounts.length === 0) && <details className="rounded-lg border border-slate-800 px-2 py-1.5 text-[10.5px]">
         <summary className="cursor-pointer text-slate-300">{t("quota.sign_in_web")}</summary>
         <div className="mt-1.5 flex gap-1.5">
           <select aria-label={t("quota.sign_in_provider")} className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
             value={signInAgent} onChange={(event) => setSignInAgent(event.target.value as AgentKind)}>
-            {WEB_ACCOUNTS.map((agent) => <option key={agent} value={agent}>{getAgentMeta(agent).label}</option>)}
+            {webAgents.map((agent) => <option key={agent} value={agent}>{getAgentMeta(agent).label}</option>)}
           </select>
           <button type="button" className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-slate-100"
             onClick={() => void openSignIn(signInAgent)}>{t("quota.sign_in_open")}</button>
@@ -135,7 +137,7 @@ export function AccountQuotaSection({ accounts, analytics, onToast }: Props) {
         <p className="mt-1.5 text-slate-400">
           {t(signInAgent === "cursor" ? "quota.sign_in_cursor_note" : "quota.sign_in_desktop_note")}
         </p>
-      </details>
+      </details>}
 
       {visibleAccounts.length === 0 ? (
         <div className="rounded-lg border border-dashed border-slate-800 bg-slate-950/50 px-3 py-4 text-center text-[11px] text-slate-400">

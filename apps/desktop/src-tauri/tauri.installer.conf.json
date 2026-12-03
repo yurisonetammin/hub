@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "resources": {
+      "resources/agent-hud-hook.exe": "agent-hud-hook.exe",
+      "resources/WebView2Loader.dll": "WebView2Loader.dll"
+    }
+  }
+}

@@ -8,6 +8,7 @@ import { playChime } from "../../sound";
 import { THEME_PRESETS } from "../../theme";
 import type { LanguagePref, QuotaDisplay, ThemePreset } from "../../types";
 import { AllowRulesSection } from "./AllowRulesSection";
+import { ApprovalTimeoutRow } from "./ApprovalTimeoutRow";
 import { HotkeysSection } from "./HotkeysSection";
 import {
   SegmentedControl,
@@ -205,6 +206,7 @@ export function GeneralPane({ snapshot, onToast }: Props) {
         />
       </SettingsSection>
 
+      <ApprovalTimeoutRow snapshot={snapshot} onToast={onToast} />
       <AllowRulesSection snapshot={snapshot} onToast={onToast} />
       <HotkeysSection snapshot={snapshot} onToast={onToast} />
     </div>

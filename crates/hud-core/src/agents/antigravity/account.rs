@@ -1,15 +1,6 @@
-//! 3-tier Antigravity official account quota orchestration:
-//! 1. Local language server loopback RPC (`service.rs` + `quotas.rs`)
-//! 2. CLI status-line cached reports (`statusline.rs`)
-//! 3. `agy -p /usage --output-format json` fallback (`cli.rs`)
-use super::cli::{find_agy_executable, invoke_cli_usage};
 use super::gemini_roots;
-use super::os_probe;
 use super::quotas::parse_service_account;
-use super::service::{
-    build_service_candidates, load_saved_daemons, query_service_candidates,
-    running_cli_executable, ServiceReading,
-};
+use super::service::ServiceReading;
 use super::statusline::{discover_reports, parse_report, StatuslineAccount};
 use crate::agents::types::{AccountQuotaView, ScanContext};
 use serde_json::Value;
@@ -17,42 +8,10 @@ use std::collections::BTreeMap;
 
 const MAX_OAUTH_JSON_BYTES: u64 = 64 * 1024;
 
-/// Polls Antigravity accounts via the 3-tier fallback chain. Always fail-open.
+/// Uses the CLI status-line readings already recorded on this machine.
 pub fn poll_accounts(ctx: &ScanContext) -> Vec<AccountQuotaView> {
-    let saved = load_saved_daemons(ctx);
-    let processes = os_probe::discover_processes();
-    let running_cli = running_cli_executable(&processes);
-
-    // Tier 1: Local language server loopback RPC.
-    let candidates = build_service_candidates(&processes, &saved, os_probe::listening_ports);
-    let service_readings = query_service_candidates(&candidates);
-
-    // Tier 2: Cached CLI status-line reports.
-    let raw_reports = discover_reports(ctx);
-
-    // Tier 3: `agy -p /usage` only if Tiers 1 & 2 produce no usable accounts
-    // and Antigravity CLI is actually configured/running on this machine.
-    let cli_email_hint = read_cli_email(ctx);
-    let scope_path = cli_scope_path(ctx);
-    let has_cli_footprint = running_cli.is_some()
-        || cli_email_hint.is_some()
-        || gemini_roots(ctx)
-            .iter()
-            .any(|r| r.join("antigravity-cli").is_dir());
-
-    resolve_accounts(
-        service_readings,
-        &raw_reports,
-        cli_email_hint.as_deref(),
-        ctx.now_ms,
-        || {
-            if !has_cli_footprint {
-                return None;
-            }
-            let exe = find_agy_executable(ctx, running_cli.as_deref())?;
-            invoke_cli_usage(&exe, &scope_path, ctx.now_ms).ok()
-        },
-    )
+    let reports = discover_reports(ctx);
+    resolve_accounts(Vec::new(), &reports, None, ctx.now_ms, || None)
 }
 
 /// Pure, deterministic 3-tier merge & fallback resolver (directly unit-testable).

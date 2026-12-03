@@ -35,6 +35,17 @@ pub enum AgentKind {
     Ark, Kilo, MimoCode,
     #[serde(rename = "teleagent")] TeleAgent,
     Droid, Cline, RooCode, Goose,
+    #[serde(rename = "kimi_work")] KimiWork,
+    #[serde(rename = "qwen_work")] QwenWork,
+    #[serde(rename = "command_code")] CommandCode,
+    #[serde(rename = "prime_agent")] PrimeAgent,
+    #[serde(rename = "muse_code")] MuseCode,
+    Manus,
+    #[serde(rename = "step_code")] StepCode,
+    Perplexity,
+    #[serde(rename = "gemini_desktop")] GeminiDesktop,
+    #[serde(rename = "qwen_desktop")] QwenDesktop,
+    #[serde(rename = "doubao_desktop")] DoubaoDesktop,
 }
 
 impl AgentKind {
@@ -178,7 +189,7 @@ pub enum NotifyKind {
 mod config;
 mod ipc;
 mod screens;
-pub use config::HudConfig;
+pub use config::{ClientPreference, HudConfig};
 pub use ipc::{IpcRequest, IpcResponse};
 pub use screens::{hud_screen_window_label, MonitorInfoView, ScreenHudView, ScreenLayoutOverride};
 

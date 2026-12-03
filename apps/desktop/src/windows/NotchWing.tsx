@@ -16,6 +16,7 @@ import type { AgentKind, SessionStatus, UsageStyle } from "../types";
 
 export type BotRenderer = (props: {
   agent: AgentKind;
+  mark?: string;
   status: SessionStatus;
   size: number;
   activity?: string;
@@ -111,6 +112,7 @@ export function NotchAgentRow({
           greyNumberOpacity={greyNumberOpacity}
           light={light}
           livingBots={livingBots}
+          botMark={item.botMark}
           showBot={livingBots && (Boolean(showBot) || item.isWorking)}
           reducedMotion={reducedMotion}
           showNumber={shown.length <= 16 || usageStyle === "numbers"}

@@ -302,16 +302,9 @@ fn poll_one_db(db_path: &Path, ctx: &ScanContext) -> Option<AccountQuotaView> {
 }
 
 pub fn poll_accounts(ctx: &ScanContext) -> Vec<AccountQuotaView> {
-    let mut local_view = None;
-    for db_path in super::discover_state_dbs(ctx) {
-        if let Some(view) = poll_one_db(&db_path, ctx) {
-            if matches!(view.status, QuotaStatus::Ok | QuotaStatus::RateLimited) {
-                return vec![view];
-            }
-            local_view = Some(view);
-            break;
-        }
-    }
+    let local_view = super::select::first_readable(
+        super::discover_state_dbs(ctx).iter().filter_map(|db| poll_one_db(db, ctx)),
+    );
     if let Some(session) = ctx.web_session("cursor", "cursor.com") {
         let web_view = poll_web_account(&session.cookie, ctx.now_ms);
         if matches!(web_view.status, QuotaStatus::Ok | QuotaStatus::RateLimited)

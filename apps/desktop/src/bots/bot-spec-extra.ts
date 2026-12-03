@@ -1,5 +1,6 @@
 // Extended BotSpec definitions for secondary AgentKind families.
 import type { BotSpec, Paint } from "./bot-spec";
+import { windowsBotSpecs } from "./bot-spec-windows";
 
 type SpecFactory = (
   value: Partial<Omit<BotSpec, "eye">> & { eye?: Partial<BotSpec["eye"]> },
@@ -191,5 +192,6 @@ export function extraBotSpecs(
       eyeColor: "#0e1f06",
       crossesEyes: true,
     }),
+    ...windowsBotSpecs(spec, light),
   };
 }

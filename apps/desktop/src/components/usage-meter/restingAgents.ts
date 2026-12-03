@@ -1,3 +1,4 @@
+import { clientId } from "../../clientIdentity";
 import { getAgentMeta } from "../AgentBadge";
 import { quotaUsedPct } from "../../quota";
 import type {
@@ -23,6 +24,7 @@ export interface RestingAgentItem {
   activeTools: boolean;
   isWorking?: boolean;
   activity?: string;
+  botMark?: string;
   level: MarkLevel;
   items: RingItem[];
   primaryLabel: string;
@@ -317,6 +319,7 @@ export function collectRestingAgents(
       activeTools,
       isWorking,
       activity: topSession?.activity,
+      botMark: clientId(agent, topSession?.client_surface),
       level,
       items,
       primaryLabel,

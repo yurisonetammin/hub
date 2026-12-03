@@ -76,7 +76,15 @@ impl UsageLedger {
 
     pub(crate) fn session_refs(&self, config: &HudConfig, relays: Option<&RelayReadings>, limit: usize) -> Vec<SessionUsageRef> {
         let ctx = self.price_ctx(config, relays);
-        self.store.session_refs(limit, &ctx)
+        self.store.session_refs(limit, &ctx, None)
+    }
+
+    pub(crate) fn client_session_refs(
+        &self, config: &HudConfig, relays: Option<&RelayReadings>, limit: usize,
+        client: &crate::clients::ClientDef,
+    ) -> Vec<SessionUsageRef> {
+        let ctx = self.price_ctx(config, relays);
+        self.store.session_refs(limit, &ctx, Some(client))
     }
 
     pub(crate) fn session_detail(

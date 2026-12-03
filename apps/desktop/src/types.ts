@@ -24,7 +24,10 @@ export type AgentKind =
   | "qoder" | "qoder_cn" | "qoder_work" | "trae" | "trae_cn"
   | "devin" | "glm" | "minimax" | "minimax_code" | "ark"
   | "kilo" | "mimo_code" | "teleagent" | "droid" | "cline"
-  | "roo_code" | "goose";
+  | "roo_code" | "goose"
+  | "kimi_work" | "qwen_work" | "command_code" | "prime_agent" | "muse_code"
+  | "manus" | "step_code" | "perplexity" | "gemini_desktop" | "qwen_desktop"
+  | "doubao_desktop";
 
 export type SessionStatus =
   | "waiting_approval" | "waiting_input" | "running" | "error" | "done" | "idle";

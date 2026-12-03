@@ -47,10 +47,7 @@ pub fn scan(ctx: &ScanContext, tracker: &mut TrackerState) -> ScanOutput {
     out
 }
 
-/// Polls official Antigravity account quotas using the 3-tier fallback chain:
-/// 1. Local language server loopback RPC (`GetUserStatus` / `RetrieveUserQuotaSummary`)
-/// 2. CLI status-line cached reports (`statusline.rs`)
-/// 3. `agy -p /usage --output-format json` fallback (`cli.rs`)
+/// Polls account quotas from saved CLI status-line reports.
 pub fn poll_accounts(ctx: &ScanContext) -> Vec<AccountQuotaView> {
     account::poll_accounts(ctx)
 }

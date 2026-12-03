@@ -319,3 +319,26 @@ fn cursor_sealed_token_unseals_and_recognizes_merged_plans() {
         assert_eq!(view.plan.as_deref(), Some(expected));
     }
 }
+
+#[test]
+fn later_cursor_database_is_used_when_an_earlier_one_fails() {
+    use super::select::first_readable;
+    use crate::agents::types::AccountQuotaView;
+    let failed = AccountQuotaView {
+        id: "cursor:old".into(),
+        agent: AgentKind::Cursor,
+        provider: "Cursor".into(),
+        account_label: None,
+        plan: None,
+        status: QuotaStatus::Error,
+        windows: Vec::new(),
+        balance: None,
+        balance_currency: None,
+        note: Some("locked".into()),
+        updated_at_ms: NOW,
+        reset_credits: None,
+    };
+    let ok = AccountQuotaView { id: "cursor:new".into(), status: QuotaStatus::Ok, ..failed.clone() };
+    let picked = first_readable([failed, ok]).unwrap();
+    assert_eq!(picked.id, "cursor:new");
+}

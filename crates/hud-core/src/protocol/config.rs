@@ -156,6 +156,31 @@ pub struct HudConfig {
     pub show_requests: bool,
     #[serde(default = "default_true")]
     pub show_agent_flights: bool,
+    /// Per-client switches keyed by client id (`codex`, `codex-desktop`, …).
+    /// Missing entries keep the historical default for that client.
+    #[serde(default)]
+    pub client_prefs: BTreeMap<String, ClientPreference>,
+}
+
+/// Saved switches for one client. `None` means “inherit the client default”.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClientPreference {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub live: Option<bool>,
+    #[serde(default)]
+    pub notify_done: Option<bool>,
+    #[serde(default)]
+    pub answer: Option<bool>,
+    #[serde(default)]
+    pub auto_approve: Option<bool>,
+}
+
+impl Default for ClientPreference {
+    fn default() -> Self {
+        Self { enabled: true, live: None, notify_done: None, answer: None, auto_approve: None }
+    }
 }
 
 impl Default for HudConfig {
@@ -221,6 +246,7 @@ impl Default for HudConfig {
             show_messages: true,
             show_requests: true,
             show_agent_flights: true,
+            client_prefs: BTreeMap::new(),
         }
     }
 }

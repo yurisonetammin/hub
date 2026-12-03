@@ -83,9 +83,7 @@ fn resolve_config_path() -> Option<PathBuf> {
 }
 
 fn resolve_hook_exe_path() -> Option<String> {
-    let current = std::env::current_exe().ok()?;
-    let sibling = current.parent()?.join("agent-hud-hook.exe");
-    Some(sibling.to_string_lossy().to_string())
+    Some(hud_core::clients::resolve_hook_exe().to_string_lossy().to_string())
 }
 
 fn toggle_drawer(app: &AppHandle, manager: &HudStateManager) {
@@ -266,7 +264,7 @@ pub fn run() {
             let mgr_tray_click = manager.clone();
             TrayIconBuilder::with_id("main-tray")
                 .icon(app.default_window_icon().unwrap().clone())
-                .tooltip("Agent HUD · 37 Agents & 30d Ledger")
+                .tooltip("Agent HUD · 48 Agents & 30d Ledger")
                 .menu(&tray_menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(move |app, event| match event.id.as_ref() {
@@ -470,6 +468,11 @@ pub fn run() {
             commands::screens::set_hover_state,
             commands::toggle_dnd,
             commands::update_hud_settings,
+            commands::clients::list_client_cards,
+            commands::clients::client_services,
+            commands::clients::set_client_preference,
+            commands::clients::refresh_client,
+            commands::clients::open_client,
             commands::update_appearance,
             commands::visuals::update_hud_visual_config,
             commands::set_hud_mode,

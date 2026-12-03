@@ -17,10 +17,15 @@ pub fn ledger_statistics(
 pub fn ledger_session_usage(
     state: State<'_, AppSharedState>,
     limit: Option<usize>,
+    client: Option<String>,
 ) -> Vec<hud_core::SessionUsageRef> {
-    state
-        .manager
-        .ledger_session_refs(limit.unwrap_or(60).clamp(1, 300))
+    let limit = limit.unwrap_or(60).clamp(1, 300);
+    match client {
+        Some(id) => hud_core::clients::by_id(&id)
+            .map(|client| state.manager.ledger_client_session_refs(limit, &client))
+            .unwrap_or_default(),
+        None => state.manager.ledger_session_refs(limit),
+    }
 }
 
 #[tauri::command]

@@ -77,8 +77,12 @@ pub fn find_shortcut_exe(exe_name: &str) -> Option<PathBuf> {
     let stem = exe_name
         .strip_suffix(".exe")
         .or_else(|| exe_name.strip_suffix(".EXE"))
-        .unwrap_or(exe_name)
-        .to_ascii_lowercase();
+        .unwrap_or(exe_name);
+    find_named_shortcut_exe(stem, exe_name)
+}
+
+pub(crate) fn find_named_shortcut_exe(label: &str, exe_name: &str) -> Option<PathBuf> {
+    let stem = label.to_ascii_lowercase();
     let exe_lower = exe_name.to_ascii_lowercase();
 
     let mut roots = Vec::new();

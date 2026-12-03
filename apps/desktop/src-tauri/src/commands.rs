@@ -38,6 +38,7 @@ pub mod interaction;
 pub mod screens;
 pub mod ledger;
 pub mod visuals;
+pub mod clients;
 
 #[tauri::command]
 pub fn get_snapshot(state: State<'_, AppSharedState>) -> HudSnapshot {
@@ -95,6 +96,7 @@ pub fn update_hud_settings(
     hide_on_fullscreen: Option<bool>,
     daily_budget_usd: Option<f64>,
     wsl_scan_enabled: Option<bool>,
+    approval_timeout_secs: Option<u64>,
 ) -> HudSnapshot {
     let _ = state.manager.update_config(|c| {
         if let Some(v) = sound_enabled {
@@ -114,6 +116,9 @@ pub fn update_hud_settings(
         }
         if let Some(v) = wsl_scan_enabled {
             c.wsl_scan_enabled = v;
+        }
+        if let Some(v) = approval_timeout_secs {
+            c.approval_timeout_secs = hud_core::clients::snap_choice(v);
         }
     });
     state.manager.snapshot()

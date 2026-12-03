@@ -29,3 +29,4 @@ if (-not $Dll) {
 $Dest = Join-Path $TargetDir "WebView2Loader.dll"
 Copy-Item -Path $Dll.FullName -Destination $Dest -Force
 Write-Host "Copied WebView2Loader.dll -> $Dest (from $($Dll.FullName))" -ForegroundColor Green
+exit 0

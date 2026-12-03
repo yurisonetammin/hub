@@ -22,16 +22,18 @@ impl UsageStore {
     // ---------------------------------------------------------- session views
 
     /// Top sessions within the last 90 days (bucket rollups joined with `session_mapping`).
-    pub fn session_refs(&self, limit: usize, pricing: &PriceCtx<'_>) -> Vec<SessionUsageRef> {
-        let since_ms = Utc::now().timestamp_millis() - 90 * 86_400_000;
-        let sql_limit = (limit.saturating_mul(4)).max(600) as i64;
+    pub fn session_refs(&self, limit: usize, pricing: &PriceCtx<'_>, client: Option<&crate::clients::ClientDef>) -> Vec<SessionUsageRef> {
+        let days = if client.is_some() { 30 } else { 90 };
+        let since_ms = Utc::now().timestamp_millis() - days * 86_400_000;
+        let agent_filter = client.map(|client| client.agent.cli_arg());
+        let sql_limit = if client.is_some() { -1 } else { (limit.saturating_mul(4)).max(600) as i64 };
         let sql = format!(
             "SELECT e.agent, e.session_id, COALESCE(sm.parent_id, ''), e.project, e.model,
                     COALESCE(e.provider,''), e.is_local_free, {SELECT_BUCKET_SUMS}, MIN(e.at_ms), MAX(e.at_ms),
                     COALESCE(sm.title, ''), COALESCE(sm.cwd, ''), COALESCE(sm.client_surface, '')
              FROM usage_bucket e
              LEFT JOIN session_mapping sm ON sm.agent = e.agent AND sm.session_id = e.session_id
-             WHERE e.at_ms >= ?1
+             WHERE e.at_ms >= ?1 AND (?3 IS NULL OR e.agent = ?3)
              GROUP BY e.agent, e.session_id, e.provider, e.model, e.is_local_free
              ORDER BY MAX(e.at_ms) DESC
              LIMIT ?2"
@@ -39,7 +41,7 @@ impl UsageStore {
         let Ok(mut stmt) = self.conn.prepare(&sql) else {
             return Vec::new();
         };
-        let Ok(rows) = stmt.query_map(rusqlite::params![since_ms, sql_limit], |r| {
+        let Ok(rows) = stmt.query_map(rusqlite::params![since_ms, sql_limit, agent_filter], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -61,6 +63,13 @@ impl UsageStore {
         let mut refs: Vec<SessionUsageRef> = Vec::new();
         for (agent, session_id, parent, project, model, provider, is_local_free, sums, first, last, title, cwd, surface) in rows.flatten() {
             let Ok(agent) = AgentKind::from_str(&agent) else { continue };
+            if let Some(client) = client {
+                if crate::clients::client_id(agent, Some(&surface)) != client.id
+                    || (refs.len() >= limit && !refs.iter().any(|row| row.session_id == session_id))
+                {
+                    continue;
+                }
+            }
             let cost = pricing.cost(agent, &provider, &model, is_local_free, &sums.tokens());
             if let Some(existing) = refs
                 .iter_mut()

@@ -186,7 +186,7 @@ export function NotchSurface({
               greyNumberOpacity={cfg.grey_number_opacity ?? 0.65}
               light={light}
               livingBots={cfg.living_bots ?? true}
-              showBot={(cfg.living_bots ?? true) && hudHovered}
+              showBot={(cfg.living_bots ?? true) && (expanded || hudHovered)}
               reducedMotion={cfg.motion_level === "reduced"}
               separatesAgents={Boolean(cfg.separates_agents)}
               focusAgent={focusAgent}

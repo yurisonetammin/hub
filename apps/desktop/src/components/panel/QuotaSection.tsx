@@ -12,6 +12,7 @@ import { AgentIcon, getAgentMeta } from "../AgentBadge";
 import { formatCompactTokens } from "../usage-meter";
 import { AccountSection } from "./AccountSection";
 import { MetricPicker } from "./MetricPicker";
+import { ProviderQuickActions } from "./ProviderQuickActions";
 import {
   DENSITY_METRICS,
   getPanelPalette,
@@ -111,6 +112,7 @@ export const SourceProviderBlock = memo(function SourceProviderBlock({
         >
           {title}
         </strong>
+        <ProviderQuickActions label={title} onStats={onStats} />
         {hasQuotaMetrics && (
           <MetricPicker
             selected={activeMeasure}

@@ -1,5 +1,7 @@
 pub mod account_monitor;
 pub mod agents;
+pub mod clients;
+pub mod lan;
 pub mod hooks_config;
 pub mod ledger;
 pub mod protocol;

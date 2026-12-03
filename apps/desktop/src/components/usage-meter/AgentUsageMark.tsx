@@ -30,6 +30,7 @@ export interface AgentUsageMarkProps {
   light: boolean;
   livingBots?: boolean;
   showBot?: boolean;
+  botMark?: string;
   reducedMotion?: boolean;
   showNumber?: boolean;
   activity?: string;
@@ -41,6 +42,7 @@ export interface AgentUsageMarkProps {
   onHover?: (agent: AgentKind | null) => void;
   renderBot?: (props: {
     agent: AgentKind;
+    mark?: string;
     status: SessionStatus;
     size: number;
     activity?: string;
@@ -69,6 +71,7 @@ export function AgentUsageMark({
   light,
   livingBots = false,
   showBot,
+  botMark,
   reducedMotion = false,
   showNumber = true,
   activity,
@@ -127,6 +130,7 @@ export function AgentUsageMark({
     renderBot ? (
       renderBot({
         agent,
+        mark: botMark,
         status,
         size: logoSize,
         activity,
@@ -135,6 +139,7 @@ export function AgentUsageMark({
     ) : (
       <BotMark
         agent={agent}
+        mark={botMark}
         status={status}
         size={logoSize}
         enabled

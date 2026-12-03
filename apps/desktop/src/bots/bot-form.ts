@@ -155,17 +155,18 @@ export function makeForm(
   artwork: HTMLCanvasElement,
   light: boolean,
   accentColor?: string,
+  mark?: string,
 ): BotForm {
   let forms = formCache.get(artwork);
   if (!forms) {
     forms = new Map();
     formCache.set(artwork, forms);
   }
-  const cacheKey = `${agent}:${light}:${accentColor ?? ""}`;
+  const cacheKey = `${mark ?? agent}:${light}:${accentColor ?? ""}`;
   const hit = forms.get(cacheKey);
   if (hit) return hit;
 
-  const s = botSpecForAgent(agent, light, accentColor);
+  const s = botSpecForAgent(mark || agent, light, accentColor);
   const logo = reaches(
     artwork.getContext("2d")!.getImageData(0, 0, 256, 256).data,
     s.center,

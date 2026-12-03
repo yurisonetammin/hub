@@ -131,7 +131,7 @@ impl HudStateManager {
                 )
                 || new_reply.is_some()
             {
-                if entry.status == SessionStatus::Done {
+                if entry.status == SessionStatus::Done && prev_status != Some(SessionStatus::Done) {
                     pending_notify = Some(HudNotificationEvent {
                         kind: NotifyKind::SessionDone,
                         agent,
@@ -163,7 +163,17 @@ impl HudStateManager {
         }
 
         if let Some(ev) = pending_notify {
-            self.emit_notification(ev);
+            let (config, surface) = {
+                let guard = self.inner.lock().expect("HudStateInner mutex poisoned");
+                let surface = guard
+                    .sessions
+                    .get(&session_id)
+                    .and_then(|session| session.client_surface.clone());
+                (guard.config.clone(), surface)
+            };
+            if crate::clients::allow_notify(&config, ev.agent, surface.as_deref()) {
+                self.emit_notification(ev);
+            }
         }
     }
 

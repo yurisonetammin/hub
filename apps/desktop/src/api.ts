@@ -93,6 +93,7 @@ export const api = {
     hide_on_fullscreen?: boolean;
     daily_budget_usd?: number;
     wsl_scan_enabled?: boolean;
+    approval_timeout_secs?: number;
   }) =>
     invoke<HudSnapshot>("update_hud_settings", {
       soundEnabled: settings.sound_enabled,
@@ -101,6 +102,7 @@ export const api = {
       hideOnFullscreen: settings.hide_on_fullscreen,
       dailyBudgetUsd: settings.daily_budget_usd,
       wslScanEnabled: settings.wsl_scan_enabled,
+      approvalTimeoutSecs: settings.approval_timeout_secs,
     }),
   updateAppearance: (settings: {
     theme?: ThemePreset;
@@ -182,8 +184,8 @@ export const api = {
   // Ledger analytics (SQLite-backed)
   ledgerStatistics: (query: StatisticsQuery = {}) =>
     invoke<StatisticsResponse>("ledger_statistics", { query }),
-  ledgerSessionUsage: (limit = 60) =>
-    invoke<SessionUsageRef[]>("ledger_session_usage", { limit }),
+  ledgerSessionUsage: (limit = 60, client?: string) =>
+    invoke<SessionUsageRef[]>("ledger_session_usage", { limit, client }),
   ledgerSessionDetail: (agent: AgentKind, sessionId: string) =>
     invoke<SessionUsageDetail | null>("ledger_session_detail", {
       agent,
@@ -209,6 +211,19 @@ export const api = {
     invoke<void>("simulate_approval", { agent, highRisk }),
   simulateSessionEvent: (agent: AgentKind, status: SessionStatus) =>
     invoke<void>("simulate_session_event", { agent, status }),
+  listClientCards: () => invoke<import("./windows/settings/agents/clientModel").ClientCard[]>("list_client_cards"),
+  setClientPreference: (id: string, patch: import("./windows/settings/agents/clientModel").ClientPrefPatch) =>
+    invoke<import("./windows/settings/agents/clientModel").ClientCard>("set_client_preference", {
+      id,
+      enabled: patch.enabled,
+      live: patch.live,
+      notifyDone: patch.notify_done,
+      answer: patch.answer,
+      autoApprove: patch.auto_approve,
+    }),
+  refreshClient: (id: string) =>
+    invoke<import("./windows/settings/agents/clientModel").ClientCard>("refresh_client", { id }),
+  openClient: (id: string) => invoke<void>("open_client", { id }),
   getHookConfigs: () => invoke<HookConfigStatus[]>("get_hook_configs"),
   installHookConfig: (agent: AgentKind) =>
     invoke<HookConfigStatus>("install_hook_config", { agent }),

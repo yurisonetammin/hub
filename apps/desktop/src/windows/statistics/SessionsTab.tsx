@@ -12,6 +12,7 @@ import {
   type SortMode,
 } from "../../components/statistics/sessions/SessionsFilterControls";
 import { TodayCard } from "../../components/statistics/sessions/TodayCard";
+import { SubagentTimeline } from "../../components/statistics/sessions/SubagentTimeline";
 import { TokenBreakdownCard } from "../../components/statistics/sessions/TokenBreakdownCard";
 import { TurnBarsChart } from "../../components/statistics/sessions/TurnBarsChart";
 import {
@@ -252,6 +253,7 @@ export function SessionsTab({ snapshot, light, refreshTick, onToast }: SessionsT
               contextWindow={detail?.context_window || selected.context_window || 0}
             />
             <TokenBreakdownCard tokens={detail?.totals.tokens ?? selected.tokens} />
+            <SubagentTimeline parent={selected} rows={data ?? []} />
           </>
         ) : (
           <div

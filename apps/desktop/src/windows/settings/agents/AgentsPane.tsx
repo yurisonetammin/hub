@@ -1,262 +1,141 @@
-import { useMemo, useState } from "react";
-import { ChevronRight, RefreshCw, Search } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { ChevronRight, Search } from "lucide-react";
+import { api } from "../../../api";
 import { AgentIcon } from "../../../components/AgentBadge";
 import { MessagingSettings } from "../../../components/MessagingSettings";
 import { useI18n } from "../../../i18n";
 import type { HudSnapshotEx } from "../../../screenTypes";
-import type { AgentKind, HookConfigStatus } from "../../../types";
-import {
-  CollapsibleCard,
-  SettingsSection,
-  SettingsStatusPill,
-  pickText,
-} from "../settingsShared";
-import { AgentDetailPane } from "./AgentDetailPane";
-import {
-  buildAgentModels,
-  groupAgentModels,
-  type AgentListSection,
-  type AgentRowModel,
-} from "./agentGroups";
-
-interface Props {
-  snapshot: HudSnapshotEx;
-  hookConfigs: HookConfigStatus[];
-  onRefreshDiagnostics: () => Promise<void>;
-  onToast: (msg: string) => void;
-}
+import type { HookConfigStatus } from "../../../types";
+import { CollapsibleCard, SettingsSection, SettingsStatusPill, pickText } from "../settingsShared";
+import { ClientDetail } from "./ClientDetail";
+import { vendorLabel, type ClientCard } from "./clientModel";
 
 export function AgentsPane({
   snapshot,
   hookConfigs,
   onRefreshDiagnostics,
   onToast,
-}: Props) {
+}: {
+  snapshot: HudSnapshotEx;
+  hookConfigs: HookConfigStatus[];
+  onRefreshDiagnostics: () => Promise<void>;
+  onToast: (msg: string) => void;
+}) {
   const { t, resolvedLang } = useI18n();
-  const [selectedAgent, setSelectedAgent] = useState<AgentKind | null>(null);
+  const [cards, setCards] = useState<ClientCard[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [error, setError] = useState("");
 
-  const models = useMemo(
-    () => buildAgentModels(snapshot, hookConfigs),
-    [snapshot, hookConfigs],
-  );
-
-  const normalizedQuery = query.trim().toLowerCase();
-
-  const { detectedSections, otherSections, otherCount } = useMemo(() => {
-    const matches = (m: AgentRowModel) => {
-      if (!normalizedQuery) return true;
-      return (
-        m.label.toLowerCase().includes(normalizedQuery) ||
-        m.agent.toLowerCase().includes(normalizedQuery) ||
-        m.accounts.some((a) =>
-          (a.account_label ?? "").toLowerCase().includes(normalizedQuery),
-        )
-      );
-    };
-
-    const filtered = models.filter(matches);
-    if (normalizedQuery) {
-      return {
-        detectedSections: groupAgentModels(filtered, resolvedLang),
-        otherSections: [] as AgentListSection[],
-        otherCount: 0,
-      };
+  const reload = async () => {
+    try {
+      setCards(await api.listClientCards());
+      setError("");
+    } catch (err) {
+      setError(String(err));
     }
+  };
 
-    const found = filtered.filter((m) => m.detected);
-    const missing = filtered.filter((m) => !m.detected);
+  useEffect(() => {
+    void reload();
+  }, [snapshot.generated_at_ms, snapshot.accounts.length]);
 
-    // On a fresh install where nothing is detected yet, surface the core popular
-    // agents in the primary list so Screenshot 3's layout still shines.
-    const primary = found.length > 0 ? found : filtered.slice(0, 12);
-    const secondary = found.length > 0 ? missing : filtered.slice(12);
+  const visible = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return cards.filter((card) => {
+      if (!needle) return true;
+      return card.label.toLowerCase().includes(needle) || card.id.includes(needle) || card.vendor.includes(needle);
+    });
+  }, [cards, query]);
 
-    return {
-      detectedSections: groupAgentModels(primary, resolvedLang),
-      otherSections: groupAgentModels(secondary, resolvedLang),
-      otherCount: secondary.length,
-    };
-  }, [models, normalizedQuery, resolvedLang]);
-
-  if (selectedAgent) {
-    const hook = hookConfigs.find((c) => c.agent === selectedAgent);
+  const current = cards.find((card) => card.id === selected);
+  if (current) {
     return (
-      <AgentDetailPane
-        agent={selectedAgent}
+      <ClientDetail
+        card={current}
         snapshot={snapshot}
-        hookConfig={hook}
-        onBack={() => setSelectedAgent(null)}
+        hookConfig={current.id === current.agent ? hookConfigs.find((hook) => hook.agent === current.agent) : undefined}
+        onBack={() => setSelected(null)}
         onRefreshDiagnostics={onRefreshDiagnostics}
         onToast={onToast}
+        onPatch={async (id, patch) => {
+          const next = await api.setClientPreference(id, patch);
+          setCards((prev) => prev.map((card) => (card.id === next.id ? next : card)));
+        }}
+        onRefresh={async (id) => {
+          const next = await api.refreshClient(id);
+          setCards((prev) => prev.map((card) => (card.id === next.id ? next : card)));
+          onToast(t("clients.refresh_ok"));
+        }}
       />
     );
   }
 
-  const renderRow = (row: AgentRowModel, indented: boolean) => (
-    <button
-      key={row.agent}
-      type="button"
-      onClick={() => setSelectedAgent(row.agent)}
-      className={`flex w-full min-h-[40px] items-center gap-2.5 py-2 pr-3 text-left text-[13px] transition hover:bg-black/[0.04] dark:hover:bg-white/[0.04] cursor-pointer ${
-        indented ? "pl-7" : "pl-3.5"
-      }`}
-      style={{ color: "var(--hud-text)" }}
-    >
-      <AgentIcon agent={row.agent} size={18} />
-      <span className="min-w-0 flex-1 truncate font-normal">{row.label}</span>
-      <span className="flex shrink-0 items-center gap-1.5">
-        {row.hasLiveStatus && (
-          <SettingsStatusPill tone="neutral">
-            {t("settings.badge_live_status")}
-          </SettingsStatusPill>
-        )}
-        {row.hasAnswers && (
-          <SettingsStatusPill tone="neutral">
-            {t("settings.badge_answers")}
-          </SettingsStatusPill>
-        )}
-        {row.hook?.stale_path && (
-          <SettingsStatusPill tone="amber">
-            {t("hooks.stale_path")}
-          </SettingsStatusPill>
-        )}
-      </span>
-      <ChevronRight
-        className="h-3.5 w-3.5 shrink-0"
-        style={{ color: "var(--hud-text-muted)" }}
-      />
-    </button>
-  );
-
-  const renderSections = (sections: AgentListSection[]) => (
-    <div
-      className="divide-y"
-      style={{ borderColor: "var(--hud-border-subtle)" }}
-    >
-      {sections.map((section) => {
-        if (!section.vendorName) {
-          return (
-            <div key={section.key}>
-              {section.rows.map((r) => renderRow(r, false))}
-            </div>
-          );
-        }
-        return (
-          <div
-            key={section.key}
-            role="group"
-            aria-label={section.vendorName}
-            className="py-1"
-          >
-            <button
-              type="button"
-              onClick={() => setSelectedAgent(section.rows[0].agent)}
-              className="flex w-full items-center gap-1.5 px-3.5 pt-1.5 pb-1 text-left text-[11px] font-medium transition hover:opacity-90 cursor-pointer"
-              style={{ color: "var(--hud-text-muted)" }}
-            >
-              <span>{section.vendorName}</span>
-              <ChevronRight className="h-3 w-3 opacity-70" />
-              {section.sharedEmails.length > 0 && (
-                <span className="ml-auto inline-flex items-center gap-1.5 min-w-0">
-                  <span className="truncate text-[11px]">
-                    {section.sharedEmails[0]}
-                  </span>
-                  <SettingsStatusPill tone="neutral">
-                    {t("settings.badge_merged")}
-                  </SettingsStatusPill>
-                </span>
-              )}
-            </button>
-            {section.rows.map((r) => renderRow(r, true))}
-          </div>
-        );
-      })}
-    </div>
-  );
+  const active = visible.filter((card) => !card.legacy);
+  const legacy = visible.filter((card) => card.legacy);
+  const groups = groupCards(active);
 
   return (
     <div className="space-y-5">
-      <SettingsSection
-        title={pickText(resolvedLang, {
-          zh: "智能体消息传递",
-          en: "Agent messaging",
-          ja: "エージェント間メッセージ",
-        })}
-      >
-        <div className="p-3.5">
-          <MessagingSettings onNotice={onToast} />
-        </div>
+      <SettingsSection title={pickText(resolvedLang, { zh: "智能体消息传递", en: "Agent messaging", ja: "エージェント間メッセージ" })}>
+        <div className="p-3.5"><MessagingSettings onNotice={onToast} /></div>
       </SettingsSection>
-
-      {/* Search + Refresh bar */}
-      <div className="flex items-center gap-2">
-        <div className="relative flex-1">
-          <Search
-            className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2"
-            style={{ color: "var(--hud-text-muted)" }}
-          />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("hooks.search_placeholder")}
-            className="w-full rounded-[8px] border py-1.5 pl-8 pr-3 text-[12px] outline-none"
-            style={{
-              backgroundColor: "var(--hud-card)",
-              borderColor: "var(--hud-card-border)",
-              color: "var(--hud-text)",
-            }}
-          />
-        </div>
-        <button
-          type="button"
-          onClick={() => void onRefreshDiagnostics()}
-          className="inline-flex shrink-0 items-center gap-1 rounded-[8px] border px-2.5 py-1.5 text-[11.5px] transition hover:opacity-90 cursor-pointer"
-          style={{
-            borderColor: "var(--hud-card-border)",
-            backgroundColor: "var(--hud-card)",
-            color: "var(--hud-text-secondary)",
-          }}
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-          {t("quota.refresh")}
-        </button>
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2" style={{ color: "var(--hud-text-muted)" }} />
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder={t("clients.search")}
+          className="w-full rounded-lg border py-2 pl-8 pr-3 text-[13px]"
+          style={{ borderColor: "var(--hud-border)", background: "var(--hud-card)", color: "var(--hud-text)" }}
+        />
       </div>
-
-      {/* Primary detected agents */}
-      <SettingsSection
-        title={pickText(resolvedLang, {
-          zh: "你的智能体",
-          en: "Your agents",
-          ja: "利用中のエージェント",
-        })}
-      >
-        {detectedSections.length === 0 ? (
-          <div
-            className="px-4 py-6 text-center text-[12px]"
-            style={{ color: "var(--hud-text-muted)" }}
-          >
-            {t("hooks.no_match")}
+      {error && <div className="text-[12px]" style={{ color: "var(--hud-danger, #e11d48)" }}>{error}</div>}
+      <SettingsSection title={t("settings.sidebar_agents")}>
+        {groups.map((group) => (
+          <div key={group.vendor}>
+            <div className="px-3.5 pt-2 text-[11px] font-medium" style={{ color: "var(--hud-text-muted)" }}>
+              {vendorLabel(group.vendor, resolvedLang)}
+              {group.merged && <span className="ml-2"><SettingsStatusPill tone="neutral">{t("clients.merged")}</SettingsStatusPill></span>}
+            </div>
+            {group.rows.map((card) => (
+              <button key={card.id} type="button" onClick={() => setSelected(card.id)} className="flex w-full min-h-[40px] items-center gap-2 px-3.5 py-2 text-left text-[13px] cursor-pointer" style={{ color: "var(--hud-text)" }}>
+                <AgentIcon agent={card.agent} size={18} />
+                <span className="min-w-0 flex-1 truncate">{card.label}</span>
+                <SettingsStatusPill tone="neutral">{t(`clients.presence_${card.presence}`)}</SettingsStatusPill>
+                {!card.enabled && <SettingsStatusPill tone="amber">{t("clients.state_off")}</SettingsStatusPill>}
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            ))}
           </div>
-        ) : (
-          renderSections(detectedSections)
-        )}
+        ))}
       </SettingsSection>
-
-      {/* Undetected / other agents folded in a collapsible card */}
-      {otherCount > 0 && (
-        <CollapsibleCard
-          title={pickText(resolvedLang, {
-            zh: "未在此电脑上检测到",
-            en: "Not on this computer",
-            ja: "このPCでは未検出",
-          })}
-          summary={otherCount}
-        >
-          {renderSections(otherSections)}
+      {legacy.length > 0 && (
+        <CollapsibleCard title={t("clients.legacy")} defaultOpen={false}>
+          {legacy.map((card) => (
+            <button key={card.id} type="button" onClick={() => setSelected(card.id)} className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-[13px] cursor-pointer" style={{ color: "var(--hud-text)" }}>
+              <AgentIcon agent={card.agent} size={18} />
+              <span className="flex-1 truncate">{card.label}</span>
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          ))}
         </CollapsibleCard>
       )}
     </div>
   );
+}
+
+function groupCards(cards: ClientCard[]) {
+  const order: string[] = [];
+  const map = new Map<string, ClientCard[]>();
+  for (const card of [...cards].sort((a, b) => a.rank - b.rank)) {
+    const rows = map.get(card.vendor) ?? [];
+    if (rows.length === 0) order.push(card.vendor);
+    rows.push(card);
+    map.set(card.vendor, rows);
+  }
+  return order.map((vendor) => {
+    const rows = map.get(vendor) ?? [];
+    return { vendor, rows, merged: rows.some((card) => card.merged) };
+  });
 }

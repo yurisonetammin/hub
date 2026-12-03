@@ -37,24 +37,24 @@ impl Outcome {
     }
 }
 
-pub(super) fn send(data: &Path, target: &SessionView, id: &str, text: &str, steer: bool, as_user: bool) -> Outcome {
+pub(super) fn send(data: &Path, target: &SessionView, id: &str, text: &str, steer: bool, as_user: bool, model: Option<&str>) -> Outcome {
     match target.agent {
         AgentKind::Codex if steer => codex::steer(&target.id, id, text),
         AgentKind::Codex => codex::send(target, id, text),
         AgentKind::ClaudeCode => claude::send(data, &target.id, id, text, as_user),
         AgentKind::Antigravity => antigravity::send(&target.id, text),
-        client if addons::CLIENTS.contains(&client) => addons::send(data, client, &target.id, id, text, steer),
+        client if addons::CLIENTS.contains(&client) => addons::send(data, client, &target.id, id, text, steer, model),
         _ if super::stop_mailbox::supports(target) => super::stop_mailbox::enqueue(data, target, id, text),
         _ => Outcome::failed("This client can connect to MCP, but has no registered native delivery route on Windows."),
     }
 }
 
-pub(super) fn start(data: &Path, agent: AgentKind, id: &str, folder: &Path, text: &str, model: Option<&str>) -> Outcome {
+pub(super) fn start(data: &Path, agent: AgentKind, id: &str, folder: &Path, text: &str, model: Option<&str>, effort: Option<&str>) -> Outcome {
     match agent {
-        AgentKind::Codex => codex::start(id, folder, text, model),
+        AgentKind::Codex => codex::start(id, folder, text, model, effort),
         AgentKind::ClaudeCode => claude::start(data, folder, text, model),
         AgentKind::Antigravity => antigravity::start(folder, text, model),
-        AgentKind::DeepSeek => addons::start(data, id, folder, text, model),
+        AgentKind::DeepSeek => addons::start(data, id, folder, text, model, effort),
         _ => Outcome::failed("This client cannot start a local session through Agent HUD."),
     }
 }
@@ -69,10 +69,14 @@ pub(super) fn can_start(data: &Path, client: AgentKind) -> bool {
     }
 }
 
-pub(super) fn reachability(data: &Path, session: &SessionView) -> (Option<bool>, Option<&'static str>) {
+pub(super) fn reachability(data: &Path, session: &SessionView, messages_on: bool) -> (Option<bool>, Option<&'static str>) {
+    if !messages_on {
+        return (Some(false), Some("Messages to this client are turned off."));
+    }
     match session.agent {
         AgentKind::Codex if uuid::Uuid::parse_str(&session.id).is_err() => (Some(false), Some("Waiting for a Codex thread id.")),
         AgentKind::Codex if codex::executable().is_none() => (Some(false), Some("Codex CLI was not found.")),
+        AgentKind::Codex if !codex::thread_open_for(session) && !codex::desktop_installed() => (None, Some("The Codex thread is not open and Codex Desktop is not installed.")),
         AgentKind::Codex => (Some(true), None),
         AgentKind::ClaudeCode if claude::checked_in(data, &session.id) => (Some(true), None),
         AgentKind::ClaudeCode => (Some(false), Some("This session has not checked in with the Agent HUD Claude Code plugin.")),
@@ -101,13 +105,24 @@ pub(super) fn models(data: &Path, client: AgentKind, sessions: &[SessionView]) -
     };
     let mut value = listed.unwrap_or_else(|reason| json!({"reason":reason,"models":[]}));
     value["client"] = json!(client_id(client));
-    value["atStart"] = json!(can_start(data, client));
-    value["perMessage"] = json!(false);
+    let desktop = client == AgentKind::Codex && codex::desktop_installed();
+    value["atStart"] = json!(can_start(data, client) && !desktop);
+    value["reasoningEffortAtStart"] = json!((client == AgentKind::Codex && can_start(data, client) && !desktop) || client == AgentKind::DeepSeek);
+    value["perMessage"] = json!(client == AgentKind::DeepSeek);
     if value["default"].is_null() {
         value["lastObservedModel"] = json!(sessions.iter().filter(|session| session.agent == client)
             .max_by_key(|session| session.updated_at_ms).and_then(|session| session.model.as_deref()));
     }
     value
+}
+
+pub(super) fn desktop_app(data: &Path, client: AgentKind) -> bool {
+    match client {
+        AgentKind::Codex => codex::desktop_installed(),
+        AgentKind::DeepSeek => addons::desktop_host(data),
+        AgentKind::Antigravity => antigravity::running(),
+        _ => false,
+    }
 }
 
 fn path_executable(basename: &str, fallback: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
@@ -116,6 +131,6 @@ fn path_executable(basename: &str, fallback: impl IntoIterator<Item = PathBuf>) 
         .find(|path| path.is_file())
 }
 
-fn user_home() -> Option<PathBuf> {
+pub(super) fn user_home() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from)
 }

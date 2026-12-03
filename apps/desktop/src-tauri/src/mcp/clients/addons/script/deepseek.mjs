@@ -36,7 +36,13 @@ export function apply(ctx) {
       const groups = Array.isArray(entries?.groups) ? entries.groups : [];
       models = {
         default: defaults()?.currentSelection?.() ?? entries?.default,
-        groups: groups.map((group) => ({ id: group.id, models: group.models?.map(({ id, name }) => ({ id, name })) ?? [] })),
+        groups: groups.map((group) => ({
+          id: group.id,
+          models: group.models?.map(({ id, name, supportedReasoningEfforts, defaultReasoningEffort }) => ({
+            id, name, supportedReasoningEfforts: supportedReasoningEfforts ?? null, defaultReasoningEffort: defaultReasoningEffort ?? null,
+          })) ?? [],
+        })),
+        defaultReasoningEffort: entries?.defaultReasoningEffort ?? null,
       };
     } catch {}
   }
@@ -70,6 +76,7 @@ export function apply(ctx) {
         return;
       }
       const turn = agent.phase?.turn;
+      if (prompt.model) await chooseModel(agent.id, prompt.model);
       const response = await submit(agent.id, prompt, steer ? "steer" : "queue");
       if (response?.accepted === false) { prompt.report({ refused: "DeepSeek Harness refused the prompt." }); return; }
       const latest = steer ? agents().find((value) => value.id === agent.id) : undefined;
@@ -92,6 +99,13 @@ export function apply(ctx) {
     }
   }
 
+  async function chooseEffort(sessionId, effort) {
+    if (typeof effort !== "string" || !effort) return;
+    const set = controller()?.setReasoningEffort;
+    if (typeof set !== "function") return;
+    await set.call(controller(), { sessionId, effort }).catch(() => {});
+  }
+
   async function startSession(prompt) {
     let sessionId;
     try {
@@ -104,6 +118,7 @@ export function apply(ctx) {
       if (!validId(sessionId)) throw new Error("No session was returned.");
       prompt.report({ sessionId });
       await chooseModel(sessionId, prompt.model);
+      await chooseEffort(sessionId, prompt.reasoningEffort);
       const response = await submit(sessionId, prompt, "queue");
       if (response?.accepted === false) { prompt.report({ sessionId, refused: "The first prompt was refused." }); return; }
       prompt.report({ sessionId, startedAt: Date.now() });

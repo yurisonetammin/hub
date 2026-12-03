@@ -7,7 +7,6 @@ license.workspace = true
 [lib]
 name = "agent_hud_lib"
 crate-type = ["rlib"]
-test = false
 
 [[bin]]
 name = "agent-hud"
@@ -31,6 +30,7 @@ serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true
 chrono.workspace = true
+zstd.workspace = true
 uuid.workspace = true
 tracing.workspace = true
 url.workspace = true

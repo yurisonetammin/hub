@@ -68,6 +68,31 @@ fn thread_open(home: &Path, id: &str) -> bool {
 
 pub fn owner_available() -> bool { codex_owner_available() }
 
+pub fn desktop_installed() -> bool {
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let roots = vec![
+        local.as_ref().map(|root| root.join("Programs").join("Codex").join("Codex.exe")),
+        local.as_ref().map(|root| root.join("OpenAI").join("Codex").join("Codex.exe")),
+        local.as_ref().map(|root| root.join("Programs").join("OpenAI").join("Codex.exe")),
+        local.as_ref().map(|root| root.join("Programs").join("ChatGPT").join("ChatGPT.exe")),
+        local.as_ref().map(|root| root.join("OpenAI").join("ChatGPT").join("ChatGPT.exe")),
+        local.as_ref().map(|root| root.join("Microsoft").join("WindowsApps").join("ChatGPT.exe")),
+        local.as_ref().map(|root| root.join("Microsoft").join("WindowsApps").join("Codex.exe")),
+        super::user_home().map(|root| root.join("AppData").join("Local").join("Programs").join("Codex").join("Codex.exe")),
+    ];
+    if roots.into_iter().flatten().any(|path| path.is_file()) { return true; }
+    let Some(packages) = local.map(|root| root.join("Packages")) else { return false };
+    std::fs::read_dir(packages).into_iter().flatten().flatten().any(|entry| {
+        entry.file_name().to_string_lossy().starts_with("OpenAI.")
+    })
+}
+
+pub fn thread_open_for(session: &SessionView) -> bool {
+    let Ok(thread) = Uuid::parse_str(&session.id) else { return false };
+    let Some(home) = active_home(thread, session).or_else(default_home) else { return false };
+    thread_open(&home, &thread.to_string())
+}
+
 pub fn steer(thread: &str, id: &str, text: &str) -> Outcome {
     match tauri::async_runtime::block_on(steer_codex_turn(thread, &format!("agent-hud:{id}"), text)) {
         Ok(turn) => Outcome { turn: Some(turn), ..Outcome::success("steered") },
@@ -112,7 +137,10 @@ fn wake(mut receipt: Outcome, home: &Path, thread: Uuid) -> Outcome {
     receipt
 }
 
-pub fn start(id: &str, folder: &Path, text: &str, model: Option<&str>) -> Outcome {
+pub fn start(id: &str, folder: &Path, text: &str, model: Option<&str>, effort: Option<&str>) -> Outcome {
+    if desktop_installed() && (model.is_some() || effort.is_some()) {
+        return Outcome::failed("Codex Desktop starts a new thread in its own model and reasoning effort.");
+    }
     let Some(executable) = executable() else { return Outcome::failed("Codex CLI was not found."); };
     let Some(home) = default_home() else { return Outcome::failed("Codex home was not found."); };
     let mut server = match Rpc::open(&executable, Some(&home)) {
@@ -121,6 +149,7 @@ pub fn start(id: &str, folder: &Path, text: &str, model: Option<&str>) -> Outcom
     };
     let mut params = json!({"cwd": folder,"ephemeral":false});
     if let Some(model) = model { params["model"] = model.into(); }
+    if let Some(effort) = effort { params["reasoningEffort"] = effort.into(); }
     let started = match server.request("thread/start", params) {
         Ok(result) => result,
         Err(RpcError::Rejected(reason)) => return Outcome::failed(reason),
@@ -154,7 +183,9 @@ pub fn models() -> Result<Value, String> {
         for row in page["data"].as_array().into_iter().flatten() {
             let Some(id) = row["id"].as_str().or_else(|| row["model"].as_str()) else { continue; };
             if default.is_none() && row["isDefault"] == true { default = Some(id.to_owned()); }
-            models.push(json!({"id":id,"name":row["displayName"].as_str().unwrap_or(id)}));
+            let efforts = row.get("supportedReasoningEfforts").or_else(|| row.get("reasoningEfforts")).or_else(|| row.get("supported_reasoning_efforts")).cloned().unwrap_or(Value::Null);
+            let default_effort = row.get("defaultReasoningEffort").or_else(|| row.get("default_reasoning_effort")).cloned().unwrap_or(Value::Null);
+            models.push(json!({"id":id,"name":row["displayName"].as_str().unwrap_or(id),"supportedReasoningEfforts":efforts,"defaultReasoningEffort":default_effort}));
         }
         cursor = page["nextCursor"].clone();
         if !cursor.is_string() { break; }

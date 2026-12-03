@@ -1,12 +1,23 @@
+mod chain;
+pub(crate) mod client_setup;
 mod clients;
+mod commit;
+mod flights;
+mod follow_up;
 mod journal;
+mod listing;
 mod messages;
+mod preferences;
+mod prompt;
 mod relay;
 mod sender;
 mod stop_mailbox;
 mod tools;
+mod transcript;
 
+pub use flights::Flight;
 pub use journal::MessageReceipt;
+pub use preferences::Preferences;
 pub use relay::run_relay;
 pub use sender::CallContext;
 pub use tools::tool;
@@ -19,12 +30,11 @@ use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, Weak},
+    sync::{Arc, Mutex, Weak},
 };
 
 const REQUEST_LIMIT: usize = 2 * 1024 * 1024;
 const RESPONSE_LIMIT: usize = 8 * 1024 * 1024;
-const CHAIN_LIMIT: u8 = 4;
 
 type ExtraHandler = dyn Fn(&str, Value, &CallContext) -> Result<Value, String> + Send + Sync;
 
@@ -36,11 +46,11 @@ struct ExtraTools {
 struct Inner {
     manager: HudStateManager,
     directory: PathBuf,
-    enabled: AtomicBool,
+    preferences: Mutex<preferences::Preferences>,
     extra: Mutex<Option<ExtraTools>>,
     journal: Mutex<journal::Journal>,
     gates: Mutex<HashMap<String, Weak<Mutex<()>>>>,
-    emit: Box<dyn Fn(MessageReceipt) + Send + Sync>,
+    emit: Box<dyn Fn(flights::Flight) + Send + Sync>,
     server: Mutex<Option<PipeServerHandle>>,
 }
 
@@ -51,16 +61,15 @@ impl McpHost {
     pub fn new(
         manager: HudStateManager,
         data_dir: PathBuf,
-        emit: impl Fn(MessageReceipt) + Send + Sync + 'static,
+        emit: impl Fn(flights::Flight) + Send + Sync + 'static,
     ) -> Self {
         let directory = data_dir.join("mcp");
-        let enabled = std::fs::read(directory.join("messaging-enabled"))
-            .is_ok_and(|text| text == b"true");
+        let preferences = preferences::Preferences::load(&directory);
         let journal = journal::Journal::load(directory.clone());
         Self(Arc::new(Inner {
             manager,
             directory,
-            enabled: AtomicBool::new(enabled),
+            preferences: Mutex::new(preferences),
             extra: Mutex::new(None),
             journal: Mutex::new(journal),
             gates: Mutex::new(HashMap::new()),
@@ -77,20 +86,35 @@ impl McpHost {
         *self.0.extra.lock().unwrap() = Some(ExtraTools { tools, handler: Arc::new(handler) });
     }
 
+    pub fn preferences(&self) -> preferences::Preferences {
+        self.0.preferences.lock().unwrap().clone()
+    }
+
+    pub fn update_preferences(&self, next: preferences::Preferences) -> Result<preferences::Preferences, String> {
+        let mut next = next;
+        if next.limit == Some(0) { next.limit = Some(preferences::DEFAULT_LIMIT); }
+        next.save(&self.0.directory)?;
+        *self.0.preferences.lock().unwrap() = next.clone();
+        Ok(next)
+    }
+
     pub fn status(&self) -> Value {
+        let preferences = self.preferences();
         json!({
-            "enabled": self.enabled(),
+            "enabled": preferences.enabled,
             "running": self.0.server.lock().unwrap().as_ref().is_some_and(PipeServerHandle::is_listening),
             "command": std::env::current_exe().ok(),
             "args": ["--mcp"],
             "claudePluginDir": self.0.directory.join("claude-plugin"),
-            "chainLimit": CHAIN_LIMIT,
+            "passLimit": preferences.limit,
+            "preferences": preferences,
         })
     }
 
     pub fn set_enabled(&self, enabled: bool) -> Result<Value, String> {
-        journal::write_private_json(&self.0.directory, "messaging-enabled", &enabled)?;
-        self.0.enabled.store(enabled, Ordering::Release);
+        let mut preferences = self.preferences();
+        preferences.enabled = enabled;
+        self.update_preferences(preferences)?;
         Ok(self.status())
     }
 
@@ -104,24 +128,33 @@ impl McpHost {
     }
 
     fn enabled(&self) -> bool {
-        self.0.enabled.load(Ordering::Acquire)
+        self.preferences().enabled
+    }
+
+    fn language(&self) -> prompt::Language {
+        prompt::Language::from_pref(&self.0.manager.snapshot().config.language)
+    }
+
+    pub(super) fn emit_flight(&self, flight: flights::Flight) {
+        (self.0.emit)(flight);
     }
 
     fn execute(&self, command: HostRequest) -> Result<Value, String> {
         match command {
             HostRequest::ListTools => {
-                let mut listed = if self.enabled() { tools::messaging_tools() } else { Vec::new() };
+                let preferences = self.preferences();
+                let mut listed = if preferences.enabled { tools::messaging_tools(&preferences) } else { Vec::new() };
                 if let Some(extra) = self.0.extra.lock().unwrap().as_ref() {
                     listed.extend_from_slice(&extra.tools);
                 }
                 Ok(json!({ "tools": listed }))
             }
-            HostRequest::Call { name, arguments, context, request_id } => {
+            HostRequest::Call { name, arguments, context, request_id, call } => {
                 if tools::is_messaging_tool(&name) {
                     if !self.enabled() {
                         return Err("Agent messaging is disabled in Agent HUD settings.".into());
                     }
-                    return self.call_messaging(&name, arguments, &context, &request_id);
+                    return self.call_messaging(&name, arguments, &context, &request_id, call.as_deref());
                 }
                 let handler = self.0.extra.lock().unwrap().as_ref().and_then(|extra| {
                     extra.tools.iter().any(|tool| tool["name"] == name).then(|| extra.handler.clone())
@@ -130,6 +163,13 @@ impl McpHost {
             }
             HostRequest::ClaimStop { event } => Ok(self.claim_stop(event)),
             HostRequest::AcknowledgeStop { event, id } => Ok(self.acknowledge_stop(event, &id)),
+            HostRequest::CallResult { call } => {
+                let journal = self.0.journal.lock().unwrap();
+                Ok(match journal.by_call(&call) {
+                    Some(row) => json!({"found": true, "result": row.receipt.result()}),
+                    None => json!({"found": false}),
+                })
+            }
         }
     }
 }
@@ -143,7 +183,10 @@ enum HostRequest {
         arguments: Value,
         context: CallContext,
         request_id: String,
+        #[serde(default)]
+        call: Option<String>,
     },
+    CallResult { call: String },
     ClaimStop { event: StopEvent },
     AcknowledgeStop { event: StopEvent, id: String },
 }

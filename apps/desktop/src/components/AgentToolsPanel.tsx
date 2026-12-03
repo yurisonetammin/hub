@@ -5,6 +5,7 @@ import { agentTools, type AgentToolStatus, type CaptureDraft } from "../agentToo
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import { InspectorComposer } from "./InspectorComposer";
+import { MessagingSettings } from "./MessagingSettings";
 
 export const toolButton = "inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-100 hover:bg-slate-700 disabled:opacity-40";
 const section = "rounded-xl border border-slate-800 bg-slate-900/80 p-3 space-y-2";
@@ -118,11 +119,7 @@ function AgentToolsPanel({capture, onClose}: {capture: CaptureDraft | null; onCl
           </button>
         </section>
         <section className={section}>
-          <label className="flex items-center justify-between gap-2 text-xs">
-            {t("tools.agent_messages")}
-            <input type="checkbox" checked={status?.enabled ?? false} disabled={busy || !status}
-              onChange={(event) => void act(async () => setStatus(await agentTools.enableMessaging(event.target.checked)))} />
-          </label>
+          <MessagingSettings onNotice={setNotice} />
           <label className="flex items-center justify-between gap-2 text-xs">
             {t("tools.agent_design")}
             <input type="checkbox" checked={design} disabled={busy}

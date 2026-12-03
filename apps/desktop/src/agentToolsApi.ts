@@ -25,6 +25,25 @@ export interface AgentToolStatus {
   command: string | null;
   args: string[];
   claudePluginDir: string;
+  passLimit: number | null;
+  preferences: MessagingPreferences;
+}
+
+export interface MessagingPreferences {
+  enabled: boolean;
+  asUser: boolean;
+  replies: "never" | "whenNeeded" | "always";
+  steerOnOwn: boolean;
+  limit: number | null;
+  claudeMessages: boolean;
+  deepseekMessages: boolean;
+}
+
+export interface McpClientRow {
+  id: string;
+  name: string;
+  available: boolean;
+  installed: boolean;
 }
 
 export interface AgentToolSession {
@@ -33,6 +52,17 @@ export interface AgentToolSession {
   title: string;
   reachable: boolean | null;
   reason: string | null;
+}
+
+export interface FlightEvent {
+  lane: string;
+  from: string;
+  to: string;
+  fromLeft: boolean;
+  arrives: boolean;
+  falls: boolean;
+  fromSession: string;
+  toSession: string;
 }
 
 export interface MessageReceipt {
@@ -63,7 +93,7 @@ export const agentTools = {
   prepareDeliveryAddon: (client: string) => invoke<Record<string, unknown>>("prepare_delivery_addon", {client}),
   sessions: () => invoke<{sessions: AgentToolSession[]}>("agent_tool_sessions"),
   messages: () => invoke<MessageReceipt[]>("agent_tool_messages"),
-  onFlight: (fn: (event: MessageReceipt) => void) => listen<MessageReceipt>("hud://flight", ({payload}) => fn(payload)),
+  onFlight: (fn: (event: FlightEvent) => void) => listen<FlightEvent>("hud://flight", ({payload}) => fn(payload)),
   inspectorInfo: () => invoke<{endpoint: string | null; token: string}>("inspector_info"),
   inspectorDraft: () => invoke<CaptureDraft | null>("inspector_draft"),
   discardInspector: (id: string) => invoke<void>("discard_inspector_draft", {id}),
@@ -73,6 +103,10 @@ export const agentTools = {
     listen<boolean>("hud://clipboard-offer", ({payload}) => fn(payload)),
   captureClipboard: () => invoke<void>("capture_clipboard"),
   setClipboardWatch: (enabled: boolean) => invoke<void>("set_clipboard_watch", {enabled}),
+  preferences: () => invoke<MessagingPreferences>("get_messaging_preferences"),
+  updatePreferences: (preferences: MessagingPreferences) => invoke<MessagingPreferences>("update_messaging_preferences", {preferences}),
+  mcpClients: (action: "status" | "install" | "remove", client?: string) =>
+    invoke<{clients: McpClientRow[]}>("mcp_client_setup", {action, client}),
   sendInspector: (to: string, text: string, image: string | null, draftId: string | null) => {
     return invoke<MessageReceipt>("send_inspector_message", {to, text, image, draftId});
   },

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { ChevronRight, RefreshCw, Search } from "lucide-react";
 import { AgentIcon } from "../../../components/AgentBadge";
+import { MessagingSettings } from "../../../components/MessagingSettings";
 import { useI18n } from "../../../i18n";
 import type { HudSnapshotEx } from "../../../screenTypes";
 import type { AgentKind, HookConfigStatus } from "../../../types";
@@ -176,6 +177,18 @@ export function AgentsPane({
 
   return (
     <div className="space-y-5">
+      <SettingsSection
+        title={pickText(resolvedLang, {
+          zh: "智能体消息传递",
+          en: "Agent messaging",
+          ja: "エージェント間メッセージ",
+        })}
+      >
+        <div className="p-3.5">
+          <MessagingSettings onNotice={onToast} />
+        </div>
+      </SettingsSection>
+
       {/* Search + Refresh bar */}
       <div className="flex items-center gap-2">
         <div className="relative flex-1">

@@ -5,7 +5,7 @@ use crate::mcp::{journal::write_private_json, sender::{client_id, plain_id}, Cal
 use hud_core::{AgentKind, SessionStatus};
 use hud_platform_win::{acl::private_file, jump_back::snapshot_processes};
 use serde_json::{json, Value};
-use std::{fs, io::Read, path::{Path, PathBuf}, time::{Duration, Instant}};
+use std::{fs, io::Read, os::windows::process::CommandExt, path::{Path, PathBuf}, time::{Duration, Instant}};
 
 pub use install::prepare;
 pub const CLIENTS: &[AgentKind] = &[AgentKind::DeepSeek, AgentKind::Pi, AgentKind::OpenCode];
@@ -49,18 +49,24 @@ fn boxes(data: &Path, client: AgentKind, session: &str) -> Option<PathBuf> {
     Some(directory(data, client).join("prompts").join(raw))
 }
 
-pub fn send(data: &Path, client: AgentKind, session: &str, id: &str, text: &str, steer: bool) -> Outcome {
+pub fn send(data: &Path, client: AgentKind, session: &str, id: &str, text: &str, steer: bool, model: Option<&str>) -> Outcome {
     let Some(observed) = presence(data, client, session) else {
         return Outcome::failed("The session has not checked in with its Agent HUD delivery add-on.");
     };
     if steer && (client != AgentKind::DeepSeek || observed["status"] != "running") {
         return Outcome::failed("DeepSeek Harness has no eligible active turn.");
     }
+    if let Some(model) = model {
+        if !offers_model(data, model) {
+            return Outcome::failed("DeepSeek Harness does not offer the requested model.");
+        }
+    }
     let Some(directory) = boxes(data, client, session) else { return Outcome::failed("The client session id is invalid."); };
     let file_name = format!("{id}.json");
     let now = now();
     let lifetime = if steer { 7_000 } else { EXPIRE_MS };
-    let payload = json!({"id":id,"text":text,"at":now,"expiresAt":now + lifetime,"mode":if steer {"steer"} else {"queue"}});
+    let model = model.and_then(|value| value.split_once('/')).map(|(provider, model)| json!({"provider":provider,"model":model}));
+    let payload = json!({"id":id,"text":text,"at":now,"expiresAt":now + lifetime,"mode":if steer {"steer"} else {"queue"},"model":model});
     if let Err(error) = write_private_json(&directory, &file_name, &payload) { return Outcome::failed(error); }
     if !steer {
         return Outcome { reason: Some("Waiting for the client's Agent HUD delivery add-on.".into()), ..Outcome::success("queued") };
@@ -118,22 +124,36 @@ fn host(data: &Path) -> Option<(String, Value)> {
         .max_by_key(|(_, row)| (row["desktop"] == true, row["at"].as_i64()))
 }
 
-pub fn can_start(data: &Path) -> bool { host(data).is_some() }
+pub fn can_start(data: &Path) -> bool { host(data).is_some() || deepseek_present() }
 
-pub fn start(data: &Path, id: &str, cwd: &Path, text: &str, model: Option<&str>) -> Outcome {
-    let Some((host, status)) = host(data) else { return Outcome::failed("No running DeepSeek Harness add-on is available."); };
-    if model.is_some_and(|model| !status["models"]["groups"].as_array().into_iter().flatten().any(|group| {
+pub fn offers_model(data: &Path, model: &str) -> bool {
+    host(data).is_some_and(|(_, status)| catalog_has(&status, model))
+}
+
+fn catalog_has(status: &Value, model: &str) -> bool {
+    status["models"]["groups"].as_array().into_iter().flatten().any(|group| {
         group["models"].as_array().into_iter().flatten().any(|row| {
             model.split_once('/').is_some_and(|(provider, id)| group["id"] == provider && row["id"] == id)
         })
-    })) {
+    })
+}
+
+fn deepseek_present() -> bool {
+    std::env::var_os("DSH_HOME").is_some_and(|path| !path.is_empty())
+        || super::user_home().is_some_and(|home| home.join(".dsh").is_dir())
+}
+
+pub fn start(data: &Path, id: &str, cwd: &Path, text: &str, model: Option<&str>, effort: Option<&str>) -> Outcome {
+    if host(data).is_none() { launch_desktop(data); }
+    let Some((host, status)) = host(data) else { return Outcome::failed("No running DeepSeek Harness add-on is available."); };
+    if model.is_some_and(|model| !catalog_has(&status, model)) {
         return Outcome::failed("DeepSeek Harness does not offer the requested model.");
     }
     let destination = directory(data, AgentKind::DeepSeek).join("starts").join(host);
     let model = model.and_then(|value| value.split_once('/')).map(|(provider, model)| json!({"provider":provider,"model":model}));
     let name = format!("{id}.json");
     if let Err(error) = write_private_json(&destination, &name, &json!({
-        "id":id,"text":text,"cwd":cwd,"model":model,"at":now(),"expiresAt":now() + 10_000,
+        "id":id,"text":text,"cwd":cwd,"model":model,"reasoningEffort":effort,"at":now(),"expiresAt":now() + 20_000,
     })) { return Outcome::failed(error); }
     let value = wait(&destination.join(name), Duration::from_secs(12)).unwrap_or_default();
     let session = value["sessionId"].as_str().filter(|id| plain_id(id)).map(|id| format!("deepseek:{id}"));
@@ -157,12 +177,66 @@ pub fn models(data: &Path) -> Result<Value, String> {
         let Some(provider) = group["id"].as_str() else { continue; };
         for model in group["models"].as_array().into_iter().flatten() {
             let Some(id) = model["id"].as_str() else { continue; };
-            models.push(json!({"id":format!("{provider}/{id}"),"name":model["name"].as_str().unwrap_or(id)}));
+            models.push(json!({
+                "id":format!("{provider}/{id}"),
+                "name":model["name"].as_str().unwrap_or(id),
+                "supportedReasoningEfforts": model.get("supportedReasoningEfforts").cloned().unwrap_or(Value::Null),
+                "defaultReasoningEffort": model.get("defaultReasoningEffort").cloned().unwrap_or(Value::Null),
+            }));
         }
     }
     let default = catalog["default"]["provider"].as_str().zip(catalog["default"]["model"].as_str())
         .map(|(provider, model)| format!("{provider}/{model}"));
-    Ok(json!({"default":default,"models":models}))
+    Ok(json!({"default":default,"models":models,"defaultReasoningEffort":catalog.get("defaultReasoningEffort").cloned().unwrap_or(Value::Null)}))
+}
+
+pub fn desktop_host(data: &Path) -> bool {
+    host(data).is_some_and(|(_, status)| status["desktop"] == true)
+}
+
+pub fn workspace_folders() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(home) = std::env::var_os("DSH_HOME").filter(|home| !home.is_empty()) { roots.push(PathBuf::from(home)); }
+    if let Some(home) = super::user_home() { roots.push(home.join(".dsh")); }
+    for root in roots {
+        let Some(value) = read(&root.join("storages").join("workspace.json")) else { continue };
+        let mut folders = Vec::new();
+        collect_folders(&value, &mut folders);
+        if !folders.is_empty() { return folders; }
+    }
+    Vec::new()
+}
+
+fn collect_folders(value: &Value, folders: &mut Vec<PathBuf>) {
+    if folders.len() >= 10 { return; }
+    if let Some(text) = value.as_str() {
+        let path = PathBuf::from(text);
+        if path.is_dir() && !folders.contains(&path) { folders.push(path); }
+        return;
+    }
+    if let Some(object) = value.as_object() {
+        for key in ["path", "folder", "cwd", "workspace"] {
+            if let Some(text) = object.get(key).and_then(Value::as_str) {
+                let path = PathBuf::from(text);
+                if path.is_dir() && !folders.contains(&path) { folders.push(path); }
+            }
+        }
+        for child in object.values() { collect_folders(child, folders); }
+    }
+    if let Some(list) = value.as_array() {
+        for child in list { collect_folders(child, folders); }
+    }
+}
+
+fn launch_desktop(data: &Path) {
+    let mut command = std::process::Command::new("cmd");
+    command.args(["/C", "start", "", "dsh://open"]).creation_flags(0x0800_0000);
+    let _ = command.spawn();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < deadline {
+        if host(data).is_some() { return; }
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }
 
 pub struct Observed {

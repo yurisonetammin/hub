@@ -36,7 +36,7 @@ pub fn checked_in(directory: &Path, session: &str) -> bool {
     let file = channel(directory).join("sessions").join(format!("{id}.json"));
     let Some(data) = read_json(&file) else { return false; };
     let now = chrono::Utc::now().timestamp_millis();
-    data["channelVersion"] == 1 && data["at"].as_i64().is_some_and(|time| (0..=20_000).contains(&(now - time)))
+    data["channelVersion"].as_u64().is_some_and(|version| version >= 1) && data["at"].as_i64().is_some_and(|time| (0..=20_000).contains(&(now - time)))
 }
 
 fn read_json(path: &Path) -> Option<Value> {
@@ -45,7 +45,7 @@ fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_slice(&data).ok()
 }
 
-pub fn prepare_plugin(directory: &Path) -> Result<Value, String> {
+fn write_plugin_files(directory: &Path) -> Result<PathBuf, String> {
     let root = directory.join("claude-plugin");
     private_directory(directory.parent().ok_or("Agent HUD data directory is unavailable.")?)?;
     private_directory(directory)?;
@@ -70,7 +70,43 @@ pub fn prepare_plugin(directory: &Path) -> Result<Value, String> {
     })();
     if result.is_err() { let _ = fs::remove_file(&temporary); }
     result.map_err(|error| format!("Claude Code plugin could not be prepared: {error}"))?;
+    Ok(root)
+}
+
+pub fn prepare_plugin(directory: &Path) -> Result<Value, String> {
+    let root = write_plugin_files(directory)?;
     Ok(json!({"pluginDir":root,"command":executable(),"args":["--plugin-dir",root.to_string_lossy()]}))
+}
+
+/// Drops withdrawn files and prompts the plugin already claimed a minute ago.
+pub fn sweep(directory: &Path) {
+    let prompts = channel(directory).join("prompts");
+    let Ok(folders) = fs::read_dir(&prompts) else { return };
+    let now = chrono::Utc::now().timestamp_millis();
+    for folder in folders.flatten() {
+        let Ok(files) = fs::read_dir(folder.path()) else { continue };
+        for file in files.flatten() {
+            let path = file.path();
+            let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
+            if name.ends_with(".cancel") {
+                if file_age_ms(&path, now) > 60_000 { let _ = fs::remove_file(&path); }
+                continue;
+            }
+            let Some(value) = read_json(&path) else { continue };
+            let stamp = value["takenAt"].as_i64().or(value["cancelledAt"].as_i64()).or(value["startedAt"].as_i64()).or(value["expiredAt"].as_i64());
+            let settled = value["startedAt"].is_number() || value["refused"].is_string() || value["cancelledAt"].is_number() || value["expiredAt"].is_number();
+            if stamp.is_some_and(|at| now.saturating_sub(at) > 60_000) && (settled || value["takenAt"].is_number()) {
+                let _ = fs::remove_file(&path);
+            }
+        }
+    }
+}
+
+fn file_age_ms(path: &Path, now: i64) -> i64 {
+    path.metadata().and_then(|meta| meta.modified()).ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|age| now.saturating_sub(age.as_millis() as i64))
+        .unwrap_or(0)
 }
 
 pub fn send(directory: &Path, session: &str, request_id: &str, text: &str, as_user: bool) -> Outcome {
@@ -93,11 +129,13 @@ pub fn queue_result(directory: &Path, session: &str, id: &str) -> Option<Outcome
     let result = read_json(&path)?;
     if result["startedAt"].is_number() {
         Some(Outcome::success("started"))
+    } else if result["cancelledAt"].is_number() {
+        Some(Outcome::failed("The queued prompt was withdrawn."))
     } else if result["refused"].is_string() {
         Some(Outcome::failed("The Claude Code plugin refused the queued prompt."))
     } else if result["expiredAt"].is_number() {
         Some(Outcome::failed("The Claude Code session did not take the prompt before it expired."))
-    } else if result["takenAt"].as_i64().is_some_and(|taken| chrono::Utc::now().timestamp_millis() - taken > PROMPT_LIFETIME_MS) {
+    } else if result["takenAt"].as_i64().is_some_and(|taken| chrono::Utc::now().timestamp_millis() - taken > 60_000) {
         Some(Outcome::uncertain("The Claude Code plugin took the prompt but did not confirm submission."))
     } else if result["expiresAt"].as_i64().is_some_and(|until| chrono::Utc::now().timestamp_millis() >= until) {
         Some(Outcome::failed("The Claude Code session did not take the prompt before it expired."))
@@ -109,8 +147,8 @@ pub fn queue_result(directory: &Path, session: &str, id: &str) -> Option<Outcome
 pub fn start(directory: &Path, folder: &Path, text: &str, model: Option<&str>) -> Outcome {
     let Some(executable) = executable() else { return Outcome::failed("Claude Code executable was not found."); };
     let session = Uuid::new_v4().to_string();
-    let Ok(plugin) = prepare_plugin(directory) else { return Outcome::failed("Claude Code plugin could not be prepared."); };
-    let Some(plugin_dir) = plugin["pluginDir"].as_str() else { return Outcome::failed("Claude Code plugin directory is unavailable."); };
+    let Ok(root) = write_plugin_files(directory) else { return Outcome::failed("Claude Code plugin could not be prepared."); };
+    let Some(plugin_dir) = root.to_str() else { return Outcome::failed("Claude Code plugin directory is unavailable."); };
     let mut command = Command::new(executable);
     command.args(["--session-id",&session,"--plugin-dir",plugin_dir]).current_dir(folder).creation_flags(CREATE_NEW_CONSOLE);
     if let Some(model) = model { command.args(["--model",model]); }

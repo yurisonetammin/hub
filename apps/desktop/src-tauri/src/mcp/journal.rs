@@ -18,8 +18,11 @@ pub struct MessageReceipt {
     pub at_ms: i64,
     pub reason: Option<String>,
     pub reply_to: Option<String>,
-    pub depth: u8,
+    pub depth: u32,
     pub operation: String,
+    /// Set on a follow-up: the message it is chasing.
+    #[serde(default)]
+    pub follows: Option<String>,
 }
 
 impl MessageReceipt {
@@ -41,6 +44,40 @@ pub(super) struct Record {
     pub fingerprint: String,
     pub sender_turn: Option<String>,
     pub destination_turn: Option<String>,
+    /// The first message of this handoff. Empty on rows written before chains were stored.
+    #[serde(default)]
+    pub chain: String,
+    #[serde(default)]
+    pub asked: bool,
+    #[serde(default)]
+    pub replied_by: Option<String>,
+    #[serde(default)]
+    pub steered_into: Option<String>,
+    #[serde(default)]
+    pub ended_at_ms: Option<i64>,
+    #[serde(default)]
+    pub checked: bool,
+    #[serde(default)]
+    pub followed: bool,
+    #[serde(default)]
+    pub follows: Option<String>,
+    #[serde(default)]
+    pub call_id: Option<String>,
+    /// SHA-256 of the delivered text, so a later prompt can be recognised.
+    #[serde(default)]
+    pub text_hash: String,
+    #[serde(default)]
+    pub answered: bool,
+}
+
+impl Record {
+    pub(super) fn open(receipt: MessageReceipt, attempt: impl Into<String>, fingerprint: impl Into<String>, sender_turn: Option<String>) -> Self {
+        Self {
+            receipt, attempt: attempt.into(), fingerprint: fingerprint.into(), sender_turn, destination_turn: None,
+            chain: String::new(), asked: false, replied_by: None, steered_into: None, ended_at_ms: None,
+            checked: false, followed: false, follows: None, call_id: None, text_hash: String::new(), answered: false,
+        }
+    }
 }
 
 pub(super) struct Journal {
@@ -78,6 +115,31 @@ impl Journal {
         write_private_json(&self.directory, "message-journal.json", &records)?;
         self.records = records;
         Ok(())
+    }
+
+    pub fn by_call(&self, call: &str) -> Option<&Record> {
+        self.records.iter().rev().find(|row| row.call_id.as_deref() == Some(call))
+    }
+
+    pub fn patch(&mut self, id: &str, edit: impl FnOnce(&mut Record)) -> bool {
+        let Some(index) = self.records.iter().position(|row| row.receipt.id == id) else { return false };
+        let mut records = self.records.clone();
+        edit(&mut records[index]);
+        match write_private_json(&self.directory, "message-journal.json", &records) {
+            Ok(()) => { self.records = records; true }
+            Err(_) => false,
+        }
+    }
+
+    pub fn note_reply(&mut self, parent: &str, reply_id: &str) {
+        let origin = self.records.iter().find(|row| row.receipt.id == parent)
+            .and_then(|row| row.follows.clone().or(row.receipt.follows.clone()));
+        self.patch(parent, |record| record.replied_by = Some(reply_id.to_owned()));
+        if let Some(origin) = origin {
+            self.patch(&origin, |record| {
+                if record.replied_by.is_none() { record.replied_by = Some(reply_id.to_owned()); }
+            });
+        }
     }
 
     pub fn finish(&mut self, receipt: MessageReceipt, destination_turn: Option<String>) -> MessageReceipt {
@@ -139,19 +201,61 @@ mod tests {
         let receipt = MessageReceipt {
             id: "message".into(), from: Some("sender".into()), to: Some("target".into()),
             client: "codex".into(), state: "uncertain".into(), at_ms: chrono::Utc::now().timestamp_millis(),
-            depth: 1, reason: None, reply_to: None, operation: "queue".into(),
+            depth: 1, reason: None, reply_to: None, operation: "queue".into(), follows: None,
         };
         let payload = fingerprint(b"sample");
         assert!(journal.find_attempt(Some("sender"), "request", &payload).unwrap().is_none());
-        journal.reserve(Record {
-            receipt: receipt.clone(), attempt: "request".into(), fingerprint: payload.clone(),
-            sender_turn: None, destination_turn: None,
-        }).unwrap();
+        journal.reserve(Record::open(receipt.clone(), "request", payload.clone(), None)).unwrap();
         let journal = Journal::load(path);
         let duplicate = journal.find_attempt(Some("sender"), "request", &payload).unwrap().unwrap();
         assert_eq!(duplicate.id, receipt.id);
         assert_eq!(duplicate.state, "uncertain");
         assert!(journal.find_attempt(Some("sender"), "request", "changed").is_err());
         assert!(journal.find_attempt(Some("another"), "request", &payload).unwrap().is_none());
+    }
+
+    #[test]
+    fn by_call_tracks_auto_steer_success_and_fallback_queued_record() {
+        let directory = crate::test_support::TempDir::new().unwrap();
+        let path = directory.path().join("mcp");
+        let mut journal = Journal::load(path);
+        let now = chrono::Utc::now().timestamp_millis();
+        let steer_receipt = MessageReceipt {
+            id: "m-steer".into(), from: Some("sender".into()), to: Some("target".into()),
+            client: "codex".into(), state: "uncertain".into(), at_ms: now,
+            depth: 1, reason: None, reply_to: None, operation: "steer".into(), follows: None,
+        };
+        let mut steer_record = Record::open(steer_receipt.clone(), "attempt-1", fingerprint(b"hello"), None);
+        steer_record.call_id = Some("call-1".into());
+        journal.reserve(steer_record).unwrap();
+
+        // When auto_steer succeeds, by_call returns the steer record.
+        let mut succeeded = steer_receipt.clone();
+        succeeded.state = "steered".into();
+        journal.finish(succeeded, Some("turn-1".into()));
+        let found = journal.by_call("call-1").unwrap();
+        assert_eq!(found.receipt.id, "m-steer");
+        assert_eq!(found.receipt.state, "steered");
+
+        // When auto_steer fails and falls back, clearing failed steer's call_id
+        // and reserving the queued fallback record makes by_call return the queued record.
+        let mut failed = steer_receipt;
+        failed.state = "failed".into();
+        failed.reason = Some("steer rejected".into());
+        journal.finish(failed, None);
+        assert!(journal.patch("m-steer", |r| r.call_id = None));
+
+        let queued_receipt = MessageReceipt {
+            id: "m-steer-queued".into(), from: Some("sender".into()), to: Some("target".into()),
+            client: "codex".into(), state: "queued".into(), at_ms: now + 1,
+            depth: 1, reason: None, reply_to: None, operation: "queue".into(), follows: None,
+        };
+        let mut queued_record = Record::open(queued_receipt, "attempt-1-queued", fingerprint(b"hello"), None);
+        queued_record.call_id = Some("call-1".into());
+        journal.reserve(queued_record).unwrap();
+
+        let found = journal.by_call("call-1").unwrap();
+        assert_eq!(found.receipt.id, "m-steer-queued");
+        assert_eq!(found.receipt.state, "queued");
     }
 }

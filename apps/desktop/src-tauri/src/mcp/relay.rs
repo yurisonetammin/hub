@@ -92,7 +92,8 @@ async fn dispatch(request: Value, mut context: CallContext) -> Option<Value> {
             }
             context.apply_metadata(&params["_meta"]);
             let request_id = format!("m-{}", Uuid::new_v4().simple());
-            match call_host(&HostRequest::Call { name: name.into(), arguments, context, request_id }).await {
+            let call = matches!(name, "send_message" | "start_session").then(|| format!("c-{}", Uuid::new_v4().simple()));
+            match call_host(&HostRequest::Call { name: name.into(), arguments, context, request_id, call }).await {
                 Ok(result) if result["content"].is_array() => result,
                 Ok(result) => json!({"content":[{"type":"text","text": result.to_string()}],"structuredContent":result}),
                 Err(error) => json!({"isError":true,"content":[{"type":"text","text":error}]}),
@@ -111,9 +112,28 @@ async fn call_host(request: &HostRequest) -> HostResponse {
     let name = mcp_pipe_name()?;
     let response = send_json_pipe_request::<_, HostResponse>(&name, request, REQUEST_LIMIT, RESPONSE_LIMIT,
         Duration::from_secs(2), Duration::from_secs(55), true).await;
-    response.map_err(|error| match request {
-        HostRequest::Call { name, request_id, .. } if matches!(name.as_str(), "send_message" | "start_session") =>
-            format!("Agent HUD could not confirm the tool call ({error}). Check list_sent_messages before retrying. Attempt id: {request_id}"),
-        _ => format!("Agent HUD is not responding. Open Agent HUD and try again ({error})."),
-    })?
+    match response {
+        Ok(response) => response,
+        Err(error) => recover(request, &name, &error.to_string()).await,
+    }
+}
+
+async fn recover(request: &HostRequest, pipe: &str, error: &str) -> HostResponse {
+    let HostRequest::Call { name, call: Some(call), .. } = request else {
+        return Err(format!("Agent HUD is not responding. Open Agent HUD and try again ({error})."));
+    };
+    if !matches!(name.as_str(), "send_message" | "start_session") {
+        return Err(format!("Agent HUD is not responding. Open Agent HUD and try again ({error})."));
+    }
+    let began = std::time::Instant::now();
+    while began.elapsed() < Duration::from_secs(20) {
+        let probe = HostRequest::CallResult { call: call.clone() };
+        match send_json_pipe_request::<_, HostResponse>(pipe, &probe, REQUEST_LIMIT, RESPONSE_LIMIT, Duration::from_secs(2), Duration::from_secs(3), true).await {
+            Ok(Ok(value)) if value["found"] == true => return Ok(value["result"].clone()),
+            Ok(Err(message)) => return Err(message),
+            _ => {}
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    Err(format!("Agent HUD could not confirm the tool call ({error}). It may still be sending. Check list_sent_messages before retrying. Attempt id: {call}"))
 }

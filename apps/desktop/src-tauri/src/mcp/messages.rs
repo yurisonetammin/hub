@@ -1,11 +1,8 @@
-use super::{clients, directory_exists, journal::{fingerprint, Record}, sender::{client_id, parse_client, plain_id, same_id}, CallContext, McpHost, MessageReceipt, CHAIN_LIMIT};
-use hud_core::{AgentKind, SessionSource, SessionStatus, SessionView};
+use super::{clients, commit::Commit, flights, journal::Record, sender::{client_id, parse_client, plain_id, same_id}, CallContext, McpHost, MessageReceipt};
+use hud_core::{AgentKind, SessionSource, SessionView};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{path::{Path, PathBuf}, sync::{Arc, Mutex, Weak}};
-use uuid::Uuid;
-
-const HANDOFF_WINDOW_MS: i64 = 2 * 60 * 60 * 1000;
+use std::{path::Path, sync::{Arc, Mutex, Weak}};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -17,6 +14,7 @@ struct SendArguments {
     #[serde(default)]
     require_reply: bool,
     request_id: Option<String>,
+    model: Option<String>,
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -30,6 +28,8 @@ struct StartArguments {
     text: String,
     folder: Option<String>,
     model: Option<String>,
+    #[serde(rename = "reasoningEffort")]
+    reasoning_effort: Option<String>,
     #[serde(default)]
     require_reply: bool,
     request_id: Option<String>,
@@ -47,21 +47,18 @@ impl McpHost {
 
     pub fn user_send(&self, to: &str, text: &str) -> Result<MessageReceipt, String> {
         let sessions = self.delivery_sessions();
-        let target = resolve_target(&sessions, to)?;
-        validate_text(text)?;
-        let attempt = new_id();
+        let target = super::chain::resolve_target(&sessions, to)?;
+        super::chain::validate_text(text)?;
+        let attempt = super::chain::new_id();
         let gate = self.gate(&target.id);
         let _turn = gate.lock().unwrap();
-        let row = receipt(None, Some(target.id.clone()), target.agent, None, 0, "queue");
-        self.0.journal.lock().unwrap().reserve(Record {
-            receipt: row.clone(), attempt, fingerprint: fingerprint(text.as_bytes()),
-            sender_turn: None, destination_turn: None,
-        })?;
-        let result = clients::send(&self.0.directory, target, &row.id, text, false, true);
-        Ok(self.finish(row, result))
+        let row = super::chain::receipt(None, Some(target.id.clone()), target.agent, None, 0, "queue");
+        self.0.journal.lock().unwrap().reserve(Record::open(row.clone(), attempt, super::journal::fingerprint(text.as_bytes()), None))?;
+        let result = clients::send(&self.0.directory, target, &row.id, text, false, true, None);
+        Ok(self.finish(row, result, None))
     }
 
-    pub(super) fn call_messaging(&self, name: &str, args: Value, context: &CallContext, attempt: &str) -> Result<Value, String> {
+    pub(super) fn call_messaging(&self, name: &str, args: Value, context: &CallContext, attempt: &str, call: Option<&str>) -> Result<Value, String> {
         let sessions = self.delivery_sessions();
         let sender = || {
             if let Some((agent, id)) = clients::addons::caller(&self.0.directory, context, name, &args) {
@@ -87,16 +84,17 @@ impl McpHost {
             "send_message" | "start_session" => {
                 let sender = sender()?;
                 if sender.parent_session_id.is_some() { return Err("A child session reports to its own parent.".into()); }
-                let payload = fingerprint(&serde_json::to_vec(&json!([name, &args])).map_err(|error| error.to_string())?);
+                let revision = super::chain::commit_of(sender);
+                let payload = super::journal::fingerprint(&serde_json::to_vec(&json!([name, &args])).map_err(|error| error.to_string())?);
                 let attempt = args["request_id"].as_str().unwrap_or(attempt).to_owned();
-                if !plain_id(&attempt) || attempt.len() > 128 { return Err("Invalid request id.".into()); }
+                if !plain_id(&attempt) || attempt.len() > 120 { return Err("Invalid request id.".into()); }
                 let sender_turn = context.codex_turn.as_deref().filter(|_| sender.agent == AgentKind::Codex);
                 let result = if name == "send_message" {
                     let args = serde_json::from_value::<SendArguments>(args).map_err(|error| error.to_string())?;
-                    self.agent_send(&sessions, sender, sender_turn, &attempt, payload, args)?
+                    self.agent_send(&sessions, sender, sender_turn, &attempt, payload, call, revision.as_ref(), args)?
                 } else {
                     let args = serde_json::from_value::<StartArguments>(args).map_err(|error| error.to_string())?;
-                    self.agent_start(&sessions, sender, sender_turn, &attempt, payload, args)?
+                    self.agent_start(&sessions, sender, sender_turn, &attempt, payload, call, revision.as_ref(), args)?
                 };
                 Ok(result.result())
             }
@@ -104,7 +102,7 @@ impl McpHost {
         }
     }
 
-    fn delivery_sessions(&self) -> Vec<SessionView> {
+    pub(super) fn delivery_sessions(&self) -> Vec<SessionView> {
         let mut sessions = self.0.manager.snapshot().sessions;
         for observed in clients::addons::observed(&self.0.directory) {
             let existing = sessions.iter_mut().find(|session| {
@@ -127,104 +125,174 @@ impl McpHost {
         sessions
     }
 
-    fn agent_send(&self, sessions: &[SessionView], sender: &SessionView, sender_turn: Option<&str>, attempt: &str, fingerprint: String, args: SendArguments) -> Result<MessageReceipt, String> {
-        validate_text(&args.text)?;
+    fn agent_send(&self, sessions: &[SessionView], sender: &SessionView, sender_turn: Option<&str>, attempt: &str, fingerprint: String, call: Option<&str>, revision: Option<&Commit>, args: SendArguments) -> Result<MessageReceipt, String> {
+        super::chain::validate_text(&args.text)?;
         let _ = &args.request_id;
+        let preferences = self.preferences();
         let steer = args.delivery == Some(Delivery::Steer);
         let mut journal = self.0.journal.lock().unwrap();
         if let Some(receipt) = journal.find_attempt(Some(&sender.id), attempt, &fingerprint)? { return Ok(receipt); }
+        let queued_attempt = format!("{attempt}-queued");
+        if let Some(receipt) = journal.find_attempt(Some(&sender.id), &queued_attempt, &fingerprint)? { return Ok(receipt); }
         let reply = args.reply_to.as_ref().map(|id| {
-            if steer { return Err("Replies must use queued delivery."); }
+            if steer { return Err("Replies must use queued delivery.".into()); }
             journal.records.iter().find(|row| row.receipt.id == *id && row.receipt.to.as_deref() == Some(&sender.id) && row.receipt.state != "failed")
-                .ok_or("This session did not receive that message.")
+                .cloned().ok_or_else(|| "This session did not receive that message.".to_owned())
         }).transpose()?;
-        let reply_sender = reply.and_then(|row| row.receipt.from.as_deref());
-        let to = args.to.as_deref().or(reply_sender).ok_or("Choose a target session from list_sessions.")?;
-        let target = resolve_target(sessions, to)?;
+        let reply_sender = reply.as_ref().and_then(|row| row.receipt.from.clone());
+        let to = args.to.clone().or(reply_sender.clone()).ok_or("Choose a target session from list_sessions.")?;
+        let target = super::chain::resolve_target(sessions, &to)?.clone();
         if target.id == sender.id { return Err("Choose a different session.".into()); }
-        if reply_sender.is_some_and(|original| target.id != original) {
+        if reply_sender.as_ref().is_some_and(|original| target.id != *original) {
             return Err("A reply must go to the original sender.".into());
         }
-        if steer && (!matches!(target.agent, AgentKind::Codex | AgentKind::DeepSeek)
-            || target.status != SessionStatus::Running || target.pending_approval_count != 0)
-        {
+        if !preferences.allows(client_id(target.agent)) {
+            drop(journal);
+            self.emit_between(sender, &target, false, true);
+            return Err("The user turned off messages to this client.".into());
+        }
+        if steer && !super::chain::can_steer(&target) {
+            drop(journal);
+            self.emit_between(sender, &target, false, true);
             return Err("Steering requires a running Codex or DeepSeek Harness turn with no pending input.".into());
         }
-        let depth = chain_depth(&journal.records, sender, sender_turn, reply)?;
-        let row = receipt(Some(sender.id.clone()), Some(target.id.clone()), target.agent, args.reply_to, depth, if steer {"steer"} else {"queue"});
-        journal.reserve(Record { receipt: row.clone(), attempt: attempt.into(), fingerprint,
-            sender_turn: sender_turn.map(str::to_owned), destination_turn: None })?;
+        if let Some(model) = args.model.as_deref() {
+            if !super::chain::valid_model(model) { return Err("Invalid model name.".into()); }
+            if target.agent != AgentKind::DeepSeek || !clients::addons::offers_model(&self.0.directory, model) {
+                drop(journal);
+                self.emit_between(sender, &target, false, true);
+                return Err("Only a DeepSeek Harness model from list_models can be set on send_message.".into());
+            }
+        }
+        let (depth, chain_id) = match super::chain::chain_depth(&journal.records, sender, sender_turn, preferences.limit, reply.as_ref()) {
+            Ok(value) => value,
+            Err(error) => {
+                drop(journal);
+                self.emit_between(sender, &target, false, true);
+                return Err(error);
+            }
+        };
+        let auto_steer = !steer && reply.as_ref().is_some_and(|row| super::chain::same_turn(&target, row));
+        let operation = if steer || auto_steer { "steer" } else { "queue" };
+        let (plain, ask) = super::chain::shape(&preferences, steer || auto_steer, args.require_reply, reply.is_some());
+        let mut row = super::chain::receipt(Some(sender.id.clone()), Some(target.id.clone()), target.agent, args.reply_to.clone(), depth, operation);
+        let mut record = Record::open(row.clone(), attempt, fingerprint.clone(), sender_turn.map(str::to_owned));
+        record.chain = if chain_id.is_empty() { row.id.clone() } else { chain_id.clone() };
+        record.asked = ask;
+        record.call_id = call.map(str::to_owned);
+        let text = super::chain::render(self.language(), sender, client_id(target.agent), &row, &args.text, ask, steer || auto_steer, preferences.steer_on_own, revision, plain);
+        record.text_hash = super::journal::fingerprint(text.trim().as_bytes());
+        journal.reserve(record)?;
         drop(journal);
-        let text = labelled_prompt(sender, &row, &args.text, args.require_reply);
         let gate = self.gate(&target.id);
-        let _turn = gate.lock().unwrap();
-        let result = clients::send(&self.0.directory, target, &row.id, &text, steer, false);
-        Ok(self.finish(row, result))
+        let _held = gate.lock().unwrap();
+        let mut result = clients::send(&self.0.directory, &target, &row.id, &text, steer || auto_steer, plain, args.model.as_deref());
+        if auto_steer && result.state == "failed" {
+            let mut failed = row.clone();
+            failed.state = "failed".into();
+            failed.reason = result.reason.clone();
+            {
+                let mut journal = self.0.journal.lock().unwrap();
+                journal.finish(failed, None);
+                journal.patch(&row.id, |r| r.call_id = None);
+            }
+            let (plain, ask) = super::chain::shape(&preferences, false, args.require_reply, true);
+            let mut queued = super::chain::receipt(Some(sender.id.clone()), Some(target.id.clone()), target.agent, args.reply_to.clone(), depth, "queue");
+            queued.id = format!("{}-queued", row.id);
+            let text = super::chain::render(self.language(), sender, client_id(target.agent), &queued, &args.text, ask, false, false, revision, plain);
+            let mut record = Record::open(queued.clone(), queued_attempt, fingerprint, sender_turn.map(str::to_owned));
+            record.chain = chain_id;
+            record.asked = ask;
+            record.call_id = call.map(str::to_owned);
+            record.text_hash = super::journal::fingerprint(text.trim().as_bytes());
+            self.0.journal.lock().unwrap().reserve(record)?;
+            result = clients::send(&self.0.directory, &target, &queued.id, &text, false, plain, args.model.as_deref());
+            row = queued;
+        }
+        let finished = self.finish(row, result, Some(sender));
+        if finished.state != "failed" {
+            if let Some(parent) = finished.reply_to.clone() {
+                self.0.journal.lock().unwrap().note_reply(&parent, &finished.id);
+            }
+        }
+        Ok(finished)
     }
 
-    fn agent_start(&self, sessions: &[SessionView], sender: &SessionView, sender_turn: Option<&str>, attempt: &str, fingerprint: String, args: StartArguments) -> Result<MessageReceipt, String> {
-        validate_text(&args.text)?;
+    fn agent_start(&self, sessions: &[SessionView], sender: &SessionView, sender_turn: Option<&str>, attempt: &str, fingerprint: String, call: Option<&str>, revision: Option<&Commit>, args: StartArguments) -> Result<MessageReceipt, String> {
+        super::chain::validate_text(&args.text)?;
         let _ = &args.request_id;
+        let preferences = self.preferences();
         let client = parse_client(&args.client).filter(|client| clients::START_CLIENTS.contains(client))
             .ok_or("This client cannot start a local session.")?;
+        if !preferences.allows(client_id(client)) {
+            return Err("The user turned off messages to this client.".into());
+        }
+        if args.reasoning_effort.is_some() && !matches!(client, AgentKind::Codex | AgentKind::DeepSeek) {
+            return Err("This client does not take a reasoning effort when a session starts.".into());
+        }
+        if args.model.as_deref().is_some_and(|model| !super::chain::valid_model(model)) || args.reasoning_effort.as_deref().is_some_and(|effort| !super::chain::valid_model(effort)) {
+            return Err("Invalid model name.".into());
+        }
         let mut journal = self.0.journal.lock().unwrap();
         if let Some(receipt) = journal.find_attempt(Some(&sender.id), attempt, &fingerprint)? { return Ok(receipt); }
-        let depth = chain_depth(&journal.records, sender, sender_turn, None)?;
-        let accepted = offered_folders(sessions, client, Some(sender));
+        let (depth, chain_id) = match super::chain::chain_depth(&journal.records, sender, sender_turn, preferences.limit, None) {
+            Ok(value) => value,
+            Err(error) => {
+                drop(journal);
+                self.emit_flight(flights::between(sender, client_id(client), "", true, false, true));
+                return Err(error);
+            }
+        };
+        let accepted = super::chain::offered_folders(sessions, client, Some(sender));
         let folder = args.folder.as_deref().or(sender.cwd.as_deref()).unwrap_or("");
-        let row = receipt(Some(sender.id.clone()), None, client, None, depth, "start");
+        let (plain, ask) = super::chain::shape(&preferences, false, args.require_reply, false);
+        let mut row = super::chain::receipt(Some(sender.id.clone()), None, client, None, depth, "start");
         let path = if folder.is_empty() {
             let root = self.0.directory.join("session-workspaces");
             let path = root.join(&row.id);
             std::fs::create_dir_all(&path).map_err(|error| format!("Could not create the isolated workspace: {error}"))?;
             path
         } else {
-            directory_exists(Path::new(folder)).filter(|p| accepted.contains(p))
+            super::directory_exists(Path::new(folder)).filter(|path| accepted.iter().any(|offered| offered == path))
                 .ok_or("Choose one of the offered folders, or use an empty folder for an isolated workspace.")?
         };
-        if args.model.as_deref().is_some_and(|model| !valid_model(model)) { return Err("Invalid model name.".into()); }
-        journal.reserve(Record { receipt: row.clone(), attempt: attempt.into(), fingerprint,
-            sender_turn: sender_turn.map(str::to_owned), destination_turn: None })?;
+        let mut record = Record::open(row.clone(), attempt, fingerprint, sender_turn.map(str::to_owned));
+        record.chain = if chain_id.is_empty() { row.id.clone() } else { chain_id };
+        record.asked = ask;
+        record.call_id = call.map(str::to_owned);
+        let text = super::chain::render(self.language(), sender, client_id(client), &row, &args.text, ask, false, false, revision, plain);
+        record.text_hash = super::journal::fingerprint(text.trim().as_bytes());
+        journal.reserve(record)?;
         drop(journal);
-        let text = labelled_prompt(sender, &row, &args.text, args.require_reply);
-        let result = clients::start(&self.0.directory, client, &row.id, &path, &text, args.model.as_deref());
-        Ok(self.finish(row, result))
+        let result = clients::start(&self.0.directory, client, &row.id, &path, &text, args.model.as_deref(), args.reasoning_effort.as_deref());
+        if let Some(session) = &result.session { row.to = Some(session.clone()); }
+        Ok(self.finish(row, result, Some(sender)))
     }
 
-    fn finish(&self, mut row: MessageReceipt, outcome: clients::Outcome) -> MessageReceipt {
+    pub(super) fn finish(&self, mut row: MessageReceipt, outcome: clients::Outcome, sender: Option<&SessionView>) -> MessageReceipt {
         row.state = outcome.state.to_owned();
         row.reason = outcome.reason;
         if outcome.session.is_some() { row.to = outcome.session; }
-        let row = self.0.journal.lock().unwrap().finish(row, outcome.turn);
-        (self.0.emit)(row.clone());
+        let turn = outcome.turn.clone();
+        let row = self.0.journal.lock().unwrap().finish(row, turn.clone());
+        if row.operation == "steer" && row.state == "steered" {
+            if let Some(turn) = turn {
+                self.0.journal.lock().unwrap().patch(&row.id, |record| record.steered_into = Some(turn));
+            }
+        }
+        if let Some(sender) = sender {
+            let to_client = row.client.clone();
+            let to_session = row.to.clone().unwrap_or_default();
+            let arrives = row.operation == "start" && !matches!(row.state.as_str(), "failed" | "uncertain");
+            let falls = row.state == "failed";
+            let from_left = super::chain::sender_on_left(&self.0.journal.lock().unwrap().records, &row.id, &sender.id);
+            self.emit_flight(flights::between(sender, &to_client, &to_session, from_left, arrives, falls));
+        }
         row
     }
 
-    pub(super) fn reconcile_queues(&self) {
-        let queued: Vec<_> = self.0.journal.lock().unwrap().records.iter()
-            .filter(|row| row.receipt.state == "queued")
-            .map(|row| row.receipt.clone()).collect();
-        for row in queued {
-            let Some(session) = &row.to else { continue; };
-            let result = if row.client == "claude" {
-                clients::claude::queue_result(&self.0.directory, session, &row.id)
-            } else {
-                parse_client(&row.client)
-                    .and_then(|client| {
-                        if clients::addons::CLIENTS.contains(&client) {
-                            clients::addons::queue_result(&self.0.directory, client, session, &row.id)
-                        } else {
-                            super::stop_mailbox::queue_result(&self.0.directory, client, session, &row.id)
-                        }
-                    })
-            };
-            if let Some(outcome) = result {
-                let mut row = row;
-                row.state = outcome.state.into();
-                row.reason = outcome.reason;
-                self.0.journal.lock().unwrap().finish(row, None);
-            }
-        }
+    fn emit_between(&self, from: &SessionView, to: &SessionView, arrives: bool, falls: bool) {
+        self.emit_flight(flights::between(from, client_id(to.agent), &to.id, true, arrives, falls));
     }
 
     pub(super) fn gate(&self, id: &str) -> Arc<Mutex<()>> {
@@ -234,108 +302,5 @@ impl McpHost {
         let gate = Arc::new(Mutex::new(()));
         gates.insert(id.into(), Arc::downgrade(&gate));
         gate
-    }
-
-    fn list(&self, sessions: &[SessionView], sender: Option<&SessionView>) -> Value {
-        let codex_steer = sessions.iter().any(|s| s.agent == AgentKind::Codex && s.status == SessionStatus::Running) && clients::codex::owner_available();
-        let rows: Vec<_> = sessions.iter().filter(|s| s.parent_session_id.is_none() && s.source != SessionSource::Simulated)
-            .take(100).map(|s| {
-                let (reachable, reason) = clients::reachability(&self.0.directory, s);
-                json!({"id":s.id,"client":client_id(s.agent),"title":s.title,"cwd":s.cwd,"status":s.status,
-                    "reachable":reachable,"reason":reason,"steerable":s.status == SessionStatus::Running && s.pending_approval_count == 0 &&
-                        ((s.agent == AgentKind::Codex && codex_steer) || (s.agent == AgentKind::DeepSeek && reachable == Some(true))),
-                    "me":sender.is_some_and(|from| from.id == s.id)})
-            }).collect();
-        let start_folders: serde_json::Map<String, Value> = clients::START_CLIENTS.iter().filter(|client| clients::can_start(&self.0.directory, **client))
-            .map(|client| (client_id(*client).to_owned(), json!(offered_folders(sessions, *client, sender)))).collect();
-        json!({"sessions":rows,"startFolders":start_folders,"chainLimit":CHAIN_LIMIT})
-    }
-}
-
-fn receipt(from: Option<String>, to: Option<String>, client: AgentKind, reply_to: Option<String>, depth: u8, operation: &str) -> MessageReceipt {
-    MessageReceipt { id: new_id(), from, to, client: client_id(client).to_owned(), state: "uncertain".to_owned(),
-        at_ms: chrono::Utc::now().timestamp_millis(), reason: Some("The client has not confirmed acceptance.".to_owned()),
-        reply_to, depth, operation: operation.to_owned() }
-}
-
-fn chain_depth(records: &[Record], sender: &SessionView, turn: Option<&str>, reply: Option<&Record>) -> Result<u8, String> {
-    let cutoff = chrono::Utc::now().timestamp_millis() - HANDOFF_WINDOW_MS;
-    let inbound = records.iter().rev().find(|row| {
-        row.receipt.to.as_deref() == Some(&sender.id) && row.receipt.at_ms >= cutoff && row.receipt.state != "failed" &&
-        match (&row.destination_turn, turn) {
-            (Some(destination), Some(turn)) => destination == turn,
-            _ => matches!(sender.status, SessionStatus::Running | SessionStatus::WaitingInput | SessionStatus::WaitingApproval)
-                && row.receipt.at_ms <= sender.updated_at_ms.saturating_add(30_000),
-        }
-    });
-    let depth = reply.into_iter().chain(inbound).map(|row| row.receipt.depth).max().unwrap_or(0).saturating_add(1);
-    if depth > CHAIN_LIMIT { return Err(format!("The agent delivery chain reached {CHAIN_LIMIT} passes. Start a new handoff after user input.")); }
-    Ok(depth)
-}
-
-fn resolve_target<'a>(sessions: &'a [SessionView], to: &str) -> Result<&'a SessionView, String> {
-    let mut matches = sessions.iter().filter(|session| session.source != SessionSource::Simulated &&
-        session.parent_session_id.is_none() && same_id(session, to));
-    match (matches.next(), matches.next()) {
-        (Some(target), None) => Ok(target),
-        (Some(_), Some(_)) => Err("That session id is ambiguous. Select a complete id from list_sessions.".into()),
-        _ => Err("The recipient session is no longer available in Agent HUD.".into()),
-    }
-}
-
-fn offered_folders(sessions: &[SessionView], client: AgentKind, sender: Option<&SessionView>) -> Vec<PathBuf> {
-    let mut offered = Vec::new();
-    for cwd in sender.into_iter().chain(sessions.iter().filter(|s| s.agent == client && s.parent_session_id.is_none() && s.source != SessionSource::Simulated))
-        .filter_map(|session| session.cwd.as_deref()).filter_map(|cwd| directory_exists(Path::new(cwd))) {
-        if !offered.contains(&cwd) { offered.push(cwd); }
-        if offered.len() == 10 { break; }
-    }
-    offered
-}
-
-fn validate_text(text: &str) -> Result<(), String> {
-    if text.trim().is_empty() || text.chars().count() > 40_000 || text.contains('\0') {
-        return Err("Enter a message of 1 to 40,000 characters.".into());
-    }
-    if text.trim_start().starts_with('/') { return Err("Client slash commands are unavailable through Agent HUD messaging.".into()); }
-    if text.trim_start().starts_with("[Agent HUD") { return Err("Message text may not impersonate an Agent HUD source label.".into()); }
-    Ok(())
-}
-
-fn valid_model(model: &str) -> bool {
-    (1..=160).contains(&model.len()) && !model.starts_with('-') &&
-        model.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b':' | b'.' | b'-' | b'_'))
-}
-
-fn labelled_prompt(sender: &SessionView, receipt: &MessageReceipt, text: &str, require_reply: bool) -> String {
-    let line = format!("[Agent HUD · from {} · {} · sender {}]\n\n{text}", client_id(sender.agent), receipt.id, sender.id);
-    if require_reply { format!("{line}\n\nReply using Agent HUD send_message with reply_to: {}.", receipt.id) } else { line }
-}
-
-fn new_id() -> String { format!("m-{}", Uuid::new_v4().simple()) }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn handoff_chain_stops_at_limit_and_does_not_inherit_an_unrelated_turn() {
-        let sender = SessionView::new_base(
-            "sender".into(), AgentKind::Codex, "Sender".into(), None, None,
-            SessionStatus::Running, String::new(), SessionSource::Hook,
-            chrono::Utc::now().timestamp_millis(),
-        );
-        let mut record = Record {
-            receipt: receipt(Some("prior".into()), Some(sender.id.clone()), sender.agent, None, CHAIN_LIMIT - 1, "queue"),
-            attempt: "attempt".into(),
-            fingerprint: "fingerprint".into(),
-            sender_turn: None,
-            destination_turn: Some("current".into()),
-        };
-        assert_eq!(chain_depth(&[record.clone()], &sender, Some("current"), None), Ok(CHAIN_LIMIT));
-        record.receipt.depth = CHAIN_LIMIT;
-        assert!(chain_depth(&[record.clone()], &sender, Some("current"), None).is_err());
-        assert_eq!(chain_depth(&[record.clone()], &sender, Some("next"), None), Ok(1));
-        assert!(chain_depth(&[], &sender, Some("next"), Some(&record)).is_err());
     }
 }

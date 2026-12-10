@@ -6,6 +6,11 @@
 .wb-kanban, .wb-grid, .wb-split { display: grid; gap: 12px; }
 .wb-kanban { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .wb-grid { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+.wb-watch { display: grid; gap: 12px; max-height: 46vh; overflow: auto; }
+.wb-watch[data-layout="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.wb-watch[data-layout="4"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.wb-assist { display: grid; gap: 6px; }
+.wb-menu { display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow: auto; }
 .wb-split { grid-template-columns: 180px 1fr; }
 .wb-card, .wb-palette { border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 12px; padding: 10px; background: rgba(0, 0, 0, 0.16); }
 .wb-card { display: flex; flex-direction: column; gap: 6px; text-align: left; }

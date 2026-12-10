@@ -39,7 +39,6 @@ pub fn enforce(db: &Connection) -> Result<(), String> {
 }
 
 impl Store {
-    #[allow(dead_code)]
     pub fn note_cost(&self, task: &str, cost: f64, tokens_in: i64, tokens_out: i64, tokens_cache: i64) -> Result<(), String> {
         self.connect()?.execute(
             "UPDATE task SET cost_usd=?2, tokens_in=?3, tokens_out=?4, tokens_cache=?5 WHERE id=?1",
@@ -48,7 +47,6 @@ impl Store {
         Ok(())
     }
 
-    #[allow(dead_code)]
     pub fn set_budgets(&self, room: &str, daily: Option<f64>, task_budget: Option<f64>) -> Result<(), String> {
         self.connect()?.execute(
             "INSERT INTO room_policy(room,daily_budget_usd,task_budget_usd) VALUES(?1,?2,?3)

@@ -93,6 +93,9 @@ impl Inspector {
         *self.draft.lock().map_err(|e| e.to_string())? = Some(draft.clone());
         if workspace {
             if let Some(window) = app.get_webview_window("hud-workspace") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
                 let _ = window.emit("workspace://inspector-draft", &draft);
             }
             return Ok(());

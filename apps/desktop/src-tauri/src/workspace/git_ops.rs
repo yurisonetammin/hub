@@ -66,8 +66,15 @@ pub(crate) fn command(store: &Store, service: &managed::Service, action: Action)
         Action::TrustSetup { room, accept } => {
             let root = store.root(&room)?;
             let root = Path::new(&root);
-            let Some((text, _)) = git_setup::read_config(root) else { return Err("This repository has no worktree setup.".into()); };
+            let Some((text, setup)) = git_setup::read_config(root) else { return Err("This repository has no worktree setup.".into()); };
             let trusted = store.trust_setup(&root.to_string_lossy(), &git_setup::digest(&text), accept)?;
+            if trusted {
+                let root_real = root.canonicalize().ok();
+                for tree in git::list(root).unwrap_or_default() {
+                    if root_real.as_ref().is_some_and(|root| tree.path.canonicalize().ok().as_ref() == Some(root)) { continue; }
+                    git_setup::apply(root, &tree.path, &setup, true)?;
+                }
+            }
             Ok(json!({ "trusted": trusted }))
         }
     }

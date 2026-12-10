@@ -7,7 +7,7 @@ export interface WorkspaceEvent {
   chat?: string;
   key?: string;
   delta?: string;
-  item?: { id?: number; key?: string; role?: string; text?: string };
+  item?: { id?: number; key?: string; role?: string; text?: string; kind?: string };
   status?: string;
   detail?: string | null;
   approval?: ApprovalCard | null;
@@ -23,6 +23,7 @@ export interface ChatMessage {
   key?: string;
   role: string;
   text: string;
+  kind?: string;
 }
 
 interface ConversationPatch {
@@ -56,6 +57,7 @@ export function applyConversation<T extends ConversationPatch>(chat: T, event: W
       key: item.key ?? (index >= 0 ? messages[index].key : undefined),
       role: item.role ?? (index >= 0 ? messages[index].role : "assistant"),
       text: item.text ?? "",
+      kind: item.kind ?? (index >= 0 ? messages[index].kind : undefined),
     };
     if (index >= 0) messages[index] = next;
     else messages.push(next);

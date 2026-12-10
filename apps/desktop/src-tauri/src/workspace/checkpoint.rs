@@ -41,21 +41,18 @@ pub fn snapshot(root: &Path, chat: &str, seq: u64) -> Result<String, String> {
 pub fn restore(root: &Path, reference: &str) -> Result<(), String> {
     let _ = snapshot(root, "before-restore", 0);
     git(root, &["restore", "--source", reference, "--worktree", "--staged", "."])?;
+    let extras = git(root, &["ls-files", "--others", "--exclude-standard"])?;
+    for relative in extras.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let path = root.join(relative);
+        if path.is_file() {
+            fs::remove_file(&path).map_err(|error| error.to_string())?;
+        }
+    }
     Ok(())
 }
 
 pub fn reference(chat: &str, seq: u64) -> String {
     format!("refs/agent-hud/checkpoints/{chat}/{seq}")
-}
-
-#[allow(dead_code)]
-pub fn file_text(root: &Path, name: &str) -> Result<String, String> {
-    fs::read_to_string(root.join(name)).map_err(|error| error.to_string())
-}
-
-#[allow(dead_code)]
-pub fn repo_root(path: &Path) -> &Path {
-    path
 }
 
 #[derive(serde::Deserialize)]
@@ -109,8 +106,10 @@ mod tests {
         let _second = snapshot(root, "chat", 2).unwrap();
         restore(root, &reference("chat", 1)).unwrap();
         assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap().replace("\r\n", "\n"), "alpha\n");
+        assert!(!root.join("gone.txt").exists(), "restore left a file created after the checkpoint");
         let status = git(root, &["status", "--porcelain"]).unwrap();
         assert!(!status.contains("a.txt"), "{status}");
+        assert!(!status.contains("gone.txt"), "{status}");
         assert!(!first.is_empty());
     }
 }

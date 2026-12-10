@@ -2,7 +2,8 @@
 //! Steer calls turn/steer when that turn is live, otherwise the text waits
 //! in chat_queue. Fifteen idle minutes closes the process.
 
-use super::{claude, codex, Control};
+use super::{acp_session, claude, codex, Control};
+use std::path::Path;
 use crate::workspace::store::{Chat, Store};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -56,6 +57,7 @@ pub(super) fn poll_open(controls: &Receiver<Control>, deferred: &Deferred) -> Re
 enum Warm {
     Codex(codex::Session),
     Claude(claude::Session),
+    Acp(Box<acp_session::Live>),
 }
 
 impl Warm {
@@ -63,6 +65,7 @@ impl Warm {
         match self {
             Warm::Codex(session) => session.server.pid(),
             Warm::Claude(session) => session.pipe.pid(),
+            Warm::Acp(session) => acp_session::pid(session),
         }
     }
 
@@ -70,6 +73,7 @@ impl Warm {
         match self {
             Warm::Codex(session) => codex::turn(session, store, chat, request, text, controls, deferred),
             Warm::Claude(session) => claude::turn(session, store, chat, request, text, controls, deferred),
+            Warm::Acp(session) => acp_session::turn(session, store, chat, request, text, controls, deferred),
         }
     }
 }
@@ -97,8 +101,12 @@ pub(super) fn serve(
         }
     };
     pid.store(warm.pid(), Ordering::SeqCst);
+    let mut seq = 1u64;
     loop {
+        let _ = crate::workspace::checkpoint::snapshot(Path::new(&entry.cwd), &chat, seq);
         let result = warm.turn(&store, &chat, &request, &prompt, &controls, &deferred);
+        let _ = crate::workspace::checkpoint::snapshot(Path::new(&entry.cwd), &chat, seq.saturating_add(1));
+        seq = seq.saturating_add(2);
         if result.as_ref().is_err_and(|error| closed(error)) {
             let detail = result.err().unwrap_or_else(|| "The session was closed.".into());
             settle(&store, &chat, &request, task.as_deref(), "interrupted", Some(detail));
@@ -114,10 +122,10 @@ pub(super) fn serve(
 }
 
 fn open(store: &Store, chat: &str, entry: &Chat, token: Option<&str>, controls: &Receiver<Control>, deferred: &Deferred, pid: &AtomicU32) -> Result<Warm, String> {
-    if entry.engine == "claude-code" {
-        Ok(Warm::Claude(claude::open(store, chat, entry, token, controls, deferred, pid)?))
-    } else {
-        Ok(Warm::Codex(codex::open(store, chat, entry, token, controls, deferred, pid)?))
+    match entry.engine.as_str() {
+        "claude-code" => Ok(Warm::Claude(claude::open(store, chat, entry, token, controls, deferred, pid)?)),
+        "codex" => Ok(Warm::Codex(codex::open(store, chat, entry, token, controls, deferred, pid)?)),
+        engine => Ok(Warm::Acp(Box::new(acp_session::open(store, engine, &entry.cwd, entry.native.clone(), controls, deferred)?))),
     }
 }
 

@@ -28,7 +28,7 @@ chrome.action.onClicked.addListener(async (tab) => {
     const response = await fetch(endpoint, {
       method: "POST",
       headers: {"Authorization": `Bearer ${token}`, "Content-Type": "application/json"},
-      body: JSON.stringify({text: result.text, image}),
+      body: JSON.stringify({text: result.text, image, target: result.target === "workspace" ? "workspace" : "drawer"}),
     });
     if (!response.ok) throw new Error(await response.text() || `Inspector returned ${response.status}`);
     await showResult(tab.id, "OK", "Agent HUD draft opened");

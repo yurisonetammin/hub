@@ -3,6 +3,7 @@ import { ManagedPanel } from "./StagePanels";
 import { GroupStage, type FeedEntry } from "./GroupStage";
 import { DiffPanel } from "./views/DiffPanel";
 import { FilesDrawer } from "./views/FilesDrawer";
+import { insertDraft } from "./workspaceApi";
 import { KanbanView } from "./views/KanbanView";
 import { ToolsDrawer } from "./views/ToolsDrawer";
 import { WorkflowView } from "./views/WorkflowView";
@@ -33,7 +34,7 @@ export function StageHost<T extends Snapshot>({ stage, room, data, busy, highlig
   if (stage === "media") return <MediaPanel key={room} room={room} hasSpecialists={hasSpecialists} invite={inviteMedia} />;
   if (stage === "board") return <KanbanView items={data.items} onOpen={jump} />;
   if (stage === "diff") return <DiffPanel room={room} busy={busy} run={run} />;
-  if (stage === "files") return <FilesDrawer room={room} busy={busy} run={run} onInsert={() => {}} />;
+  if (stage === "files") return <FilesDrawer room={room} busy={busy} run={run} onInsert={path => insertDraft(room, chat, path)} />;
   if (stage === "flow") return <WorkflowView busy={busy} run={run} />;
   if (stage === "tools") return <ToolsDrawer room={room} members={data.members} busy={busy} run={run} />;
   if (stage === "remote") return <RemoteConsole embedded />;

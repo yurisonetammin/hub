@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 use super::store::Store;
+use super::managed::Service;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hunk {
@@ -50,9 +51,13 @@ pub(crate) enum Action {
     AddComment { room: String, worktree_path: String, file_path: String, line_num: i64, side: String, body: String },
     ResolveComment { id: String },
     Comments { room: String },
+    Commit { room: String, message: String, #[serde(default)] path: String },
+    Push { room: String, #[serde(default)] path: String },
+    CreatePr { room: String, title: String, #[serde(default)] body: String, #[serde(default)] path: String },
+    SendCommentsToChat { room: String, chat: String },
 }
 
-pub(crate) fn command(store: &Store, action: Action) -> Result<Value, String> {
+pub(crate) fn command(store: &Store, service: &Service, action: Action) -> Result<Value, String> {
     match action {
         Action::WorktreeDiff { room, path } => {
             let root = store.root(&room)?;
@@ -80,11 +85,65 @@ pub(crate) fn command(store: &Store, action: Action) -> Result<Value, String> {
             Ok(json!(true))
         }
         Action::Comments { room } => Ok(json!(store.diff_comments(&room)?)),
+        Action::Commit { room, message, path } => {
+            let cwd = cwd(store, &room, &path)?;
+            let message = super::bounded(&message, 2000)?;
+            super::git::git(&cwd, &["add", "-A"])?;
+            super::git::git(&cwd, &["-c", "user.name=Agent HUD", "-c", "user.email=hud@example.com", "commit", "-m", message])?;
+            Ok(json!({ "committed": true }))
+        }
+        Action::Push { room, path } => {
+            let cwd = cwd(store, &room, &path)?;
+            super::git::git(&cwd, &["push", "-u", "origin", "HEAD"])?;
+            Ok(json!({ "pushed": true }))
+        }
+        Action::CreatePr { room, title, body, path } => {
+            let cwd = cwd(store, &room, &path)?;
+            let title = super::bounded(&title, 200)?;
+            let body = if body.trim().is_empty() { title.to_owned() } else { super::bounded(&body, 8000)?.to_owned() };
+            let output = std::process::Command::new("gh").args(["pr", "create", "--title", title, "--body", &body]).current_dir(&cwd).output().map_err(|error| format!("GitHub CLI (gh) was not found: {error}"))?;
+            if !output.status.success() {
+                return Err(String::from_utf8_lossy(&output.stderr).chars().take(600).collect());
+            }
+            Ok(json!({ "url": String::from_utf8_lossy(&output.stdout).trim() }))
+        }
+        Action::SendCommentsToChat { room, chat } => {
+            let entry = store.chat(&chat)?;
+            if entry.room != room { return Err("That conversation is in another room.".into()); }
+            let prompt = super::store::rich::review_lines(&store.diff_comments(&room)?);
+            if !prompt.lines().any(|line| line.starts_with("- ")) { return Err("There are no open review comments.".into()); }
+            service.deliver(store, &chat, &prompt)?;
+            Ok(json!({ "sent": true }))
+        }
     }
 }
 
+fn cwd(store: &Store, room: &str, path: &str) -> Result<std::path::PathBuf, String> {
+    let root = store.root(room)?;
+    let cwd = if path.is_empty() { root.clone() } else { path.to_owned() };
+    if !super::git::contains(&cwd, &root) { return Err("That worktree is outside the project.".into()); }
+    Ok(std::path::PathBuf::from(cwd))
+}
+
+pub fn worktree_patch(cwd: &Path) -> Result<String, String> {
+    let mut text = super::git::git(cwd, &["diff", "HEAD", "--stat", "--patch", "--", ".", ":(exclude)*.lock"])?;
+    let untracked = super::git::git(cwd, &["ls-files", "--others", "--exclude-standard"])?;
+    for file in untracked.lines().map(str::trim).filter(|line| !line.is_empty() && !line.ends_with(".lock")) {
+        let body = std::fs::read(cwd.join(file)).unwrap_or_default();
+        if body.len() > 8000 || body.contains(&0) { continue; }
+        let body = String::from_utf8_lossy(&body);
+        text.push_str(&format!("\ndiff --git a/{file} b/{file}\n--- /dev/null\n+++ b/{file}\n@@ -0,0 +1 @@\n"));
+        for line in body.lines().take(200) {
+            text.push('+');
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    Ok(text)
+}
+
 fn git_diff(cwd: &Path) -> Result<String, String> {
-    super::git::git(cwd, &["diff", "--stat", "--patch", "--", ".", ":(exclude)*.lock"])
+    worktree_patch(cwd)
 }
 
 #[cfg(test)]
@@ -98,5 +157,28 @@ mod tests {
         assert_eq!(hunks.len(), 2);
         assert_eq!(hunks[0].file, "src/a.rs");
         assert!(hunks[1].body.contains("+right"));
+    }
+
+    #[test]
+    fn patch_includes_staged_and_untracked_files() {
+        let dir = crate::test_support::TempDir::new().unwrap();
+        let root = dir.path();
+        let run = |args: &[&str]| {
+            let status = std::process::Command::new("git").current_dir(root).args(args)
+                .env("GIT_AUTHOR_NAME", "Agent HUD").env("GIT_AUTHOR_EMAIL", "hud@example.com")
+                .env("GIT_COMMITTER_NAME", "Agent HUD").env("GIT_COMMITTER_EMAIL", "hud@example.com")
+                .status().unwrap();
+            assert!(status.success(), "{args:?}");
+        };
+        run(&["init"]);
+        std::fs::write(root.join("a.txt"), "alpha\n").unwrap();
+        run(&["add", "a.txt"]);
+        run(&["commit", "-m", "init"]);
+        std::fs::write(root.join("a.txt"), "beta\n").unwrap();
+        run(&["add", "a.txt"]);
+        std::fs::write(root.join("new.txt"), "fresh\n").unwrap();
+        let patch = worktree_patch(root).unwrap();
+        assert!(patch.contains("a.txt"), "{patch}");
+        assert!(patch.contains("+fresh") || patch.contains("new.txt"), "{patch}");
     }
 }

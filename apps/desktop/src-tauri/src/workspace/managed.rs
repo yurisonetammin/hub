@@ -1,4 +1,6 @@
 mod acp;
+mod acp_session;
+mod actor;
 mod claude;
 mod codex;
 mod driver;
@@ -6,10 +8,10 @@ mod mcp_merge;
 mod resident;
 mod rpc;
 
-pub(super) use acp::fallback_prompt;
+pub(super) use acp::{fallback_prompt, installed};
 pub(super) use driver::engines;
 
-use super::{bounded, canonical_id, git, CallContext, Store};
+use super::{bounded, canonical_id, git, Store};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -37,7 +39,7 @@ struct Running {
 
 pub(super) enum Control {
     Stop,
-    Decide { token: String, accept: bool },
+    Decide { token: String, accept: bool, body: Option<Value> },
     Turn { request: String, text: String, task: Option<String> },
     Steer { request: String, text: String },
     Wake,
@@ -71,6 +73,8 @@ pub(crate) enum Action {
         chat: String,
         request: String,
         text: String,
+        #[serde(default)]
+        attachments: Vec<String>,
     },
     Stop {
         chat: String,
@@ -94,6 +98,10 @@ pub(crate) enum Action {
         token: String,
         accept: bool,
     },
+    AnswerQuestion { chat: String, token: String, answers: Value },
+    DecidePlan { chat: String, token: String, accept: bool, #[serde(default)] feedback: Option<String> },
+    AnswerElicitation { chat: String, token: String, action: String, #[serde(default)] content: Option<Value> },
+    GrantPermissions { chat: String, token: String, permissions: Value, scope: String },
 }
 
 impl Service {
@@ -137,19 +145,10 @@ impl Service {
                 chat
             }
             Action::Snapshot { chat } => chat,
-            Action::Send {
-                chat,
-                request,
-                text,
-            } => {
+            Action::Send { chat, request, text, attachments } => {
                 let task = store.chat_waiting_for_user(&chat)?;
-                self.launch(
-                    store,
-                    &chat,
-                    &canonical_id(&request)?,
-                    bounded(&text, 24000)?,
-                    task.as_deref(),
-                )?;
+                let text = crate::workspace::attachments::merge(store, &text, &attachments)?;
+                self.launch(store, &chat, &canonical_id(&request)?, bounded(&text, 24000)?, task.as_deref())?;
                 chat
             }
             Action::Stop { chat } => {
@@ -179,14 +178,14 @@ impl Service {
                 store.cancel_queued(&chat, &id)?;
                 return store.chat_snapshot(&chat);
             }
-            Action::Approval {
-                chat,
-                token,
-                accept,
-            } => {
-                self.control(&chat, Control::Decide { token, accept })?;
+            Action::Approval { chat, token, accept } => {
+                self.control(&chat, Control::Decide { token, accept, body: None })?;
                 chat
             }
+            Action::AnswerQuestion { chat, token, answers } => return self.reply(store, chat, token, true, json!({"kind":"question","answers":answers})),
+            Action::DecidePlan { chat, token, accept, feedback } => return self.reply(store, chat, token, accept, json!({"kind":"plan","feedback":feedback})),
+            Action::AnswerElicitation { chat, token, action, content } => return self.reply(store, chat, token, action != "decline", json!({"kind":"elicitation","action":action,"content":content})),
+            Action::GrantPermissions { chat, token, permissions, scope } => return self.reply(store, chat, token, true, json!({"kind":"permissions","permissions":permissions,"scope":scope})),
         };
         store.chat_snapshot(&chat)
     }
@@ -216,25 +215,6 @@ impl Service {
         Ok(self.0.lock().map_err(|err| err.to_string())?.get(chat).map(|job| job.sender.clone()))
     }
 
-    pub fn actor(&self, store: &Store, context: &CallContext) -> Option<String> {
-        let token = context.managed_token.as_deref()?;
-        let jobs = self.0.lock().ok()?;
-        let (chat, _) = jobs
-            .iter()
-            .find(|(_, job)| job.token.as_deref() == Some(token))?;
-        let entry = store.chat(chat).ok()?;
-        let native = entry.native?;
-        let observed = if entry.engine == "claude-code" {
-            context.claude_session.as_deref()
-        } else {
-            context.codex_thread.as_deref()
-        };
-        if observed.is_some_and(|observed| observed != native) {
-            return None;
-        }
-        Some(format!("managed:{chat}"))
-    }
-
     pub(super) fn launch(
         &self,
         store: &Store,
@@ -247,8 +227,8 @@ impl Service {
         if !git::contains(&entry.cwd, &store.root(&entry.room)?) {
             return Err("The selected worktree is unavailable.".into());
         }
-        if !matches!(entry.engine.as_str(), "codex" | "claude-code") {
-            return Err("Choose Codex or Claude Code for a resident session.".into());
+        if !engines().iter().any(|item| item.id == entry.engine) {
+            return Err("Choose a supported engine.".into());
         }
         let mut jobs = self.0.lock().map_err(|err| err.to_string())?;
         if jobs.get(chat).is_some_and(|job| resident::needs_token_rebuild(job.token.is_some(), task)) {

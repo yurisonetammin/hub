@@ -20,10 +20,11 @@ pub(crate) enum Action {
     NewRoom { project: String, name: String },
     Candidates { room: String },
     Invite { room: String, session: String, name: String },
-    Post { room: String, text: String, bot: Option<String>, request: Option<String> },
+    Post { room: String, text: String, bot: Option<String>, request: Option<String>, #[serde(default)] attachments: Vec<String> },
     CloseTask { room: String, task: String },
     OpenSession { room: String, bot: String },
     UpdatePolicy { room: String, commander: Option<String>, paused: bool, parallel: u8 },
+    SetBudget { room: String, #[serde(default)] daily: Option<f64>, #[serde(default)] task: Option<f64> },
     RetryOffline { room: String, task: String },
     FocusTask { task: String },
     AcknowledgeFailure { task: String },
@@ -69,8 +70,9 @@ pub(super) fn execute(store: &Store, host: &McpHost, managed_service: &managed::
             store.invite(&room, &session, bounded(&name, 64)?)?;
             room
         }
-        Action::Post { room, text, bot, request } => {
-            let text = bounded(&text, 24000)?;
+        Action::Post { room, text, bot, request, attachments } => {
+            let merged = super::attachments::merge(store, &text, &attachments)?;
+            let text = bounded(&merged, 24000)?;
             match bot {
                 Some(bot) => {
                     if !host.preferences().enabled { return Err("Enable Agent messaging in Harness settings before assigning work.".into()); }
@@ -88,6 +90,13 @@ pub(super) fn execute(store: &Store, host: &McpHost, managed_service: &managed::
             store.poke();
             room
         }
+        Action::SetBudget { room, daily, task } => {
+            if daily.is_some_and(|value| !value.is_finite() || value < 0.0) || task.is_some_and(|value| !value.is_finite() || value < 0.0) {
+                return Err("Enter a budget of zero or more.".into());
+            }
+            store.set_budgets(&room, daily, task)?;
+            room
+        }
         Action::RetryOffline { room, task } => { store.retry_offline(&room, &task)?; store.poke(); room }
         Action::FocusTask { task } => { store.select_task(&canonical_id(&task)?)?; return snapshot(store, host, None); }
         Action::AcknowledgeFailure { task } => { store.acknowledge_failure(&canonical_id(&task)?)?; return snapshot(store, host, None); }
@@ -100,7 +109,7 @@ pub(super) fn execute(store: &Store, host: &McpHost, managed_service: &managed::
             return Ok(Value::Null);
         }
         Action::Git { action } => return git_ops::command(store, managed_service, action),
-        Action::Diff { action } => return diff::command(store, action),
+        Action::Diff { action } => return diff::command(store, managed_service, action),
         Action::Checkpoint { action } => return checkpoint::command(store, action),
         Action::Files { action } => return files::command(store, action),
         Action::Terminal { action } => return terminal::command(store, action),
@@ -132,11 +141,13 @@ fn candidates(store: &Store, host: &McpHost, room: &str) -> Result<Value, String
 fn handoff_room(store: &Store, service: &managed::Service, room: &str, chat: &str, engine: &str, model: Option<&str>) -> Result<Value, String> {
     let entry = store.chat(chat)?;
     if entry.room != room { return Err("That conversation is in another room.".into()); }
-    let notes = store.notes(room)?.into_iter().filter_map(|note| note["content"].as_str().map(str::to_owned)).collect::<Vec<_>>();
-    let text = format!("{}\nModel: {}", handoff::bundle("Continue the current workbench task.", &notes, Path::new(&entry.cwd), true), model.unwrap_or("default"));
+    let mut messages = store.transcript(chat).unwrap_or_default();
+    let notes = store.notes(room)?.into_iter().filter_map(|note| note["content"].as_str().map(|text| format!("note: {text}"))).collect::<Vec<_>>();
+    messages.extend(notes);
+    let text = format!("{}\nModel: {}", handoff::prompt_from(&messages, Path::new(&entry.cwd)), model.unwrap_or("default"));
     let created = store.create_chat(room, &format!("handoff-{engine}"), &entry.cwd, engine)?;
     let request = Uuid::new_v4().to_string();
-    if matches!(engine, "codex" | "claude-code") {
+    if installed(engine) {
         service.launch(store, &created, &request, &text, None)?;
     } else {
         store.enqueue(&created, &request, &text, "handoff")?;
@@ -157,7 +168,7 @@ fn installed(id: &str) -> bool {
         "codex" => hud_core::clients::run_program("codex", hud_core::clients::saved_program_path("codex").as_deref()).is_some(),
         "claude-code" => hud_core::clients::run_program("claude-code", hud_core::clients::saved_program_path("claude-code").as_deref()).is_some()
             || crate::mcp::claude_executable().is_some(),
-        _ => false,
+        other => managed::installed(other),
     }
 }
 

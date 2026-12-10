@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowUp, MessageSquare } from "lucide-react";
 import { useI18n } from "../../i18n";
+import { ComposerAssist } from "./chat/ComposerAssist";
 import { MarkdownContent } from "./chat/MarkdownContent";
 import { TaskRelations, type Child, type Policy } from "./Coordination";
 import { useDraft, useInspectorDraft, workbenchAction } from "./workspaceApi";
@@ -38,6 +39,7 @@ export function GroupStage<T extends Snapshot>({ data, busy, highlight, run, set
   const pane = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const request = useRef<{ key: string; id: string } | null>(null);
+  const images = useRef<string[]>([]);
   const policy = data.policy ?? { commander: null, paused: false, parallel: 2 };
   useEffect(() => {
     if (!highlight) return;
@@ -46,13 +48,15 @@ export function GroupStage<T extends Snapshot>({ data, busy, highlight, run, set
   useEffect(() => { if (pane.current && atEnd.current) pane.current.scrollTop = pane.current.scrollHeight; }, [data.items]);
   const send = (event: FormEvent) => {
     event.preventDefault();
-    if (!room || !draft.trim()) return;
-    const key = JSON.stringify([room, recipient, draft]);
+    if (!room || (!draft.trim() && images.current.length === 0)) return;
+    const key = JSON.stringify([room, recipient, draft, images.current.length]);
     if (request.current?.key !== key) request.current = { key, id: crypto.randomUUID() };
     const id = request.current.id;
+    const attachments = images.current.slice();
     void run(async () => {
-      setData(await workbenchAction<T>({ kind: "post", room, text: draft, bot: recipient || null, request: id }));
+      setData(await workbenchAction<T>({ kind: "post", room, text: draft, bot: recipient || null, request: id, attachments }));
       setDraft("");
+      images.current = [];
       localStorage.setItem(`agent-hud-workspace-draft:${room}`, "");
       atEnd.current = true;
       request.current = null;
@@ -65,7 +69,7 @@ export function GroupStage<T extends Snapshot>({ data, busy, highlight, run, set
         <div className="wb-entry-meta"><strong>{item.bot ? `@${item.bot}` : t("workspace.you")}</strong>
           <time dateTime={new Date(item.at).toISOString()}>{new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>
           {item.status && <span className="wb-status" data-status={visibleStatus(item)}>{t(`workspace.status_${visibleStatus(item)}`)}</span>}
-          {typeof item.costUsd === "number" && <small>{t("workspace.cost", { usd: item.costUsd.toFixed(4) })}</small>}
+          {item.kind === "task" && <small>{typeof item.costUsd === "number" ? t("workspace.cost", { usd: item.costUsd.toFixed(4) }) : t("workspace.cost_unknown")}</small>}
           {(typeof item.tokensIn === "number" || typeof item.tokensOut === "number") && <small>{t("workspace.tokens", { input: item.tokensIn ?? 0, output: item.tokensOut ?? 0 })}</small>}
         </div>
         <MarkdownContent text={item.text} />
@@ -82,8 +86,8 @@ export function GroupStage<T extends Snapshot>({ data, busy, highlight, run, set
         <option value="">{t("workspace.post_to_room")}</option>
         {data.members.map(member => <option key={member.id} value={member.id}>@{member.name}{member.id === policy.commander ? ` · ${t("workspace.commander")}` : ""}</option>)}
       </select>
-      <textarea aria-label={t("workspace.message")} placeholder={t(recipient ? "workspace.task_prompt" : "workspace.message")} value={draft} disabled={busy} maxLength={24000} onChange={event => setDraft(event.target.value)} />
-      <button className="wb-primary" disabled={busy || !draft.trim()}><ArrowUp size={16} />{t(recipient ? "workspace.assign" : "workspace.send")}</button>
+      <ComposerAssist room={room} value={draft} disabled={busy} label={t("workspace.message")} images={images} onChange={setDraft} onCommand={command => { if (command === "clear") setDraft(""); }} />
+      <button className="wb-primary" disabled={busy || (!draft.trim() && images.current.length === 0)}><ArrowUp size={16} />{t(recipient ? "workspace.assign" : "workspace.send")}</button>
     </form>
   </>;
 }

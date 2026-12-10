@@ -15,6 +15,11 @@
         <input id="endpoint" type="url" value="http://127.0.0.1:47832/capture" required>
         <label for="token">Token</label>
         <input id="token" type="password" autocomplete="off" pattern="[0-9a-fA-F]{64}" required>
+        <label for="target">Send captures to</label>
+        <select id="target">
+          <option value="drawer">HUD drawer</option>
+          <option value="workspace">Project workbench</option>
+        </select>
         <button>Save connection</button>
         <output aria-live="polite"></output>
       </form>

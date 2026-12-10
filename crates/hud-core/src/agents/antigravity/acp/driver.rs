@@ -130,6 +130,11 @@ impl Driver {
         &self.about
     }
 
+    /// The server process id, so the workbench can stop a managed turn.
+    pub fn pid(&self) -> u32 {
+        self.conn.pid()
+    }
+
     /// Every method this driver wrote, in order.
     pub fn sent(&self) -> &[String] {
         &self.sent

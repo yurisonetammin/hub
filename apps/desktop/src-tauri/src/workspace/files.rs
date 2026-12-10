@@ -71,7 +71,7 @@ fn read_preview(path: &Path) -> Result<Value, String> {
 }
 
 fn search(directory: &Path, query: &str, root: &Path, hits: &mut Vec<Value>) {
-    if hits.len() >= 40 || query.len() < 2 {
+    if hits.len() >= 40 || query.is_empty() {
         return;
     }
     let Ok(entries) = fs::read_dir(directory) else { return };

@@ -23,6 +23,7 @@ struct Approval {
     token: String,
     description: String,
     allow: bool,
+    kind: &'static str,
 }
 
 struct McpTemp(PathBuf);
@@ -111,7 +112,7 @@ pub(super) fn turn(
     let bound = &mut session.bound;
     let pipe = &mut session.pipe;
     pipe.write(json!({"type":"user","session_id":native,"parent_tool_use_id":null,
-        "message":{"role":"user","content":[{"type":"text","text":text}]}}))?;
+        "message":{"role":"user","content":crate::workspace::attachments::claude_content(text)}}))?;
     let mut approvals = VecDeque::<Approval>::new();
     let mut stopping = None::<Instant>;
     let mut streaming = None::<String>;
@@ -125,15 +126,10 @@ pub(super) fn turn(
                     stopping = Some(Instant::now());
                     publish(store, chat, &approvals, stopping)?;
                 }
-                Control::Decide { token, accept } if stopping.is_none() => {
+                Control::Decide { token, accept, body } if stopping.is_none() => {
                     if let Some(index) = approvals.iter().position(|item| item.token == token && (!accept || item.allow)) {
                         let item = approvals.remove(index).expect("approval exists");
-                        let result = if accept {
-                            json!({"behavior":"allow","updatedInput":item.request["request"]["input"]})
-                        } else {
-                            json!({"behavior":"deny","message":"The user declined this request in Agent HUD."})
-                        };
-                        answer(pipe, &item.request, result)?;
+                        answer(pipe, &item.request, claude_reply(accept, body.as_ref(), &item.request))?;
                         publish(store, chat, &approvals, stopping)?;
                     }
                 }
@@ -159,9 +155,10 @@ pub(super) fn turn(
                 let info = &message["request"];
                 let tool = info["tool_name"].as_str().unwrap_or("Tool");
                 let input = info["input"].as_object().map(|_| info["input"].to_string()).unwrap_or_default();
-                let allow = *bound && !input.is_empty() && input.len() <= 10000 && !matches!(tool, "AskUserQuestion" | "ExitPlanMode");
+                let kind = tool_kind(tool);
+                let allow = tool_allow(kind, *bound, input.len());
                 let description = format!("{tool}\n{}", input.chars().take(10000).collect::<String>());
-                approvals.push_back(Approval { request: message, token: Uuid::new_v4().to_string(), description, allow });
+                approvals.push_back(Approval { request: message, token: Uuid::new_v4().to_string(), description, allow, kind });
                 publish(store, chat, &approvals, stopping)?;
             }
             Some("control_request") => pipe.write(json!({"type":"control_response","response":{"subtype":"error",
@@ -177,6 +174,9 @@ pub(super) fn turn(
                     seen.insert(id.to_owned());
                     store.chat_message(chat, &format!("{request}:{id}"), "assistant", delta, true)?;
                 }
+                if let (Some(id), Some(delta)) = (streaming.as_deref(), event["delta"]["thinking"].as_str()) {
+                    store.chat_rich(chat, &format!("{request}:{id}:think"), "thinking", delta, "thinking", None, true)?;
+                }
             }
             Some("assistant") if message["parent_tool_use_id"].is_null() => {
                 let content = &message["message"];
@@ -184,9 +184,13 @@ pub(super) fn turn(
                 if let Some(parts) = content["content"].as_array() {
                     let text = parts.iter().filter_map(|part| part["text"].as_str()).collect::<Vec<_>>().join("\n");
                     if !text.is_empty() && seen.insert(id.to_owned()) { store.chat_message(chat, &format!("{request}:{id}"), "assistant", &text, false)?; }
-                    for part in parts.iter().filter(|part| part["type"] == "tool_use") {
-                        if let (Some(tool), Some(id)) = (part["name"].as_str(), part["id"].as_str()) {
-                            store.chat_message(chat, &format!("{request}:{id}"), "tool", tool, false)?;
+                    for part in parts.iter().filter(|part| part["type"] == "tool_use" || part["type"] == "tool_result") {
+                        if let Some(id) = part["id"].as_str().or_else(|| part["tool_use_id"].as_str()) {
+                            let tool = part["name"].as_str().unwrap_or("tool");
+                            let output = part["content"].as_str().or_else(|| part["input"].as_str()).unwrap_or("");
+                            let body = format!("{tool}\n{}", output.chars().take(16_000).collect::<String>());
+                            let meta = serde_json::to_string(&json!({"name":tool,"isError":part["is_error"] == true})).ok();
+                            store.chat_rich(chat, &format!("{request}:{id}"), "tool", &body, "tool", meta.as_deref(), false)?;
                         }
                     }
                 }
@@ -231,6 +235,30 @@ fn control(pipe: &mut Rpc, id: &str, subtype: &str) -> Result<(), String> {
     pipe.write(json!({"type":"control_request","request_id":id,"request":{"subtype":subtype}}))
 }
 
+fn tool_kind(tool: &str) -> &'static str {
+    match tool {
+        "AskUserQuestion" => "question",
+        "ExitPlanMode" => "plan",
+        _ => "command",
+    }
+}
+
+fn tool_allow(kind: &str, bound: bool, input_len: usize) -> bool {
+    bound && (kind != "command" || (input_len > 0 && input_len <= 10000))
+}
+
+fn claude_reply(accept: bool, body: Option<&Value>, request: &Value) -> Value {
+    if !accept {
+        let message = body.and_then(|body| body["feedback"].as_str()).unwrap_or("The user declined this request in Agent HUD.");
+        return json!({"behavior":"deny","message":message});
+    }
+    let updated = match body.and_then(|body| body["kind"].as_str()) {
+        Some("question") => body.and_then(|body| body.get("answers")).cloned().unwrap_or_else(|| json!({})),
+        _ => request["request"]["input"].clone(),
+    };
+    json!({"behavior":"allow","updatedInput":updated})
+}
+
 fn answer(pipe: &mut Rpc, request: &Value, result: Value) -> Result<(), String> {
     pipe.write(json!({"type":"control_response","response":{"subtype":"success","request_id":request["request_id"],"response":result}}))
 }
@@ -239,7 +267,7 @@ fn publish(store: &Store, chat: &str, approvals: &VecDeque<Approval>, stopping: 
     if stopping.is_some() { return store.chat_state(chat, "stopping", None, None); }
     if let Some(item) = approvals.front() {
         return store.chat_state(chat, "approval", None, Some(&json!({
-            "token": item.token, "description": item.description, "allow": item.allow,
+            "token": item.token, "description": item.description, "allow": item.allow, "kind": item.kind,
             "high_risk": crate::workspace::permissions::high_risk(&item.description),
         })));
     }
@@ -249,6 +277,19 @@ fn publish(store: &Store, chat: &str, approvals: &VecDeque<Approval>, stopping: 
 #[cfg(test)]
 mod tests {
     use super::{mcp_arguments, McpTemp};
+
+    #[test]
+    fn questions_and_plans_stay_open_for_a_bound_session() {
+        assert_eq!(super::tool_kind("AskUserQuestion"), "question");
+        assert_eq!(super::tool_kind("ExitPlanMode"), "plan");
+        assert!(super::tool_allow("question", true, 0));
+        assert!(super::tool_allow("plan", true, 0));
+        assert!(!super::tool_allow("command", true, 0));
+        let reply = super::claude_reply(true, Some(&serde_json::json!({"kind":"question","answers":{"q":"yes"}})), &serde_json::json!({}));
+        assert_eq!(reply["updatedInput"]["q"], "yes");
+        let denied = super::claude_reply(false, Some(&serde_json::json!({"kind":"plan","feedback":"narrow it"})), &serde_json::json!({}));
+        assert_eq!(denied["message"], "narrow it");
+    }
 
     #[test]
     fn ordinary_sessions_do_not_force_strict_mcp_config() {

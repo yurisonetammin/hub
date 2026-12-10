@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ArrowUpRight, GitBranch, Pause, Play } from "lucide-react";
 import { useI18n } from "../../i18n";
 
-export interface Policy { commander: string | null; paused: boolean; parallel: number }
+export interface Policy { commander: string | null; paused: boolean; parallel: number; dailyBudget?: number | null; taskBudget?: number | null }
 export interface Child { id: string; bot: string; status: string; text: string }
 export interface Attention {
   id: string; room: string; roomName?: string; project?: string; botId?: string; bot?: string; text: string; status: string;
@@ -11,10 +11,14 @@ export interface Attention {
 }
 export const DEFAULT_POLICY: Policy = {commander: null, paused: false, parallel: 2};
 
-export function PolicyControls({policy, members, disabled, update}: {
+export function PolicyControls({policy, members, disabled, update, saveBudget}: {
   policy: Policy; members: {id: string; name: string}[]; disabled: boolean; update: (policy: Policy) => void;
+  saveBudget?: (daily: number | null, task: number | null) => void;
 }) {
   const {t} = useI18n();
+  const [daily, setDaily] = useState(policy.dailyBudget == null ? "" : String(policy.dailyBudget));
+  const [taskBudget, setTaskBudget] = useState(policy.taskBudget == null ? "" : String(policy.taskBudget));
+  const numberOrNull = (value: string) => value.trim() === "" ? null : Number(value);
   return <div className="wb-policy">
     <label>{t("workspace.commander")}<select value={policy.commander ?? ""} disabled={disabled} onChange={e => update({...policy, commander: e.target.value || null})}>
       <option value="">{t("workspace.no_commander")}</option>
@@ -26,6 +30,11 @@ export function PolicyControls({policy, members, disabled, update}: {
     <button type="button" title={t("workspace.pause_help")} disabled={disabled} onClick={() => update({...policy, paused: !policy.paused})}>
       {policy.paused ? <Play size={15} /> : <Pause size={15} />}{t(policy.paused ? "workspace.resume" : "workspace.pause")}
     </button>
+    {saveBudget && <>
+      <label>{t("workspace.budget_daily")}<input aria-label={t("workspace.budget_daily")} value={daily} onChange={event => setDaily(event.target.value)} /></label>
+      <label>{t("workspace.budget_task")}<input aria-label={t("workspace.budget_task")} value={taskBudget} onChange={event => setTaskBudget(event.target.value)} /></label>
+      <button type="button" disabled={disabled} onClick={() => saveBudget(numberOrNull(daily), numberOrNull(taskBudget))}>{t("workspace.budget_save")}</button>
+    </>}
   </div>;
 }
 

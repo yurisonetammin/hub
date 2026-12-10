@@ -47,6 +47,7 @@ export function FilesDrawer({ room, busy, run, onInsert }: {
       });
     }}>{entry.dir ? `${entry.name}/` : entry.name}</button>)}
     {hits.map(hit => <button type="button" key={hit} onClick={() => onInsert(`@${hit}`)}>{hit}</button>)}
+    {text && path && <button type="button" onClick={() => onInsert(path)}>{t("workspace.files_insert")}</button>}
     {text && <pre className="wb-preview"><code>{text.slice(0, 12000)}</code></pre>}
   </div>;
 }

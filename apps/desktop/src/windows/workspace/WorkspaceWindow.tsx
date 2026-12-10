@@ -70,7 +70,7 @@ export default function WorkspaceWindow({appearance}: {appearance: string}) {
         if (!active || started !== revision.current) return;
         cursor.noteSnapshot(next.eventSeq, () => setData(next), event => {
           const patched = applyWorkspace(dataRef.current, event);
-          if (patched === "refresh") { if (document.hasFocus()) refresh(); return; }
+          if (patched === "refresh") { refresh(); return; }
           if (patched) { dataRef.current = patched; setData(patched); }
         });
       }).catch(reason => { if (active && started === revision.current) setError(String(reason)); });
@@ -83,11 +83,11 @@ export default function WorkspaceWindow({appearance}: {appearance: string}) {
       if (!active) return;
       cursor.deliver(event.payload, payload => {
         const patched = applyWorkspace(dataRef.current, payload);
-        if (patched === "refresh") { if (document.hasFocus()) refresh(); return; }
+        if (patched === "refresh") { refresh(); return; }
         if (patched) { dataRef.current = patched; setData(patched); }
       });
     });
-    const timer = window.setInterval(() => { if (active && document.hasFocus()) refresh(); }, 30_000);
+    const timer = window.setInterval(() => { if (active) refresh(); }, 30_000);
     const onKey = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); setPalette(value => !value); }
     };
@@ -227,7 +227,9 @@ export default function WorkspaceWindow({appearance}: {appearance: string}) {
     </section>
     <aside className="wb-members">
       {room && <PolicyControls policy={policy} members={data.members} disabled={busy} update={next => void run(async () => {
-        adopt(await action({kind: "update_policy", room: room.id, ...next}));
+        adopt(await action({kind: "update_policy", room: room.id, commander: next.commander, paused: next.paused, parallel: next.parallel}));
+      })} saveBudget={(daily, task) => void run(async () => {
+        adopt(await action({kind: "set_budget", room: room.id, daily, task}));
       })} />}
       {room && worktrees && <WorktreePanel key={room.id} items={worktrees} disabled={busy} create={async (branch, base) => {
         const created = await action<{needsTrust?: boolean}>({kind: "git", action: {kind: "create", room: room.id, branch: branch || null, base: base || "HEAD"}});

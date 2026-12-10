@@ -1,4 +1,6 @@
 mod actions;
+mod attachments;
+mod budget;
 mod board;
 mod checkpoint;
 mod diff;
@@ -50,7 +52,12 @@ impl Workspace {
         if let Ok(store) = &store {
             let _ = store.1.set(Arc::clone(&handle.0));
             let app_bus = app.clone();
+            let sync_store = store.clone();
+            let app_sync = app.clone();
             handle.0.bus.set_sink(Arc::new(move |event| {
+                if let Some(shared) = app_sync.try_state::<crate::AppSharedState>() {
+                    budget::mirror(&shared.manager, &sync_store, event);
+                }
                 let _ = app_bus.emit_to(LABEL, "workspace://event", event);
             }));
             let media_store = store.clone();
@@ -105,14 +112,19 @@ impl Workspace {
 }
 
 #[tauri::command]
-pub(crate) async fn workspace_action(window: WebviewWindow, workspace: State<'_, Workspace>, host: State<'_, McpHost>, action: Action) -> Result<Value, String> {
+pub(crate) async fn workspace_action(window: WebviewWindow, workspace: State<'_, Workspace>, host: State<'_, McpHost>, shared: State<'_, crate::AppSharedState>, action: Action) -> Result<Value, String> {
     workspace_only(&window)?;
-    let (workspace, host) = (workspace.inner().clone(), host.inner().clone());
-    tauri::async_runtime::spawn_blocking(move || match action {
+    let (workspace, host, manager) = (workspace.inner().clone(), host.inner().clone(), shared.manager.clone());
+    let workspace_for_cost = workspace.clone();
+    let mut value = tauri::async_runtime::spawn_blocking(move || match action {
         Action::Managed { action } => workspace.1.command(workspace.store()?, action),
         Action::Media { action } => media::command(workspace.store()?, action),
         action => actions::execute(workspace.store()?, &host, &workspace.1, action),
-    }).await.map_err(|err| err.to_string())?
+    }).await.map_err(|err| err.to_string())??;
+    if let Ok(store) = workspace_for_cost.store() {
+        budget::annotate(&manager, store, &mut value);
+    }
+    Ok(value)
 }
 
 #[tauri::command]

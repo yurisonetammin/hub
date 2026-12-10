@@ -17,6 +17,8 @@ struct Approval {
     token: String,
     description: String,
     allow: bool,
+    kind: String,
+    requested: Value,
 }
 
 pub(super) struct Session {
@@ -80,10 +82,11 @@ pub(super) fn turn(
             match control {
                 Control::Stop => stop = true,
                 Control::Evict => return Err(super::EVICTED.into()),
-                Control::Decide { token, accept } => {
+                Control::Decide { token, accept, body } => {
                     if let Some(index) = approvals.iter().position(|item| item.token == token && (!accept || item.allow)) {
                         let approval = approvals.remove(index).expect("index came from approval list");
-                        server.write(json!({"id":approval.id,"result":{"decision":if accept {"accept"} else {"decline"}}}))?;
+                        let result = codex_result(&approval.kind, accept, body.as_ref(), &approval.requested);
+                        server.write(json!({"id":approval.id,"result":result}))?;
                         publish_approval(store, chat, &approvals, stop)?;
                     }
                 }
@@ -135,8 +138,14 @@ pub(super) fn turn(
                     approvals.push_back(approval(&message, method));
                     publish_approval(store, chat, &approvals, stop)?;
                 }
-                "item/permissions/requestApproval" => server.write(json!({"id":message["id"],"result":{"permissions":{},"scope":"turn"}}))?,
-                "mcpServer/elicitation/request" => server.write(json!({"id":message["id"],"result":{"action":"decline","content":null}}))?,
+                "item/permissions/requestApproval" => {
+                    approvals.push_back(card(&message, "permissions"));
+                    publish_approval(store, chat, &approvals, stop)?;
+                }
+                "mcpServer/elicitation/request" => {
+                    approvals.push_back(card(&message, "elicitation"));
+                    publish_approval(store, chat, &approvals, stop)?;
+                }
                 _ => server.unsupported(&message)?,
             }
             continue;
@@ -152,6 +161,13 @@ pub(super) fn turn(
             "item/agentMessage/delta" => {
                 if let (Some(item), Some(delta)) = (params["itemId"].as_str(), params["delta"].as_str()) {
                     store.chat_message(chat, &format!("{request}:{item}"), "assistant", delta, true)?;
+                }
+            }
+            "item/commandExecution/outputDelta" | "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => {
+                if let Some(delta) = params["delta"].as_str() {
+                    let key = params["itemId"].as_str().unwrap_or("delta");
+                    let thinking = method.contains("reasoning");
+                    store.chat_rich(chat, &format!("{request}:{key}:live"), if thinking { "thinking" } else { "tool" }, delta, if thinking { "thinking" } else { "tool" }, None, true)?;
                 }
             }
             "item/started" | "item/completed" => record_item(store, chat, request, &params["item"], method == "item/completed")?,
@@ -193,7 +209,7 @@ fn publish_approval(store: &Store, chat: &str, queue: &VecDeque<Approval>, stopp
     if stopping { return store.chat_state(chat, "stopping", None, None); }
     if let Some(next) = queue.front() {
         return store.chat_state(chat, "approval", None, Some(&json!({
-            "token": next.token, "description": next.description, "allow": next.allow,
+            "token": next.token, "description": next.description, "allow": next.allow, "kind": next.kind,
             "high_risk": crate::workspace::permissions::high_risk(&next.description),
         })));
     }
@@ -205,18 +221,73 @@ fn approval(message: &Value, method: &str) -> Approval {
     let details = [params["command"].as_str(), params["networkApprovalContext"]["host"].as_str(), params["grantRoot"].as_str(), params["reason"].as_str()]
         .into_iter().flatten().collect::<Vec<_>>().join("\n");
     let allow = params["availableDecisions"].as_array().is_none_or(|decisions| decisions.iter().any(|decision| decision == "accept"));
-    let kind = if method.contains("fileChange") { "File change" } else { "Command execution" };
-    Approval { id: message["id"].clone(), token: Uuid::new_v4().to_string(), description: format!("{kind}\n{details}"), allow }
+    let kind = if method.contains("fileChange") { "file_change" } else { "command" };
+    Approval { id: message["id"].clone(), token: Uuid::new_v4().to_string(), description: format!("{kind}\n{details}"), allow, kind: kind.into(), requested: Value::Null }
+}
+
+fn card(message: &Value, kind: &str) -> Approval {
+    let params = &message["params"];
+    let description = params.to_string().chars().take(4000).collect::<String>();
+    Approval {
+        id: message["id"].clone(),
+        token: Uuid::new_v4().to_string(),
+        description: format!("{kind}\n{description}"),
+        allow: true,
+        kind: kind.to_owned(),
+        requested: params["permissions"].clone(),
+    }
+}
+
+pub(super) fn codex_result(kind: &str, accept: bool, body: Option<&Value>, requested: &Value) -> Value {
+    match kind {
+        "permissions" => json!({
+            "permissions": if accept { body.and_then(|body| body.get("permissions")).cloned().filter(|value| !value.is_null()).unwrap_or_else(|| requested.clone()) } else { json!({}) },
+            "scope": body.and_then(|body| body["scope"].as_str()).unwrap_or("turn"),
+        }),
+        "elicitation" => json!({
+            "action": if accept { body.and_then(|body| body["action"].as_str()).unwrap_or("accept") } else { "decline" },
+            "content": body.and_then(|body| body.get("content")).cloned(),
+        }),
+        _ => json!({"decision": if accept { "accept" } else { "decline" }}),
+    }
 }
 
 fn record_item(store: &Store, chat: &str, request: &str, item: &Value, complete: bool) -> Result<(), String> {
     let Some(id) = item["id"].as_str() else { return Ok(()) };
-    let (role, text) = match item["type"].as_str() {
-        Some("agentMessage") if complete => ("assistant", item["text"].as_str().unwrap_or_default().to_owned()),
-        Some("commandExecution") => ("tool", format!("{} · {}", item["status"].as_str().unwrap_or("running"), item["command"].as_str().unwrap_or("Command"))),
-        Some("fileChange" | "mcpToolCall" | "webSearch") => ("tool", format!("{} · {}", item["type"].as_str().unwrap_or("Tool"), item["status"].as_str().unwrap_or(if complete { "completed" } else { "running" }))),
+    let (role, kind, text) = match item["type"].as_str() {
+        Some("agentMessage") if complete => ("assistant", "text", item["text"].as_str().unwrap_or_default().to_owned()),
+        Some("reasoning") => ("thinking", "thinking", item["text"].as_str().or_else(|| item["summary"].as_str()).unwrap_or_default().to_owned()),
+        Some("commandExecution") => {
+            let output = item["aggregatedOutput"].as_str().or_else(|| item["output"].as_str()).unwrap_or("");
+            let exit = item["exitCode"].as_i64().map(|code| format!(" exit {code}")).unwrap_or_default();
+            ("tool", "tool", format!("{}{} · {}\n{}", item["status"].as_str().unwrap_or("running"), exit, item["command"].as_str().unwrap_or("Command"), output.chars().take(16_000).collect::<String>()))
+        }
+        Some("fileChange") => {
+            let files = item["changes"].as_array().map(|rows| rows.iter().filter_map(|row| row["path"].as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+            ("tool", "tool", format!("fileChange · {}\n{files}", item["status"].as_str().unwrap_or("running")))
+        }
+        Some("mcpToolCall" | "webSearch") => ("tool", "tool", format!("{} · {}", item["type"].as_str().unwrap_or("Tool"), item["status"].as_str().unwrap_or(if complete { "completed" } else { "running" }))),
         _ => return Ok(()),
     };
-    if text.is_empty() { return Ok(()); }
-    store.chat_message(chat, &format!("{request}:{id}"), role, &text, false)
+    if text.trim().is_empty() { return Ok(()); }
+    let meta = serde_json::to_string(&json!({"type": item["type"], "files": item["changes"]})).ok();
+    store.chat_rich(chat, &format!("{request}:{id}"), role, &text, kind, meta.as_deref(), false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::codex_result;
+    use serde_json::json;
+
+    #[test]
+    fn permission_and_elicitation_wait_for_the_person() {
+        let granted = codex_result("permissions", true, Some(&json!({"permissions":{"fs":"allow"},"scope":"session"})), &json!({}));
+        assert_eq!(granted["permissions"]["fs"], "allow");
+        assert_eq!(granted["scope"], "session");
+        let declined = codex_result("elicitation", false, None, &json!({}));
+        assert_eq!(declined["action"], "decline");
+        let accepted = codex_result("elicitation", true, Some(&json!({"action":"accept","content":{"name":"Ada"}})), &json!({}));
+        assert_eq!(accepted["action"], "accept");
+        assert_eq!(accepted["content"]["name"], "Ada");
+    }
 }

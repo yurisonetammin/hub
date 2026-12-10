@@ -16,6 +16,8 @@ export function DiffPanel({ room, busy, run }: { room: string; busy: boolean; ru
   const [note, setNote] = useState("");
   const [chat, setChat] = useState("");
   const [seq, setSeq] = useState("1");
+  const [message, setMessage] = useState("");
+  const [title, setTitle] = useState("");
   const files = [...new Set(parts.map(part => part.file))];
   const load = () => void run(async () => {
     const diff = await workbenchAction<DiffResult>({ kind: "diff", action: { kind: "worktree_diff", room, path: "" } });
@@ -51,6 +53,25 @@ export function DiffPanel({ room, busy, run }: { room: string; busy: boolean; ru
       <input aria-label={t("workspace.diff_line")} value={line} onChange={event => setLine(event.target.value)} />
       <input aria-label={t("workspace.diff_comment")} value={body} required onChange={event => setBody(event.target.value)} />
       <button disabled={busy || !file}>{t("workspace.diff_comment")}</button>
+    </form>
+    <form className="wb-stage-form" onSubmit={event => {
+      event.preventDefault();
+      void run(async () => { await workbenchAction({ kind: "diff", action: { kind: "commit", room, path: "", message } }); setMessage(""); });
+    }}>
+      <input aria-label={t("workspace.commit_message")} value={message} required onChange={event => setMessage(event.target.value)} />
+      <button disabled={busy}>{t("workspace.commit")}</button>
+      <button type="button" disabled={busy} onClick={() => void run(async () => { await workbenchAction({ kind: "diff", action: { kind: "push", room, path: "" } }); })}>{t("workspace.push")}</button>
+    </form>
+    <form className="wb-stage-form" onSubmit={event => {
+      event.preventDefault();
+      void run(async () => {
+        const result = await workbenchAction<{ url?: string }>({ kind: "diff", action: { kind: "create_pr", room, path: "", title, body: message } });
+        setNote(result.url || t("workspace.create_pr"));
+      });
+    }}>
+      <input aria-label={t("workspace.pr_title")} value={title} required onChange={event => setTitle(event.target.value)} />
+      <button disabled={busy}>{t("workspace.create_pr")}</button>
+      <button type="button" disabled={busy || !chat} onClick={() => void run(async () => { await workbenchAction({ kind: "diff", action: { kind: "send_comments_to_chat", room, chat } }); })}>{t("workspace.send_comments")}</button>
     </form>
     {comments.map(comment => <article key={comment.id} className="wb-entry">
       <p>{comment.file}:{comment.line} {comment.body}</p>

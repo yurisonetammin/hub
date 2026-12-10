@@ -7,6 +7,21 @@
   const outline = document.createElement("div");
   const help = document.createElement("div");
   help.textContent = "Click element · Shift + drag area · Alt + drag mark · Enter review · Esc cancel";
+  const target = document.createElement("select");
+  target.setAttribute("aria-label", "Send to");
+  for (const [value, label] of [["drawer", "HUD drawer"], ["workspace", "Project workbench"]]) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    target.append(option);
+  }
+  Object.assign(target.style, {
+    position: "fixed", top: "48px", left: "50%", transform: "translateX(-50%)", zIndex: "1",
+  });
+  chrome.storage?.local.get("target").then((saved) => {
+    target.value = saved.target === "workspace" ? "workspace" : "drawer";
+  }).catch(() => {});
+  target.addEventListener("change", () => chrome.storage?.local.set({target: target.value}));
   Object.assign(overlay.style, {
     position: "fixed", inset: "0", zIndex: "2147483647", cursor: "crosshair",
   });
@@ -22,7 +37,7 @@
   Object.assign(ink.style, {position: "fixed", inset: "0", pointerEvents: "none"});
   ink.width = width;
   ink.height = height;
-  shadow.append(outline, ink, help);
+  shadow.append(outline, ink, help, target);
   document.documentElement.append(overlay);
 
   const strokes = [];
@@ -85,11 +100,11 @@
       return;
     }
     const choice = selected || {rect: {x: 0, y: 0, width, height}};
-    finish({rect: choice.rect, text: describe(choice.node), viewport: {width, height}, strokes});
+    finish({rect: choice.rect, text: describe(choice.node), viewport: {width, height}, strokes, target: target.value});
   }
 
   overlay.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || event.composedPath().includes(target)) return;
     event.preventDefault();
     overlay.setPointerCapture(event.pointerId);
     start = point(event);

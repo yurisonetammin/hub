@@ -103,7 +103,7 @@ impl Store {
           FROM managed_chat WHERE id=?1",[chat])?.into_iter().next().ok_or("This managed conversation was removed.")?;
         state["messages"] = json!(values(
             &tx,
-            "SELECT json_object('id',seq,'key',key,'role',role,'text',text) FROM
+            "SELECT json_object('id',seq,'key',key,'role',role,'text',text,'kind',COALESCE(kind,'text')) FROM
             (SELECT * FROM chat_message WHERE chat=?1 ORDER BY seq DESC LIMIT 350) ORDER BY seq",
             [chat]
         )?);

@@ -2,10 +2,10 @@
 //! the person trusts that exact file digest.
 
 use serde::Deserialize;
-use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 #[derive(Deserialize, Default)]
 pub struct Setup {
@@ -47,20 +47,23 @@ pub fn apply(root: &Path, destination: &Path, setup: &Setup, trusted: bool) -> R
         return Ok(notes);
     }
     for command in &setup.setup_commands {
-        notes.push(format!("would run {command}"));
+        run_command(destination, command)?;
+        notes.push(format!("ran {command}"));
     }
     Ok(notes)
+}
+
+fn run_command(cwd: &Path, command: &str) -> Result<(), String> {
+    let mut parts = command.split_whitespace();
+    let program = parts.next().filter(|program| !program.is_empty() && program.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')).ok_or("The setup command must name a program.")?;
+    let status = Command::new(program).args(parts).current_dir(cwd).status().map_err(|error| error.to_string())?;
+    if status.success() { Ok(()) } else { Err(format!("{command} exited with {status}")) }
 }
 
 pub fn read_config(root: &Path) -> Option<(String, Setup)> {
     let path = root.join(".agent-hud").join("worktree.json");
     let text = fs::read_to_string(path).ok()?;
     parse(&text).ok().map(|setup| (text, setup))
-}
-
-#[allow(dead_code)]
-pub fn trusted_payload(spec: &Value) -> bool {
-    spec["trusted"] == true
 }
 
 #[cfg(test)]
@@ -77,8 +80,9 @@ mod tests {
         let held = apply(dir.path(), dest.path(), &setup, false).unwrap();
         assert_eq!(fs::read_to_string(dest.path().join(".env")).unwrap(), "TOKEN=1\n");
         assert!(held.iter().any(|note| note.contains("waiting")));
-        let trusted = apply(dir.path(), dest.path(), &setup, true).unwrap();
-        assert!(trusted.iter().any(|note| note.contains("pnpm install")));
+        let trusted_setup = parse(r#"{"setupCommands":["git --version"]}"#).unwrap();
+        let trusted = apply(dir.path(), dest.path(), &trusted_setup, true).unwrap();
+        assert!(trusted.iter().any(|note| note.contains("ran git --version")));
         assert_ne!(digest("a"), digest("b"));
     }
 }

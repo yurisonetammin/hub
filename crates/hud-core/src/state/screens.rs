@@ -152,6 +152,7 @@ impl HudStateManager {
                     name: monitor.name.clone(),
                     is_primary: monitor.is_primary,
                     enabled,
+                    merge_notch_bubbles: fallback.and_then(|o| o.merge_notch_bubbles).unwrap_or(true),
                     is_target,
                     dock_side: fallback
                         .and_then(|o| o.dock_side)

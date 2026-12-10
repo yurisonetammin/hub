@@ -1,6 +1,8 @@
 //! One-time pairing, pinned fingerprint, revoke, and read-only changes.
 //! The HTTPS listener from the upstream LAN spec is not started here.
 
+pub mod seal;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -28,6 +30,7 @@ pub struct Record {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Default)]
 pub struct HubState {
     pub invitation: Option<StoredInvite>,
     pub devices: Vec<Device>,
@@ -60,11 +63,6 @@ pub struct Hub {
     state: HubState,
 }
 
-impl Default for HubState {
-    fn default() -> Self {
-        Self { invitation: None, devices: Vec::new(), records: Vec::new(), sequence: 0 }
-    }
-}
 
 impl Hub {
     pub fn invite(&mut self, now_ms: i64, token: impl Into<String>, fingerprint: impl Into<String>) -> Invitation {

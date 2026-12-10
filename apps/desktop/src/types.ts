@@ -1,4 +1,6 @@
 import type { AllowRuleView, ApprovalHistoryEntry, ApprovalRequest, NativeReceipt, ReplyPreview } from "./interactionTypes";
+import type { AntigravityQuotaEngine, RelaySettings, RelayView } from "./relayTypes";
+export type { AntigravityQuotaEngine, RelayKind, RelaySettings, RelayView } from "./relayTypes";
 export type {
   AllowRuleView, ApprovalAnswer, ApprovalDecision, ApprovalHistoryEntry,
   ApprovalInteraction, ApprovalOutcome, ApprovalQuestion, ApprovalRequest,
@@ -107,30 +109,6 @@ export interface ServiceIncident {
   checked_at_ms: number;
 }
 
-export type RelayKind = "auto" | "open_router" | "new_api" | "sub2_api" | "custom";
-
-export interface RelaySettings {
-  enabled: boolean;
-  kind: RelayKind;
-  custom: {
-    endpoint: string;
-    balance_pointer: string;
-    divisor: number;
-    currency: "USD" | "CNY";
-    key_header: string | null;
-  } | null;
-}
-
-export interface RelayView {
-  host: string;
-  agents: AgentKind[];
-  detected_kind: RelayKind | null;
-  has_key: boolean;
-  group_ratio: number | null;
-  priced_models: number;
-  manual?: boolean;
-}
-
 export interface HotkeyBindingStatus {
   action: HotkeyAction;
   shortcut: string;
@@ -207,6 +185,7 @@ export interface HudConfig {
   clipboard_watch: boolean;
   language: LanguagePref;
   relay_settings?: Record<string, RelaySettings>;
+  antigravity_quota_engine?: AntigravityQuotaEngine;
   price_region?: PriceRegion;
   fx_cny_per_usd?: number;
   custom_prices?: Record<string, CustomPrice>;
@@ -228,6 +207,7 @@ export interface HudConfig {
   show_messages: boolean;
   show_requests: boolean;
   show_agent_flights: boolean;
+  auto_install_updates?: boolean;
 }
 
 export interface SessionView {

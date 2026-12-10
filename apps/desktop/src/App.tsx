@@ -12,6 +12,8 @@ import { RailView } from "./windows/RailView";
 
 const SettingsWindow = lazy(() => import("./windows/SettingsWindow"));
 const StatisticsWindow = lazy(() => import("./windows/StatisticsWindow"));
+const WorkspaceWindow = lazy(() => import("./windows/workspace/WorkspaceWindow"));
+const RemoteConsole = lazy(() => import("./windows/remote/RemoteConsole"));
 
 const INITIAL_SNAPSHOT: HudSnapshotEx = {
   sessions: [],
@@ -206,6 +208,18 @@ export function App() {
     snapshot.config.theme,
   );
 
+  if (view === "remote") {
+    return <I18nProvider language={snapshot.config.language}>
+      <Suspense fallback={<WindowLoadingFallback />}><RemoteConsole appearance={resolvedAppearance} /></Suspense>
+    </I18nProvider>;
+  }
+
+  if (view === "workspace") {
+    return <I18nProvider language={snapshot.config.language}>
+      <Suspense fallback={<WindowLoadingFallback />}><WorkspaceWindow appearance={resolvedAppearance} /></Suspense>
+    </I18nProvider>;
+  }
+
   if (isSettings) {
     return (
       <I18nProvider language={snapshot.config.language}>
@@ -239,7 +253,7 @@ export function App() {
         {drawer
           ? <DrawerView snapshot={snapshot} preview={preview} previewTab={query.get("tab")} screenId={screenId} />
           : <RailView snapshot={snapshot} screenId={screenId} />}
-        {!preview && <FlightLayer motion={snapshot.config.motion_level} />}
+        {!preview && snapshot.config.show_agent_flights !== false && <FlightLayer motion={snapshot.config.motion_level} />}
       </HudDesignFrame>
     </I18nProvider>
   );

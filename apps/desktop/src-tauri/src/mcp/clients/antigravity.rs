@@ -23,6 +23,7 @@ pub fn send(session: &str, text: &str) -> Outcome {
     }
 }
 
+#[allow(dead_code)]
 pub fn start(folder: &Path, text: &str, model: Option<&str>) -> Outcome {
     match start_local_conversation(folder, text, model) {
         Ok(id) => Outcome::success("started").in_session(session_id(&id.to_string())),

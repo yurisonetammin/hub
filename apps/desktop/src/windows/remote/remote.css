@@ -1,0 +1,5 @@
+.remote-console { min-height: 100%; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.remote-console[data-embedded="false"] { max-width: 480px; margin: 0 auto; }
+.remote-console article, .remote-console button { font-size: 16px; }
+.remote-console article { border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 12px; padding: 12px; }
+.remote-console button { min-height: 44px; }

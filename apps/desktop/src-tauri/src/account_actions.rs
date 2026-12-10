@@ -101,13 +101,6 @@ impl ManualRelays {
     }
 }
 
-fn require_drawer(window: &WebviewWindow) -> Result<(), String> {
-    if !window.label().starts_with("hud-rail") {
-        return Err("Open the HUD drawer to manage accounts.".into());
-    }
-    Ok(())
-}
-
 pub(super) fn require_ui_window(window: &WebviewWindow) -> Result<(), String> {
     let label = window.label();
     if !label.starts_with("hud-rail") && label != "hud-settings" {
@@ -139,7 +132,7 @@ pub async fn save_manual_relay(
     settings: RelaySettings,
     api_key: Option<String>,
 ) -> Result<HudSnapshot, String> {
-    require_drawer(&window)?;
+    require_ui_window(&window)?;
     let host = normalize_manual_relay_host(&host).ok_or_else(|| tr!("quota.relay_origin_invalid"))?;
     store.update(&state.manager, |entries| {
         let api_key = api_key.as_deref().map(str::trim).filter(|value| !value.is_empty())
@@ -167,7 +160,7 @@ pub async fn remove_manual_relay(
     store: State<'_, ManualRelays>,
     host: String,
 ) -> Result<HudSnapshot, String> {
-    require_drawer(&window)?;
+    require_ui_window(&window)?;
     let host = normalize_manual_relay_host(&host).ok_or_else(|| tr!("quota.relay_origin_invalid"))?;
     store.update(&state.manager, |entries| {
         entries.remove(&host);
@@ -190,11 +183,21 @@ mod tests {
         let manager = HudStateManager::new(None, None, "fixture");
         let store = ManualRelays { directory: path.clone(), entries: Mutex::new(Ok(BTreeMap::new())) };
         store.update(&manager, |entries| {
-            entries.insert(host.clone(), ManualRelay { settings: RelaySettings::default(), api_key: key.into() });
+            let settings = RelaySettings {
+                display_name: Some("Team API".into()),
+                display_group: Some("Work".into()),
+                linked_account_id: Some("codex:fixture".into()),
+                display_order: Some(3),
+                ..RelaySettings::default()
+            };
+            entries.insert(host.clone(), ManualRelay { settings, api_key: key.into() });
             Ok(())
         }).unwrap();
         assert_eq!(load(&path).unwrap()[&host].api_key, key);
         let snapshot = manager.snapshot();
+        let settings = &snapshot.config.relay_settings[&host];
+        assert_eq!(settings, &load(&path).unwrap()[&host].settings);
+        assert_eq!(settings.display_name.as_deref(), Some("Team API"));
         assert!(snapshot.account_analytics.relays.iter().any(|entry| entry.host == host && entry.manual));
         assert!(!serde_json::to_string(&snapshot).unwrap().contains(key));
         store.update(&manager, |entries| {

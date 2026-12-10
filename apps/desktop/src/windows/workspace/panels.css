@@ -1,0 +1,15 @@
+.wb-md p { margin: 0 0 0.35rem; white-space: pre-wrap; }
+.wb-md pre, .wb-preview { overflow: auto; max-height: 280px; padding: 8px; border-radius: 8px; background: rgba(0, 0, 0, 0.18); }
+.wb-tool { margin-top: 6px; }
+.wb-risk { color: #ffb4a8; }
+.wb-approval[data-risk="high"] { outline: 1px solid #ffb4a8; }
+.wb-kanban, .wb-grid, .wb-split { display: grid; gap: 12px; }
+.wb-kanban { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.wb-grid { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+.wb-split { grid-template-columns: 180px 1fr; }
+.wb-card, .wb-palette { border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 12px; padding: 10px; background: rgba(0, 0, 0, 0.16); }
+.wb-card { display: flex; flex-direction: column; gap: 6px; text-align: left; }
+.wb-palette { position: fixed; z-index: 20; top: 12vh; left: 50%; transform: translateX(-50%); width: min(560px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 8px; }
+.wb-palette button, .wb-gallery button, .wb-kanban button { text-align: left; }
+.wb-stage-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+@media (max-width: 900px) { .wb-kanban, .wb-split { grid-template-columns: 1fr; } }

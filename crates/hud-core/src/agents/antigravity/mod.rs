@@ -1,5 +1,7 @@
 pub mod account;
+pub mod acp;
 pub mod cli;
+pub mod quota_source;
 pub mod quotas;
 pub mod reducer;
 pub mod service;
@@ -47,7 +49,6 @@ pub fn scan(ctx: &ScanContext, tracker: &mut TrackerState) -> ScanOutput {
     out
 }
 
-/// Polls account quotas from saved CLI status-line reports.
-pub fn poll_accounts(ctx: &ScanContext) -> Vec<AccountQuotaView> {
-    account::poll_accounts(ctx)
+pub fn poll_accounts(ctx: &ScanContext, engine: quota_source::QuotaEngine) -> Vec<AccountQuotaView> {
+    account::poll_accounts(ctx, engine)
 }

@@ -1,9 +1,11 @@
+mod callers;
 mod chain;
 pub(crate) mod client_setup;
 mod clients;
 mod commit;
 mod flights;
 mod follow_up;
+mod inbox;
 mod journal;
 mod listing;
 mod messages;
@@ -11,6 +13,7 @@ mod preferences;
 mod prompt;
 mod relay;
 mod sender;
+mod session_labels;
 mod stop_mailbox;
 mod tools;
 mod transcript;
@@ -21,6 +24,7 @@ pub use preferences::Preferences;
 pub use relay::run_relay;
 pub use sender::CallContext;
 pub use tools::tool;
+pub(crate) use clients::claude::{executable as claude_executable, is_project_trusted as claude_project_trusted};
 
 use hud_core::{AgentKind, HudStateManager};
 use hud_platform_win::ipc::{start_json_pipe_server, PipeServerHandle};
@@ -45,6 +49,7 @@ struct ExtraTools {
 
 struct Inner {
     manager: HudStateManager,
+    claude_starts: clients::claude::PendingStarts,
     directory: PathBuf,
     preferences: Mutex<preferences::Preferences>,
     extra: Mutex<Option<ExtraTools>>,
@@ -52,6 +57,7 @@ struct Inner {
     gates: Mutex<HashMap<String, Weak<Mutex<()>>>>,
     emit: Box<dyn Fn(flights::Flight) + Send + Sync>,
     server: Mutex<Option<PipeServerHandle>>,
+    callers: callers::EphemeralCallers,
 }
 
 #[derive(Clone)]
@@ -68,6 +74,7 @@ impl McpHost {
         let journal = journal::Journal::load(directory.clone());
         Self(Arc::new(Inner {
             manager,
+            claude_starts: clients::claude::PendingStarts::default(),
             directory,
             preferences: Mutex::new(preferences),
             extra: Mutex::new(None),
@@ -75,6 +82,7 @@ impl McpHost {
             gates: Mutex::new(HashMap::new()),
             emit: Box::new(emit),
             server: Mutex::new(None),
+            callers: callers::EphemeralCallers::default(),
         }))
     }
 
@@ -90,11 +98,28 @@ impl McpHost {
         self.0.preferences.lock().unwrap().clone()
     }
 
+    fn delivery_enabled(&self, session: &hud_core::SessionView, prefs: &Preferences) -> bool {
+        let client = hud_core::clients::client_id(session.agent, session.client_surface.as_deref());
+        prefs.allows(sender::client_id(session.agent)) && hud_core::clients::client_enabled(&self.0.manager.config(), client)
+    }
+
     pub fn update_preferences(&self, next: preferences::Preferences) -> Result<preferences::Preferences, String> {
         let mut next = next;
+        let mut current = self.0.preferences.lock().unwrap();
         if next.limit == Some(0) { next.limit = Some(preferences::DEFAULT_LIMIT); }
+        if next.start_folders != current.start_folders {
+            if next.start_folders.len() > 20 { return Err("Choose at most 20 project folders.".into()); }
+            let mut folders = Vec::new();
+            for folder in &next.start_folders {
+                let folder = directory_exists(Path::new(folder.trim()))
+                    .ok_or_else(|| format!("Project folder does not exist or is not absolute: {folder}"))?;
+                let folder = folder.to_string_lossy().into_owned();
+                if !folders.contains(&folder) { folders.push(folder); }
+            }
+            next.start_folders = folders;
+        }
         next.save(&self.0.directory)?;
-        *self.0.preferences.lock().unwrap() = next.clone();
+        *current = next.clone();
         Ok(next)
     }
 
@@ -122,23 +147,31 @@ impl McpHost {
         &self,
         client: &hud_core::clients::ClientDef,
     ) -> (&'static str, bool) {
-        let at_stop = hud_platform_win::stop_delivery::stop_limit(client.agent).is_some();
-        let direct = matches!(client.agent, AgentKind::Codex | AgentKind::ClaudeCode)
-            || clients::addons::CLIENTS.contains(&client.agent);
+        let kimi_desktop = client.id == "kimi-desktop";
+        let at_stop = !kimi_desktop && hud_platform_win::stop_delivery::stop_limit(client.agent).is_some();
+        let direct = matches!(client.agent, AgentKind::Codex | AgentKind::ClaudeCode | AgentKind::Antigravity)
+            || kimi_desktop || clients::addons::CLIENTS.contains(&client.agent)
+            || clients::acp::supports(client.agent) || clients::cli_native::supports(client.agent);
         if !direct && !at_stop {
             return ("unsupported", false);
         }
         let snapshot = self.0.manager.snapshot();
         let prefs = self.preferences();
         if !prefs.enabled || !prefs.allows(sender::client_id(client.agent))
+            || (kimi_desktop && !prefs.kimi_desktop_delivery)
+            || (client.agent == AgentKind::Antigravity && !prefs.antigravity_delivery)
             || !hud_core::clients::client_enabled(&snapshot.config, client.id)
         {
             return ("off", at_stop);
         }
-        let reachable = snapshot.sessions.iter().any(|session| {
+        let pin = prefs.route_for(client.id);
+        let reachable = if kimi_desktop && pin.is_none_or(|route| route.reaches(client).is_ok()) {
+            clients::kimi::connected()
+        } else { snapshot.sessions.iter().chain(self.delivery_sessions().iter()).any(|session| {
             hud_core::clients::client_id(session.agent, session.client_surface.as_deref()) == client.id
-                && clients::reachability(&self.0.directory, session, true).0 != Some(false)
-        });
+                && (clients::reachability(&self.0.directory, session, true, &prefs).0 == Some(true)
+                    || pin == Some(preferences::Route::CodexOwner) && chain::can_steer(session))
+        }) };
         (if reachable { "ready" } else { "needs_config" }, at_stop)
     }
 
@@ -149,6 +182,10 @@ impl McpHost {
     pub fn prepare_delivery_addon(&self, client: &str) -> Result<Value, String> {
         let client = sender::parse_client(client).ok_or("Unknown delivery client.")?;
         clients::addons::prepare(&self.0.directory, client)
+    }
+
+    pub fn install_vscode_bridge(&self) -> Result<Value, String> {
+        clients::addons::install_bridge(&self.0.directory)
     }
 
     fn enabled(&self) -> bool {
@@ -174,6 +211,13 @@ impl McpHost {
                 Ok(json!({ "tools": listed }))
             }
             HostRequest::Call { name, arguments, context, request_id, call } => {
+                if name == "send_message" && arguments["to"].is_null() && arguments["delivery"].as_str() != Some("steer") {
+                    if let Some(task) = arguments["reply_to"].as_str().and_then(|id| id.strip_prefix("ws-")) {
+                        if let Some(handler) = self.0.extra.lock().unwrap().as_ref().map(|extra| extra.handler.clone()) {
+                            return handler("workspace_report_result", json!({"task_id":task,"status":"completed","summary":arguments["text"]}), &context);
+                        }
+                    }
+                }
                 if tools::is_messaging_tool(&name) {
                     if !self.enabled() {
                         return Err("Agent messaging is disabled in Agent HUD settings.".into());
@@ -205,7 +249,7 @@ enum HostRequest {
     Call {
         name: String,
         arguments: Value,
-        context: CallContext,
+        context: Box<CallContext>,
         request_id: String,
         #[serde(default)]
         call: Option<String>,
@@ -249,6 +293,13 @@ pub fn start(host: McpHost) {
     });
 }
 
-fn directory_exists(path: &Path) -> Option<PathBuf> {
-    path.canonicalize().ok().filter(|path| path.is_dir())
+pub(crate) fn directory_exists(path: &Path) -> Option<PathBuf> {
+    if !path.is_absolute() { return None; }
+    let path = path.canonicalize().ok().filter(|path| path.is_dir())?;
+    let text = path.to_str()?;
+    if let Some(unc) = text.strip_prefix(r"\\?\UNC\") { return Some(PathBuf::from(format!(r"\\{unc}"))); }
+    if let Some(drive) = text.strip_prefix(r"\\?\").filter(|name| name.as_bytes().get(1) == Some(&b':')) {
+        return Some(PathBuf::from(drive));
+    }
+    Some(path)
 }

@@ -138,8 +138,10 @@ pub(super) fn poll_pointer(app: AppHandle) {
                 let expired = surface
                     .last_inside_emit
                     .is_none_or(|last| last.elapsed() >= Duration::from_millis(83));
-                if inside {
+                if inside && (transition || expired) {
                     surface.last_inside_emit = Some(Instant::now());
+                } else if !inside {
+                    surface.last_inside_emit = None;
                 }
                 // Write the sampled state back, or the next tick would compare
                 // against a stale `inside`: leave transitions would never fire
@@ -164,10 +166,15 @@ fn point_in_window(
     if regions.is_empty() {
         return None;
     }
-    let position = window.outer_position().ok()?;
+    let position = window.inner_position().ok()?;
     let scale = window.scale_factor().ok()?;
-    let x = (f64::from(pointer.x) - f64::from(position.x)) / scale;
-    let y = (f64::from(pointer.y) - f64::from(position.y)) / scale;
+    point_in_regions(regions, (pointer.x, pointer.y), (position.x, position.y), scale)
+}
+
+fn point_in_regions(regions: &[InteractiveRegion], pointer: (i32, i32), origin: (i32, i32), scale: f64) -> Option<(f64, f64)> {
+    if !scale.is_finite() || scale <= 0.0 { return None; }
+    let x = (f64::from(pointer.0) - f64::from(origin.0)) / scale;
+    let y = (f64::from(pointer.1) - f64::from(origin.1)) / scale;
     regions.iter().find(|region| {
         x >= region.x && y >= region.y && x < region.x + region.width && y < region.y + region.height
     }).map(|_| (x, y))
@@ -216,4 +223,18 @@ fn emit_pointer(
         shift_key: Some(pointer.shift),
     };
     let _ = app.emit_to(label, "hud://pointer", &event);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_css_regions_at_scaled_secondary_screen_coordinates() {
+        let region = [InteractiveRegion { x: 8.0, y: 8.0, width: 32.0, height: 32.0 }];
+        let origin = (-640, 120);
+        assert_eq!(point_in_regions(&region, (-620, 140), origin, 1.25), Some((16.0, 16.0)));
+        assert_eq!(point_in_regions(&region, (-616, 144), origin, 1.5), Some((16.0, 16.0)));
+        assert_eq!(point_in_regions(&region, (-580, 150), origin, 1.5), None);
+    }
 }

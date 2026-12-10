@@ -5,6 +5,20 @@ use hud_core::{apply_visual_patch, HudSnapshot, VisualConfigPatch};
 use hud_platform_win::window::snap_rail_y_ratio;
 use tauri::{AppHandle, State};
 
+#[tauri::command]
+pub fn set_screen_notch_bubbles(
+    state: State<'_, AppSharedState>,
+    screen_id: String,
+    merged: bool,
+) -> HudSnapshot {
+    if state.manager.screens().iter().any(|screen| screen.screen_id == screen_id) {
+        state.manager.update_config(|config| {
+            config.screen_overrides.entry(screen_id).or_default().merge_notch_bubbles = Some(merged);
+        });
+    }
+    state.manager.snapshot()
+}
+
 /// Applies a partial visual/display/panel config patch, persists to `config.json`,
 /// reconciles window layout if needed, and emits the updated snapshot.
 #[tauri::command]

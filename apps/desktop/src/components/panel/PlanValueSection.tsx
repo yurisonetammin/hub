@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useI18n } from "../../i18n";
 import type { AgentKind, HudSnapshot, PlanValue } from "../../types";
-import { AgentIcon, getAgentMeta } from "../AgentBadge";
+import { AgentIcon, accountProviderLabel } from "../AgentBadge";
 import {
   DENSITY_METRICS,
   formatMoney,
@@ -59,7 +59,7 @@ export function PlanValueSection({
       out.push({
         id: acc.id,
         agent: acc.agent,
-        provider: acc.provider || getAgentMeta(acc.agent).label,
+        provider: accountProviderLabel(acc.agent, acc.provider),
         accountLabel: acc.account_label,
         value: pv,
       });

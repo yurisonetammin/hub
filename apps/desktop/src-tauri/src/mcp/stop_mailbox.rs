@@ -53,6 +53,22 @@ fn get_json(path: &Path) -> Option<Value> {
 
 fn now_ms() -> i64 { chrono::Utc::now().timestamp_millis() }
 
+fn untouched(body: &Value) -> bool {
+    body["text"].is_string() && body["takenAt"].is_null() && body["submittedAt"].is_null()
+        && body["expiresAt"].as_i64().is_some_and(|until| until > now_ms())
+}
+
+pub(super) fn can_withdraw(directory: &Path, agent: AgentKind, session: &str, id: &str) -> bool {
+    plain_id(id) && mailbox(directory, agent, session).and_then(|path| get_json(&path.join(format!("{id}.json"))))
+        .is_some_and(|body| untouched(&body))
+}
+
+pub(super) fn withdraw(directory: &Path, agent: AgentKind, session: &str, id: &str) -> Result<(), String> {
+    let path = mailbox(directory, agent, session).filter(|_| can_withdraw(directory, agent, session, id))
+        .ok_or("This message can no longer be withdrawn.")?;
+    write_private_json(&path, &format!("{id}.json"), &json!({"withdrawnAt":now_ms()}))
+}
+
 fn prompts(path: &Path) -> Vec<(String, Value)> {
     let mut found: Vec<_> = fs::read_dir(path).into_iter().flatten().take(2048).filter_map(|entry| {
         let path = entry.ok()?.path();
@@ -78,7 +94,9 @@ fn current_count(event: &super::StopEvent, path: &Path) -> u64 {
 pub(super) fn queue_result(directory: &Path, agent: AgentKind, session: &str, id: &str) -> Option<Outcome> {
     let path = mailbox(directory, agent, session)?.join(format!("{id}.json"));
     let result = get_json(&path)?;
-    if result["submittedAt"].is_number() {
+    if result["withdrawnAt"].is_number() {
+        Some(Outcome::success("cancelled"))
+    } else if result["submittedAt"].is_number() {
         Some(Outcome { reason: Some("Handed to the client's completion hook.".into()), ..Outcome::success("started") })
     } else if result["takenAt"].as_i64().is_some_and(|at| now_ms() - at > 8_000) {
         Some(Outcome::uncertain("The completion hook may have taken the prompt."))
@@ -124,5 +142,30 @@ impl McpHost {
         let Some(taken) = get_json(&path.join(&name)).filter(|body| body["takenAt"].is_number()) else { return Value::Null; };
         let _ = write_private_json(&path, &name, &json!({"takenAt":taken["takenAt"],"submittedAt":now_ms()}));
         Value::Null
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session() -> SessionView {
+        SessionView::new_base("cursor:fixture".into(), AgentKind::Cursor, "Fixture".into(),
+            None, Some(42), hud_core::SessionStatus::Idle, String::new(), SessionSource::Hook, now_ms())
+    }
+
+    #[test]
+    fn successful_withdrawal_erases_the_prompt_and_preserves_a_cancelled_receipt() {
+        let temp = crate::test_support::TempDir::new().unwrap();
+        let data = temp.path().join("mcp");
+        let session = session();
+        let id = "m-fixture";
+        assert_eq!(enqueue(&data, &session, id, "test prompt").state, "queued");
+        withdraw(&data, session.agent, &session.id, id).unwrap();
+        let path = mailbox(&data, session.agent, &session.id).unwrap();
+        assert!(prompts(&path).is_empty());
+        assert_eq!(queue_result(&data, session.agent, &session.id, id).unwrap().state, "cancelled");
+        write_private_json(&path, "m-taken.json", &json!({"takenAt":now_ms()})).unwrap();
+        assert!(withdraw(&data, session.agent, &session.id, "m-taken").is_err());
     }
 }

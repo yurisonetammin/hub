@@ -11,7 +11,11 @@ pub struct CallContext {
     pub codex_turn: Option<String>,
     pub antigravity_cascade: Option<String>,
     pub claude_session: Option<String>,
+    #[serde(default)]
+    pub kimi_session: Option<String>,
     pub configured_session: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed_token: Option<String>,
     pub relay_pid: u32,
 }
 
@@ -22,7 +26,9 @@ impl CallContext {
         Self {
             client_hint,
             claude_session: std::env::var("CLAUDE_CODE_SESSION_ID").ok().filter(|id| valid_id(id)),
+            kimi_session: std::env::var("KIMI_CODE_SESSION_ID").ok().filter(|id| plain_id(id)),
             configured_session: std::env::var("AGENT_HUD_SESSION_ID").ok().filter(|id| valid_id(id)),
+            managed_token: std::env::var("AGENT_HUD_MANAGED_TOKEN").ok().filter(|id| valid_id(id)),
             relay_pid: std::process::id(),
             ..Self::default()
         }
@@ -55,6 +61,13 @@ impl CallContext {
             .find(|session| agent.is_none_or(|expected| same_client(expected, session.agent)) && same_id(session, id)))) {
             return Ok(session);
         }
+        if let Some(kimi) = self.kimi_session.as_deref() {
+            for id in [format!("kimi:kap:{kimi}"), format!("{kimi}:main")] {
+                if let Some(session) = sessions.iter().filter(eligible).find(|row| row.agent == AgentKind::Kimi && same_id(row, &id)) {
+                    return Ok(session);
+                }
+            }
+        }
 
         let mut pid = self.relay_pid;
         let processes: HashMap<_, _> = snapshot_processes().into_iter().map(|entry| (entry.pid, entry.parent_pid)).collect();
@@ -82,7 +95,9 @@ impl CallContext {
 
 pub(super) fn parse_client(client: &str) -> Option<AgentKind> {
     match client {
-        "claude" => Some(AgentKind::ClaudeCode),
+        "claude" | "claude-desktop" => Some(AgentKind::ClaudeCode),
+        "kimi-desktop" => Some(AgentKind::Kimi),
+        "antigravity-cli" | "antigravity-ide" => Some(AgentKind::Antigravity),
         _ => client.parse().ok(),
     }
 }

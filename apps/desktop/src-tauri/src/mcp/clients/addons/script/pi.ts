@@ -35,6 +35,7 @@ export default function (pi) {
   });
   pi.on("agent_start", (_event, ctx) => present(ctx));
   pi.on("agent_settled", (_event, ctx) => present(ctx));
+  pi.on("agent_end", (_event, ctx) => present(ctx));
   pi.on("tool_execution_start", (event, ctx) => {
     noteCall(ctx.sessionManager.getSessionId(), event.toolName, event.args, event.toolCallId);
   });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Search } from "lucide-react";
 import { api } from "../../../api";
 import { AgentIcon } from "../../../components/AgentBadge";
@@ -26,6 +26,7 @@ export function AgentsPane({
   const [selected, setSelected] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
+  const polls = useRef(0);
 
   const reload = async () => {
     try {
@@ -39,6 +40,22 @@ export function AgentsPane({
   useEffect(() => {
     void reload();
   }, [snapshot.generated_at_ms, snapshot.accounts.length]);
+
+  // The cards appear first and the program, version and Store probes finish
+  // behind them. While a probe is still running the pane asks again, so the
+  // answers land on their own and nothing waits for the host.
+  useEffect(() => {
+    if (!cards.some((card) => card.refresh === "running")) {
+      polls.current = 0;
+      return;
+    }
+    if (polls.current >= 40) return;
+    polls.current += 1;
+    const timer = setTimeout(() => {
+      void api.listClientCards().then(setCards).catch(() => undefined);
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [cards]);
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();

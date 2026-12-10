@@ -89,9 +89,10 @@ export function resolveAppearance(
 export function lightPresetSurface(
   theme: ThemePreset,
   opacity: number,
+  bounds: readonly [number, number] = [0.72, 0.98],
 ): { bg: string; border: string } {
   const token = LIGHT_PRESET_RGB[theme] ?? LIGHT_PRESET_RGB.obsidian;
-  const clamped = Math.max(0.72, Math.min(0.98, opacity));
+  const clamped = Math.max(bounds[0], Math.min(bounds[1], opacity));
   return {
     bg: `rgba(${token.rgb}, ${clamped})`,
     border: token.border,

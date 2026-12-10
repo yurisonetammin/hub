@@ -34,6 +34,18 @@ const PNG_ZCODE = new URL("../assets/agents/zcode.png", import.meta.url).href;
 const PNG_QWEN_WORK = new URL("../assets/agents/qwen-work.png", import.meta.url).href;
 const SVG_OMP = new URL("../assets/agents/omp.svg", import.meta.url).href;
 
+const GEMINI = new URL("../assets/agents/gemini.png", import.meta.url).href;
+const FACTORY_DROID = new URL("../assets/agents/factory-droid.svg", import.meta.url).href;
+const COMMAND_CODE = new URL("../assets/agents/command-code.png", import.meta.url).href;
+const PRIME_AGENT = new URL("../assets/agents/prime-agent.png", import.meta.url).href;
+const MUSE_CODE = new URL("../assets/agents/muse-code.png", import.meta.url).href;
+const MANUS_STUDIO = new URL("../assets/agents/manus-studio.png", import.meta.url).href;
+const STEP_CODE = new URL("../assets/agents/step-code.png", import.meta.url).href;
+const PERPLEXITY = new URL("../assets/agents/perplexity.svg", import.meta.url).href;
+const QWEN_DESKTOP = new URL("../assets/agents/qwen-desktop.png", import.meta.url).href;
+const QWEN_DESKTOP_DARK = new URL("../assets/agents/qwen-desktop-dark.png", import.meta.url).href;
+const DOUBAO_DESKTOP = new URL("../assets/agents/doubao-desktop.png", import.meta.url).href;
+
 export const SETTINGS_WALLPAPER_URL = new URL(
   "../assets/settings-wallpaper.png",
   import.meta.url,
@@ -61,7 +73,7 @@ export const AGENT_ICON_MAP: Record<AgentKind, AgentIconEntry | null> = {
   workbuddy: { url: PNG_WORKBUDDY },
   claude_code: { url: PNG_CLAUDE },
   cursor: { url: PNG_CURSOR, template: true },
-  gemini_cli: null,
+  gemini_cli: { url: GEMINI },
   opencode: { url: PNG_OPENCODE, darkUrl: PNG_OPENCODE_DARK },
   codebuddy: { url: PNG_CODEBUDDY },
   codebuddy_cn: { url: PNG_CODEBUDDY },
@@ -79,7 +91,7 @@ export const AGENT_ICON_MAP: Record<AgentKind, AgentIconEntry | null> = {
   oh_my_pi: { url: SVG_OMP },
   qoder: { url: PNG_QODER, darkUrl: PNG_QODER_DARK },
   qoder_cn: { url: PNG_QODER, darkUrl: PNG_QODER_DARK },
-  qoder_work: { url: PNG_QODER, darkUrl: PNG_QODER_DARK },
+  qoder_work: { url: PNG_QWEN_WORK },
   trae: { url: PNG_TRAE, template: true },
   trae_cn: { url: PNG_TRAE, template: true },
   devin: { url: PNG_DEVIN },
@@ -90,21 +102,21 @@ export const AGENT_ICON_MAP: Record<AgentKind, AgentIconEntry | null> = {
   kilo: { url: PNG_KILOCODE, template: true },
   mimo_code: { url: PNG_XIAOMIMIMO, template: true },
   teleagent: { url: PNG_TELEAGENT },
-  droid: null,
+  droid: { url: FACTORY_DROID },
   cline: { url: PNG_CLINE, template: true },
   roo_code: { url: PNG_ROO_CODE, template: true },
   goose: { url: PNG_GOOSE, template: true },
   kimi_work: { url: PNG_KIMI, template: true },
   qwen_work: { url: PNG_QWEN_WORK },
-  command_code: null,
-  prime_agent: null,
-  muse_code: null,
-  manus: null,
-  step_code: null,
-  perplexity: null,
-  gemini_desktop: null,
-  qwen_desktop: null,
-  doubao_desktop: null,
+  command_code: { url: COMMAND_CODE },
+  prime_agent: { url: PRIME_AGENT },
+  muse_code: { url: MUSE_CODE },
+  manus: { url: MANUS_STUDIO },
+  step_code: { url: STEP_CODE },
+  perplexity: { url: PERPLEXITY },
+  gemini_desktop: { url: GEMINI },
+  qwen_desktop: { url: QWEN_DESKTOP, darkUrl: QWEN_DESKTOP_DARK },
+  doubao_desktop: { url: DOUBAO_DESKTOP },
 };
 
 function isDocumentLight(): boolean {

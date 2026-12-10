@@ -87,7 +87,7 @@ pub fn parse_cli_usage(scope: &str, body: &Value, now_ms: i64) -> Result<Account
     Ok(AccountQuotaView {
         id: antigravity_account_id(&[scope]),
         agent: AgentKind::Antigravity,
-        provider: "antigravity_cli".to_string(),
+        provider: "antigravity_cli_usage".to_string(),
         account_label: Some("Antigravity CLI".to_string()),
         plan: None,
         status,

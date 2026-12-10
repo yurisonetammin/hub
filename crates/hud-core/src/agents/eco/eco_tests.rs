@@ -92,8 +92,9 @@ fn devin_sqlite_and_protobuf_status_cache() {
     field_bytes(2, b"Pro", &mut plan);
     let mut sub = Vec::new();
     field_bytes(1, &plan, &mut sub);
-    field_num(15, 42, &mut sub);
+    field_num(14, 42, &mut sub);
     field_num(17, 1_800_000_000, &mut sub);
+    field_num(18, 1_800_604_800, &mut sub);
     let mut root = Vec::new();
     field_bytes(7, b"dev@example.com", &mut root);
     field_bytes(13, &sub, &mut root);
@@ -105,7 +106,10 @@ fn devin_sqlite_and_protobuf_status_cache() {
     )
     .unwrap();
     assert_eq!(view.plan.as_deref(), Some("Pro"));
-    assert_eq!(view.windows[0].used_pct, Some(42.0));
+    assert_eq!(view.windows[0].used_pct, Some(58.0));
+    assert_eq!(view.windows[0].remaining_pct, Some(42.0));
+    assert_eq!(view.windows[1].used_pct, Some(100.0));
+    assert!(matches!(view.status, QuotaStatus::RateLimited));
 }
 
 #[test]

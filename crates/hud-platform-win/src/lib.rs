@@ -14,6 +14,8 @@ pub mod locale;
 pub mod notify;
 pub mod pointer;
 pub mod process;
+pub mod process_job;
+pub mod conpty;
 pub mod stop_delivery;
 pub mod window;
 pub mod wsl;

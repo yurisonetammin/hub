@@ -4,6 +4,7 @@ import { api } from "../api";
 import { useI18n } from "../i18n";
 import { getAgentMeta } from "./AgentBadge";
 import { formatQuantity } from "../quota";
+import { RelayProfileFields } from "./RelayProfileFields";
 import type { AccountQuotaView, RelayKind, RelaySettings, RelayView } from "../types";
 
 const kinds: RelayKind[] = ["auto", "open_router", "new_api", "sub2_api", "custom"];
@@ -27,6 +28,24 @@ export function RelaySettingsSection({ relays, settings, accounts, onToast }: {
   const { t } = useI18n();
   const [adding, setAdding] = useState(false);
   const [saving, setSaving] = useState(false);
+  const eligibleAccounts = accounts.filter((account) => !account.id.startsWith("relay:") && Boolean(account.account_label));
+  const sorted = [...relays].sort((a, b) =>
+    (settings[a.host]?.display_order ?? 65536) - (settings[b.host]?.display_order ?? 65536)
+    || a.host.localeCompare(b.host)
+  );
+  const groups = new Map<string, {label: string; rows: RelayView[]}>();
+  for (const relay of sorted) {
+    const profile = settings[relay.host];
+    const linked = profile?.linked_account_id;
+    const group = profile?.display_group;
+    const key = linked ? `account:${linked}` : group ? `group:${group}` : `host:${relay.host}`;
+    const label = linked
+      ? eligibleAccounts.find((account) => account.id === linked)?.account_label || t("quota.profile_missing_account")
+      : group || "";
+    const existing = groups.get(key);
+    if (existing) existing.rows.push(relay);
+    else groups.set(key, {label, rows: [relay]});
+  }
   const add = async (host: string, key: string | null, settings: RelaySettings) => {
     setSaving(true);
     try {
@@ -48,7 +67,7 @@ export function RelaySettingsSection({ relays, settings, accounts, onToast }: {
       <div className="mt-2 space-y-2">
         {adding ? (
           <div className="rounded-lg border border-slate-800 p-2 text-[10.5px]">
-            <RelayEditor initial={{ ...defaults, enabled: true }} saving={saving} onSave={add}
+            <RelayEditor initial={{ ...defaults, enabled: true }} accounts={eligibleAccounts} saving={saving} onSave={add}
               onCancel={() => setAdding(false)} />
           </div>
         ) : (
@@ -57,24 +76,26 @@ export function RelaySettingsSection({ relays, settings, accounts, onToast }: {
             <Plus className="h-3 w-3" />{t("quota.relay_add")}
           </button>
         )}
-        {relays.map((relay) => (
-          <RelaySettingsRow
-            key={relay.host}
-            relay={relay}
-            current={settings[relay.host] ?? defaults}
-            account={accounts.find((account) => account.id === "relay:" + relay.host)}
-            onToast={onToast}
-          />
+        {[...groups].map(([key, group]) => (
+          <div key={key} className="space-y-2">
+            {group.label && <h3 className="px-1 text-[11px] font-medium text-slate-300">{group.label}</h3>}
+            {group.rows.map((relay) => (
+              <RelaySettingsRow key={relay.host} relay={relay} current={settings[relay.host] ?? defaults}
+                account={accounts.find((account) => account.id === "relay:" + relay.host)}
+                accounts={eligibleAccounts} onToast={onToast} />
+            ))}
+          </div>
         ))}
       </div>
     </details>
   );
 }
 
-function RelaySettingsRow({ relay, current, account, onToast }: {
+function RelaySettingsRow({ relay, current, account, accounts, onToast }: {
   relay: RelayView;
   current: RelaySettings;
   account?: AccountQuotaView;
+  accounts: AccountQuotaView[];
   onToast: (message: string) => void;
 }) {
   const { t } = useI18n();
@@ -112,7 +133,8 @@ function RelaySettingsRow({ relay, current, account, onToast }: {
     <div className="space-y-1.5 rounded-lg border border-slate-800 bg-slate-950/65 p-2 text-[10.5px]">
       <div className="flex justify-between gap-1">
         <div className="min-w-0">
-          <div className="break-all font-semibold text-slate-100">{relay.host}</div>
+          <div className="break-all font-semibold text-slate-100">{current.display_name || relay.host}</div>
+          {current.display_name && <div className="break-all text-slate-400">{relay.host}</div>}
           <div className="text-slate-400">
             {[relay.manual ? t("quota.relay_manual") : "", ...relay.agents.map((agent) => getAgentMeta(agent).label)]
               .filter(Boolean).join(" · ")}
@@ -162,17 +184,18 @@ function RelaySettingsRow({ relay, current, account, onToast }: {
             onClick={() => void remove()}>{t("quota.relay_remove")}</button>}
         </div>
       ) : (
-        <RelayEditor host={relay.host} credentialEditable={relay.manual} initial={current} saving={saving}
+        <RelayEditor host={relay.host} credentialEditable={relay.manual} initial={current} accounts={accounts} saving={saving}
           onSave={(_, key, settings) => save(settings, key)} onCancel={() => setEditing(false)} />
       )}
     </div>
   );
 }
 
-function RelayEditor({ host, credentialEditable, initial, saving, onSave, onCancel }: {
+function RelayEditor({ host, credentialEditable, initial, accounts, saving, onSave, onCancel }: {
   host?: string;
   credentialEditable?: boolean;
   initial: RelaySettings;
+  accounts: AccountQuotaView[];
   saving: boolean;
   onSave: (host: string, key: string | null, settings: RelaySettings) => Promise<void>;
   onCancel: () => void;
@@ -193,7 +216,11 @@ function RelayEditor({ host, credentialEditable, initial, saving, onSave, onCanc
           const settings = selection.kind === "custom"
             ? { ...selection, custom: { ...custom, divisor: Number(divisorText) } }
             : { ...selection, custom: null };
-          void onSave(origin.trim(), key.trim() || null, settings);
+          void onSave(origin.trim(), key.trim() || null, {
+            ...settings,
+            display_name: settings.display_name?.trim() || null,
+            display_group: settings.display_group?.trim() || null,
+          });
         }}>
           {!host && (
             <label className="block text-slate-400">
@@ -210,6 +237,8 @@ function RelayEditor({ host, credentialEditable, initial, saving, onSave, onCanc
                 className={inputClass} value={key} onChange={(event) => setKey(event.target.value)} />
             </label>
           )}
+          <RelayProfileFields settings={selection} accounts={accounts} inputClass={inputClass}
+            onChange={(changes) => setSelection((previous) => ({...previous, ...changes}))} />
           <label className="block text-slate-400">
             {t("quota.relay_kind")}
             <select className={inputClass} value={selection.kind} onChange={(event) => {

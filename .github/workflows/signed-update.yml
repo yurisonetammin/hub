@@ -1,0 +1,43 @@
+name: Windows signed update
+
+on:
+  workflow_dispatch:
+    inputs:
+      asset_base_url:
+        description: HTTPS directory where this release's installer will be hosted
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: npm --prefix apps/desktop ci
+      - name: Build signed installer and update manifest
+        shell: pwsh
+        env:
+          AGENT_HUD_UPDATE_URL: ${{ vars.AGENT_HUD_UPDATE_URL }}
+          AGENT_HUD_UPDATE_PUBKEY: ${{ vars.AGENT_HUD_UPDATE_PUBKEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          AGENT_HUD_RELEASE_ASSET_URL: ${{ inputs.asset_base_url }}
+        run: ./scripts/build-release.ps1 -SignedUpdate -UpdateAssetBaseUrl $env:AGENT_HUD_RELEASE_ASSET_URL
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-hud-windows-signed-update
+          if-no-files-found: error
+          path: |
+            target/release/bundle/nsis/*-setup.exe
+            target/release/bundle/nsis/*-setup.exe.sig
+            target/release/bundle/nsis/latest.json

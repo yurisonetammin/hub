@@ -1,4 +1,4 @@
-import { AgentIcon, getAgentMeta } from "../AgentBadge";
+import { AgentIcon, accountProviderLabel, getAgentMeta } from "../AgentBadge";
 import { useI18n } from "../../i18n";
 import type { AccountQuotaView, HudSnapshot, StatisticsResponse } from "../../types";
 import { fmtMoney, pickLang, rangeSpanDays } from "./statsHelpers";
@@ -154,7 +154,7 @@ export function PlanListCard({
     const isCny = acc.balance_currency?.toUpperCase() === "CNY";
     const amountText = fmtMoney(acc.balance ?? 0, isCny ? "CNY" : "USD");
     const displayName = acc.id.startsWith("relay:")
-      ? acc.provider
+      ? accountProviderLabel(acc.agent, acc.provider)
       : `${meta.label} API`;
 
     return (

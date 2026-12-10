@@ -26,6 +26,7 @@ export interface ScreenHudView {
   drawer_open: boolean;
   /** Agent kinds this screen's rail shows; empty means every session. */
   agent_filter: AgentKind[];
+  merge_notch_bubbles?: boolean;
 }
 
 /** Native pointer sample for this window, from the click-through poller. */

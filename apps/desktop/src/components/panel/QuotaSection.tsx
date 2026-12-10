@@ -8,7 +8,7 @@ import type {
   ServiceIncident,
   UsageBreakdownItem,
 } from "../../types";
-import { AgentIcon, getAgentMeta } from "../AgentBadge";
+import { AgentIcon, accountProviderLabel } from "../AgentBadge";
 import { formatCompactTokens } from "../usage-meter";
 import { AccountSection } from "./AccountSection";
 import { MetricPicker } from "./MetricPicker";
@@ -88,7 +88,7 @@ export const SourceProviderBlock = memo(function SourceProviderBlock({
   const activeMeasure: PanelMeasure =
     hasQuotaMetrics && availability[measure]?.selectable ? measure : "quota";
 
-  const title = providerName || getAgentMeta(agent).label;
+  const title = accountProviderLabel(agent, providerName);
   const incidentKey = incident ? `quota.service_${incident.status}` : null;
 
   return (

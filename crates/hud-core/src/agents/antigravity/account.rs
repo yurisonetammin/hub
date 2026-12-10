@@ -1,17 +1,78 @@
 use super::gemini_roots;
-use super::quotas::parse_service_account;
-use super::service::ServiceReading;
+use super::quota_source::{self, QuotaEngine};
+use super::quotas::{antigravity_account_id, parse_service_account};
+use super::service::{self, ServiceReading};
 use super::statusline::{discover_reports, parse_report, StatuslineAccount};
-use crate::agents::types::{AccountQuotaView, ScanContext};
+use super::{cli, os_probe};
+use crate::agents::types::{AccountQuotaView, QuotaStatus, ScanContext};
+use crate::AgentKind;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
 const MAX_OAUTH_JSON_BYTES: u64 = 64 * 1024;
 
-/// Uses the CLI status-line readings already recorded on this machine.
-pub fn poll_accounts(ctx: &ScanContext) -> Vec<AccountQuotaView> {
-    let reports = discover_reports(ctx);
-    resolve_accounts(Vec::new(), &reports, None, ctx.now_ms, || None)
+pub fn poll_accounts(ctx: &ScanContext, engine: QuotaEngine) -> Vec<AccountQuotaView> {
+    let (mut readings, provider, missing) = match engine {
+        QuotaEngine::StatusLine => (
+            resolve_accounts(Vec::new(), &discover_reports(ctx), None, ctx.now_ms, || None),
+            quota_source::STATUS_LINE,
+            "No Antigravity CLI status-line report was found.",
+        ),
+        QuotaEngine::LanguageServer => {
+            let processes = os_probe::discover_processes();
+            let daemons = service::load_saved_daemons(ctx);
+            let servers = service::build_service_candidates(&processes, &daemons, os_probe::listening_ports);
+            (
+                resolve_accounts(service::query_service_candidates(&servers), &[], None, ctx.now_ms, || None),
+                quota_source::LANGUAGE_SERVER,
+                "No Antigravity language server returned quota information.",
+            )
+        }
+        QuotaEngine::CliUsage => {
+            let custom = crate::clients::saved_program_path("antigravity-cli").map(std::path::PathBuf::from)
+                .filter(|path| path.is_absolute() && path.is_file());
+            let executable = custom.or_else(|| {
+                let running = service::running_cli_executable(&os_probe::discover_processes());
+                cli::find_agy_executable(ctx, running.as_deref())
+            });
+            let mut reading = executable
+                .and_then(|path| cli::invoke_cli_usage(&path, &cli_scope_path(ctx), ctx.now_ms).ok());
+            if let Some(view) = reading.as_mut() {
+                if let Some(email) = read_cli_email(ctx) {
+                    view.id = antigravity_account_id(&[&email.to_ascii_lowercase(), ""]);
+                    view.account_label = Some(email);
+                }
+            }
+            (
+                reading.into_iter().collect(),
+                quota_source::CLI_USAGE,
+                "Antigravity CLI /usage returned no quota information. Check the program and its sign-in.",
+            )
+        }
+    };
+    if readings.is_empty() && engine != QuotaEngine::StatusLine {
+        readings.push(AccountQuotaView {
+            id: format!("antigravity:unavailable:{provider}"),
+            agent: AgentKind::Antigravity,
+            provider: provider.into(),
+            account_label: None,
+            plan: None,
+            status: QuotaStatus::Unavailable,
+            windows: Vec::new(),
+            balance: None,
+            balance_currency: None,
+            note: Some(missing.into()),
+            updated_at_ms: ctx.now_ms,
+            reset_credits: None,
+        });
+    }
+    for reading in &mut readings {
+        if quota_source::label(reading, ctx.now_ms).stale {
+            reading.status = QuotaStatus::Unavailable;
+            reading.windows.clear();
+        }
+    }
+    readings
 }
 
 /// Pure, deterministic 3-tier merge & fallback resolver (directly unit-testable).

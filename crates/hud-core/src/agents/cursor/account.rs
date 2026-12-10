@@ -143,18 +143,16 @@ fn fetch_summary_with_cookie(cookie: &str) -> Result<Value, String> {
 
 /// Read the same-origin usage endpoint with the session from HUD's own login window.
 pub fn poll_web_account(cookie: &str, now_ms: i64) -> AccountQuotaView {
-    let (user, _) = cookie.split_once("%3A%3A").or_else(|| cookie.split_once("::")).unwrap_or_default();
+    let (user, token) = cookie.split_once("%3A%3A").or_else(|| cookie.split_once("%3a%3a")).or_else(|| cookie.split_once("::")).unwrap_or_default();
     let user = if user.is_empty() || user.len() > 160 || !user.bytes().all(|b| b.is_ascii_graphic()) {
         "web"
     } else {
         user
     };
     let mut view = match fetch_summary_with_cookie(cookie) {
-        Ok(body) => build_account_quota(
-            &CursorSignIn { user: user.to_owned(), token: String::new(), email: None },
-            &body,
-            &parse_summary_period(&body),
-            now_ms,
+        Ok(body) => quota_with_period(
+            &CursorSignIn { user: user.to_owned(), token: token.to_owned(), email: None },
+            &body, now_ms,
         ),
         Err(error) => {
             let status = match error.as_str() {
@@ -167,6 +165,19 @@ pub fn poll_web_account(cookie: &str, now_ms: i64) -> AccountQuotaView {
     view.id = format!("cursor:{user}");
     view.provider = "Cursor Web".to_owned();
     view.account_label = None;
+    view
+}
+
+fn quota_with_period(sign_in: &CursorSignIn, summary: &Value, now_ms: i64) -> AccountQuotaView {
+    if !is_merged_plan(&summary["membershipType"]) {
+        return build_account_quota(sign_in, summary, &parse_summary_period(summary), now_ms);
+    }
+    let usage = (!sign_in.token.is_empty()).then(|| fetch_current_period(&sign_in.token))
+        .and_then(Result::ok).and_then(|reply| parse_current_period(&reply));
+    let mut view = build_account_quota(sign_in, summary, &usage.clone().unwrap_or_default(), now_ms);
+    if usage.is_none() {
+        view.note = Some("Cursor's current merged-plan quota is unavailable.".into());
+    }
     view
 }
 
@@ -266,17 +277,7 @@ fn poll_one_db(db_path: &Path, ctx: &ScanContext) -> Option<AccountQuotaView> {
     };
 
     match fetch_usage_summary(&sign_in) {
-        Ok(body) => {
-            let period = if is_merged_plan(&body["membershipType"]) {
-                fetch_current_period(&sign_in.token)
-                    .ok()
-                    .and_then(|reply| parse_current_period(&reply))
-                    .unwrap_or_else(|| parse_summary_period(&body))
-            } else {
-                parse_summary_period(&body)
-            };
-            Some(build_account_quota(&sign_in, &body, &period, now_ms))
-        }
+        Ok(body) => Some(quota_with_period(&sign_in, &body, now_ms)),
         Err(err) => {
             if let Some(period) = fetch_current_period(&sign_in.token)
                 .ok()

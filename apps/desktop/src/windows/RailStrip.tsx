@@ -21,6 +21,8 @@ import { useI18n } from "../i18n";
 import type { AgentKind, HudSnapshot, SessionStatus } from "../types";
 import type { ScreenHudView } from "../screenTypes";
 import { nextDockSide } from "../screenLayout";
+import { surfaceRgba } from "../theme";
+import { DOCK_OPACITY_MAX, DOCK_OPACITY_MIN, useDockOpacity } from "./settings/display/dockOpacity";
 
 interface Props {
   snapshot: HudSnapshot;
@@ -79,6 +81,7 @@ export function RailStrip({
   renderBot,
 }: Props) {
   const { t } = useI18n();
+  const [dockOpacity] = useDockOpacity();
   const cfg = snapshot.config;
   const side = screen?.dock_side ?? cfg.dock_side;
   const horizontal = side === "top" || side === "bottom";
@@ -128,12 +131,15 @@ export function RailStrip({
       : ChevronRight;
 
   const mutedInk = light ? "#6e6e73" : "#98989d";
-  const pillFill =
+  const inheritedFill =
     cfg.theme === "obsidian"
       ? light
         ? `rgba(245, 245, 247, ${Math.max(0.76, Math.min(0.98, cfg.surface_opacity))})`
         : `rgba(11, 11, 12, ${Math.max(0.76, Math.min(0.98, cfg.surface_opacity))})`
       : surfaceBg;
+  const pillFill = dockOpacity === null ? inheritedFill : surfaceRgba(
+    cfg.theme, dockOpacity, light ? "light" : "dark", [DOCK_OPACITY_MIN, DOCK_OPACITY_MAX],
+  );
   const pillOutline =
     cfg.theme === "obsidian"
       ? light

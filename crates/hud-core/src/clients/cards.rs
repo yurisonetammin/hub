@@ -1,6 +1,7 @@
 use super::catalog::{catalog, share_group, ClientDef, F_LEGACY, F_PLAN};
 use super::discover::{self, HostFacts, Presence};
 use super::features::{self, FeatureRow};
+use super::installation::{self, Installation};
 use super::merge::same_entitlement;
 use crate::protocol::{AccountQuotaView, AgentKind, HudConfig, SessionView};
 use serde::Serialize;
@@ -22,6 +23,9 @@ pub struct CardInput<'a> {
     pub logs: &'a std::collections::HashMap<String, LogSummary>,
     pub now_ms: i64,
     pub manus_ready: bool,
+    /// Answer from the last probe instead of waiting for the host, so the
+    /// cards appear first and the probes finish behind them.
+    pub cached: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -43,6 +47,17 @@ pub struct ClientCard {
     pub refresh: String,
     pub launch_path: Option<String>,
     pub unverified: Vec<String>,
+    /// The unified program answer: candidates, selection, version, reasons.
+    pub install: Installation,
+    /// What operations this client supports once installed, separate from
+    /// the person's switches and from any session being connected.
+    pub capabilities: Vec<installation::Capability>,
+    /// Every answered question about this client — `installed`, `open` and
+    /// `start` from the program answer, and whatever the host adds about
+    /// reaching a session, sending and stopping.
+    pub findings: Vec<installation::Finding>,
+    /// At least one live session is routed to this client right now.
+    pub connected: bool,
 }
 
 pub fn build_cards(input: &CardInput<'_>) -> Vec<ClientCard> {
@@ -71,6 +86,15 @@ fn one(client: &ClientDef, input: &CardInput<'_>) -> ClientCard {
         .filter(|row| row.state == "unverified")
         .map(|row| row.id.clone())
         .collect();
+    let custom = input.config.client_prefs.get(client.id).and_then(|pref| pref.program_path.clone());
+    let install = if input.cached {
+        installation::install_for_cached(client, custom.as_deref(), input.facts)
+    } else {
+        installation::install_for(client, custom.as_deref(), input.facts)
+    };
+    let capabilities = installation::capabilities(client, &install);
+    let findings = install.findings.clone();
+    let connected = !sessions.is_empty();
     ClientCard {
         id: client.id.to_string(),
         agent: client.agent,
@@ -86,18 +110,30 @@ fn one(client: &ClientDef, input: &CardInput<'_>) -> ClientCard {
         merged,
         merge_peers: peers,
         quota_role: if client.flags & F_PLAN != 0 { "plan" } else if client.flags & super::catalog::F_QUOTA != 0 { "client" } else { "none" }.into(),
-        refresh: if super::refresh::is_running(client.vendor) { "running" } else { "idle" }.into(),
+        refresh: if super::refresh::is_running(client.vendor) || installation::probes_running() { "running" } else { "idle" }.into(),
         launch_path: discover::launch_path(client, input.facts),
         unverified,
+        install,
+        capabilities,
+        findings,
+        connected,
     }
 }
 
 fn client_accounts(client: &ClientDef, accounts: &[AccountQuotaView]) -> Vec<AccountQuotaView> {
     accounts
         .iter()
-        .filter(|account| account.agent == client.agent)
+        .filter(|account| owns_account(client, account))
         .cloned()
         .collect()
+}
+
+fn owns_account(client: &ClientDef, account: &AccountQuotaView) -> bool {
+    if account.agent != client.agent { return false; }
+    if client.agent == crate::AgentKind::ClaudeCode {
+        return (client.id == "claude-desktop") == account.id.starts_with("claude-desktop:");
+    }
+    true
 }
 
 fn merge_peers(client: &ClientDef, accounts: &[AccountQuotaView]) -> Vec<String> {
@@ -108,11 +144,9 @@ fn merge_peers(client: &ClientDef, accounts: &[AccountQuotaView]) -> Vec<String>
         .into_iter()
         .filter(|other| other.id != client.id && share_group(other.id) == Some(group))
         .filter(|other| {
-            (other.agent == client.agent && accounts.iter().any(|account| account.agent == client.agent))
-                || accounts.iter().any(|left| {
-                    left.agent == client.agent
-                        && accounts.iter().any(|right| right.agent == other.agent && same_entitlement(left, right))
-                })
+            accounts.iter().filter(|account| owns_account(client, account)).any(|left| {
+                accounts.iter().filter(|account| owns_account(other, account)).any(|right| same_entitlement(left, right))
+            })
         })
         .map(|other| other.id.to_string())
         .collect()

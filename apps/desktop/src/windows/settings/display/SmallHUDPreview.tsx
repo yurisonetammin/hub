@@ -11,6 +11,7 @@ import {
 } from "../../../components/usage-meter/index";
 import type { HudSnapshotEx } from "../../../screenTypes";
 import type { AgentKind, HudMode, QuotaDisplay, UsageStyle } from "../../../types";
+import { resolveDockOpacity, useDockOpacity } from "./dockOpacity";
 
 interface SampleSeed {
   agent: AgentKind;
@@ -104,7 +105,11 @@ export function SmallHUDPreview({
   const quotaDisplay: QuotaDisplay = cfg.quota_display ?? "used";
   const livingBots = cfg.living_bots ?? false;
   const reducedMotion = cfg.motion_level === "reduced";
-  const opacity = Math.max(0.45, Math.min(1, cfg.surface_opacity ?? 0.92));
+  const [dockOpacity] = useDockOpacity();
+  const opacity = Math.max(
+    0.45,
+    Math.min(1, resolveDockOpacity(dockOpacity, cfg.surface_opacity ?? 0.92)),
+  );
 
   const light =
     cfg.appearance === "light" ||

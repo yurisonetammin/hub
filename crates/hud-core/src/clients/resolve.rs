@@ -6,7 +6,6 @@ pub fn client_id(agent: AgentKind, surface: Option<&str>) -> &'static str {
     let raw = surface.unwrap_or("").trim().to_ascii_lowercase();
     match agent {
         AgentKind::Codex if raw == "desktop" => "codex-desktop",
-        AgentKind::Codex if raw == "ide" || raw == "vscode" => "codex-ide",
         AgentKind::ClaudeCode
             if matches!(
                 raw.as_str(),

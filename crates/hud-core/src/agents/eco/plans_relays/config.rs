@@ -20,6 +20,14 @@ pub struct RelaySettings {
     pub kind: RelayKind,
     #[serde(default)]
     pub custom: Option<CustomRelay>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked_account_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_order: Option<u16>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -66,6 +74,16 @@ pub fn validate_relay_settings(host: &str, settings: &RelaySettings) -> bool {
         return false;
     };
     if normalized != host {
+        return false;
+    }
+    let text_ok = |value: Option<&str>, max| value.is_none_or(|text| {
+        !text.trim().is_empty() && text.chars().count() <= max && !text.chars().any(char::is_control)
+    });
+    if !text_ok(settings.display_name.as_deref(), 80)
+        || !text_ok(settings.display_group.as_deref(), 80)
+        || !text_ok(settings.linked_account_id.as_deref(), 160)
+        || settings.linked_account_id.as_deref().is_some_and(|id| id.starts_with("relay:"))
+    {
         return false;
     }
     match (settings.kind, settings.custom.as_ref()) {

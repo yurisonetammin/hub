@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import type { ApprovalDecision, ApprovalRequest } from "../types";
 import { useI18n } from "../i18n";
+import { ApprovalInputBlock } from "./statistics/ApprovalInputBlock";
 import { AgentIcon, getAgentMeta } from "./AgentBadge";
 
 interface Props {
@@ -29,11 +30,13 @@ export function ApprovalCard({ approval, onResolve }: Props) {
   const [showRaw, setShowRaw] = useState(false);
   const [denying, setDenying] = useState(false);
   const [denyReason, setDenyReason] = useState("");
+  const hasDeadline = approval.expires_at_ms > 0;
 
   useEffect(() => {
+    if (!hasDeadline) return;
     const timer = window.setInterval(() => setNowMs(Date.now()), 200);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [hasDeadline]);
 
   const totalMs = Math.max(1000, approval.expires_at_ms - approval.created_at_ms);
   const remainingMs = Math.max(0, approval.expires_at_ms - nowMs);
@@ -90,7 +93,7 @@ export function ApprovalCard({ approval, onResolve }: Props) {
             isHighRisk ? "text-rose-300/95" : "text-amber-300/90"
           }`}
         >
-          {t("approval.fallback_countdown", { secs: remainSecs })}
+          {hasDeadline ? t("approval.fallback_countdown", { secs: remainSecs }) : t("approval.waiting_for_client")}
         </span>
       </div>
 
@@ -109,9 +112,7 @@ export function ApprovalCard({ approval, onResolve }: Props) {
         </div>
       )}
 
-      <div className="mt-2 rounded-lg border border-slate-700/70 bg-slate-950/85 px-2.5 py-2 font-mono text-[11.5px] leading-relaxed text-slate-100 break-all">
-        {approval.summary}
-      </div>
+      <ApprovalInputBlock summary={approval.summary} rawArgs={approval.raw_args} />
 
       {showRaw && (
         <pre className="mt-1.5 max-h-28 overflow-auto hud-scroll rounded-lg border border-slate-800 bg-black/50 p-2 font-mono text-[10.5px] text-slate-300">
@@ -119,14 +120,14 @@ export function ApprovalCard({ approval, onResolve }: Props) {
         </pre>
       )}
 
-      <div className="mt-2.5 h-1 w-full overflow-hidden rounded-full bg-slate-800">
+      {hasDeadline && <div className="mt-2.5 h-1 w-full overflow-hidden rounded-full bg-slate-800">
         <div
           className={`h-full rounded-full transition-all duration-200 ${
             isHighRisk ? "bg-rose-500" : "bg-amber-400"
           }`}
           style={{ width: `${pct}%` }}
         />
-      </div>
+      </div>}
 
       {denying ? (
         <div className="mt-2.5 space-y-1.5 rounded-lg border border-rose-500/30 bg-slate-950/80 p-2">

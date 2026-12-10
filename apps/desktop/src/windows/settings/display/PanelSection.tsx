@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../../api";
 import type { ResolvedAppearance } from "../../../appearance";
 import { AgentIcon, getAgentMeta } from "../../../components/AgentBadge";
@@ -17,14 +17,15 @@ import {
   SettingsSwitchRow,
   pickText,
 } from "../settingsShared";
-
-const ALL_PANEL_SECTIONS: readonly PanelSectionId[] = [
-  "blocks",
-  "tokens",
-  "sessions",
-  "quotaHistory",
-  "planValue",
-];
+import {
+  DEFAULT_PANEL_SECTIONS,
+  isPanelSectionId,
+  loadPanelOrder,
+  mergeSectionOrder,
+  moveItem,
+  savePanelOrder,
+} from "./panelOrder";
+import { useListDrag } from "./useListDrag";
 
 const PREVIEW_SECTIONS = new Set<PanelSectionId>(["blocks", "tokens", "sessions"]);
 
@@ -36,21 +37,9 @@ const SECTION_LABEL_KEYS: Record<PanelSectionId, string> = {
   planValue: "hud.section_plan_value",
 };
 
-function mergeSectionOrder(
-  current: PanelSectionId[],
-  enabled: PanelSectionId[],
-): PanelSectionId[] {
-  const next: PanelSectionId[] = [];
-  for (const id of current) {
-    if (ALL_PANEL_SECTIONS.includes(id) && !next.includes(id)) next.push(id);
-  }
-  for (const id of enabled) {
-    if (ALL_PANEL_SECTIONS.includes(id) && !next.includes(id)) next.push(id);
-  }
-  for (const id of ALL_PANEL_SECTIONS) {
-    if (!next.includes(id)) next.push(id);
-  }
-  return next;
+/** Outline shown while a row is dragged over its landing slot. */
+function dropOutline(active: boolean): string | undefined {
+  return active ? "2px dashed var(--hud-accent)" : undefined;
 }
 
 export function PanelSection({
@@ -70,16 +59,14 @@ export function PanelSection({
 
   const enabledList = useMemo<PanelSectionId[]>(() => {
     const raw = cfg.panel_sections ?? [];
-    const valid = raw.filter((id): id is PanelSectionId =>
-      (ALL_PANEL_SECTIONS as readonly string[]).includes(id),
-    );
-    return valid.length > 0 ? valid : ["blocks", "tokens", "sessions"];
+    const valid = raw.filter(isPanelSectionId);
+    return valid.length > 0 ? valid : [...DEFAULT_PANEL_SECTIONS];
   }, [cfg.panel_sections]);
 
   const enabledSet = useMemo(() => new Set(enabledList), [enabledList]);
 
   const [displayOrder, setDisplayOrder] = useState<PanelSectionId[]>(() =>
-    mergeSectionOrder(enabledList, enabledList),
+    mergeSectionOrder(loadPanelOrder(), enabledList),
   );
 
   useEffect(() => {
@@ -92,6 +79,7 @@ export function PanelSection({
   ) => {
     const orderedEnabled = nextDisplayOrder.filter((id) => nextEnabled.has(id));
     setDisplayOrder(nextDisplayOrder);
+    savePanelOrder(nextDisplayOrder);
     void api.updateVisualConfig({ panel_sections: orderedEnabled });
   };
 
@@ -106,13 +94,16 @@ export function PanelSection({
     commitSections(displayOrder, nextEnabled);
   };
 
-  const moveSection = (index: number, delta: -1 | 1) => {
-    const target = index + delta;
-    if (target < 0 || target >= displayOrder.length) return;
-    const nextOrder = [...displayOrder];
-    [nextOrder[index], nextOrder[target]] = [nextOrder[target], nextOrder[index]];
-    commitSections(nextOrder, enabledSet);
-  };
+  const moveSection = useCallback(
+    (from: number, to: number) => {
+      const next = moveItem(displayOrder, from, to);
+      if (next === displayOrder) return;
+      commitSections([...next], enabledSet);
+    },
+    [displayOrder, enabledSet],
+  );
+
+  const sectionDrag = useListDrag(displayOrder.length, moveSection);
 
   // Agent ordering list: discovered resting agents + any explicitly ordered agents
   const orderedAgents = useMemo<AgentKind[]>(() => {
@@ -128,13 +119,20 @@ export function PanelSection({
     return merged;
   }, [snapshot, light, cfg.agent_order]);
 
-  const moveAgent = (index: number, delta: -1 | 1) => {
-    const target = index + delta;
-    if (target < 0 || target >= orderedAgents.length) return;
-    const next = [...orderedAgents];
-    [next[index], next[target]] = [next[target], next[index]];
-    void api.updateVisualConfig({ agent_order: next });
-  };
+  const [agentOrder, setAgentOrder] = useState<AgentKind[]>(orderedAgents);
+  useEffect(() => setAgentOrder(orderedAgents), [orderedAgents]);
+
+  const moveAgent = useCallback(
+    (from: number, to: number) => {
+      const next = moveItem(agentOrder, from, to);
+      if (next === agentOrder) return;
+      setAgentOrder([...next]);
+      void api.updateVisualConfig({ agent_order: [...next] });
+    },
+    [agentOrder],
+  );
+
+  const agentDrag = useListDrag(agentOrder.length, moveAgent);
 
   const blocksEnabled = enabledSet.has("blocks");
 
@@ -144,6 +142,11 @@ export function PanelSection({
         zh: "面板",
         en: "Panel",
         ja: "パネル",
+      })}
+      footer={pickText(resolvedLang, {
+        zh: "拖动一行，或用 Alt+↑/↓ 调整顺序；顺序会保存并在重启后保留。",
+        en: "Drag a row, or use Alt+↑/↓, to reorder. The order is saved and survives a restart.",
+        ja: "行をドラッグ、または Alt+↑/↓ で並べ替えます。順序は保存され再起動後も保持されます。",
       })}
     >
       <SettingsRow title={t("hud.density")}>
@@ -163,39 +166,45 @@ export function PanelSection({
         const label = t(SECTION_LABEL_KEYS[sectionId]);
         const shown = enabledSet.has(sectionId);
         const hasPreview = PREVIEW_SECTIONS.has(sectionId);
+        const active = sectionDrag.dragIndex === index || sectionDrag.overIndex === index;
 
         return (
           <Fragment key={sectionId}>
-            <SettingsRow
-              title={label}
-              below={
-                hasPreview ? (
-                  <div
-                    className="rounded-[9px] p-1.5 transition-opacity duration-150"
-                    style={{
-                      backgroundColor: light ? "#f5f5f7" : "#0b0b0c",
-                      opacity: shown ? 1 : 0.3,
-                      pointerEvents: "none",
-                    }}
-                  >
-                    <PanelPartPreview section={sectionId} light={light} />
-                  </div>
-                ) : undefined
-              }
+            <div
+              {...sectionDrag.rowProps(index)}
+              style={{ outline: dropOutline(active), outlineOffset: "-2px" }}
             >
-              <ReorderButtons
-                name={label}
-                index={index}
-                count={displayOrder.length}
-                onMove={(delta) => moveSection(index, delta)}
-              />
-              <MintSwitch
-                checked={shown}
-                disabled={shown && enabledSet.size <= 1}
-                ariaLabel={label}
-                onChange={(next) => toggleSection(sectionId, next)}
-              />
-            </SettingsRow>
+              <SettingsRow
+                title={label}
+                below={
+                  hasPreview ? (
+                    <div
+                      className="rounded-[9px] p-1.5 transition-opacity duration-150"
+                      style={{
+                        backgroundColor: light ? "#f5f5f7" : "#0b0b0c",
+                        opacity: shown ? 1 : 0.3,
+                        pointerEvents: "none",
+                      }}
+                    >
+                      <PanelPartPreview section={sectionId} light={light} />
+                    </div>
+                  ) : undefined
+                }
+              >
+                <ReorderButtons
+                  name={label}
+                  index={index}
+                  count={displayOrder.length}
+                  onMove={(delta) => moveSection(index, index + delta)}
+                />
+                <MintSwitch
+                  checked={shown}
+                  disabled={shown && enabledSet.size <= 1}
+                  ariaLabel={label}
+                  onChange={(next) => toggleSection(sectionId, next)}
+                />
+              </SettingsRow>
+            </div>
 
             {sectionId === "blocks" && (
               <SettingsSwitchRow
@@ -220,27 +229,33 @@ export function PanelSection({
         );
       })}
 
-      {orderedAgents.length > 1 && (
+      {agentOrder.length > 1 && (
         <CollapsibleCard
           inline
           title={t("hud.section_agent_order")}
-          summary={orderedAgents.length}
+          summary={agentOrder.length}
         >
-          {orderedAgents.map((agent, index) => {
+          {agentOrder.map((agent, index) => {
             const label = getAgentMeta(agent).label;
+            const active = agentDrag.dragIndex === index || agentDrag.overIndex === index;
             return (
-              <SettingsRow
+              <div
                 key={agent}
-                title={label}
-                icon={<AgentIcon agent={agent} size={16} light={light} />}
+                {...agentDrag.rowProps(index)}
+                style={{ outline: dropOutline(active), outlineOffset: "-2px" }}
               >
-                <ReorderButtons
-                  name={label}
-                  index={index}
-                  count={orderedAgents.length}
-                  onMove={(delta) => moveAgent(index, delta)}
-                />
-              </SettingsRow>
+                <SettingsRow
+                  title={label}
+                  icon={<AgentIcon agent={agent} size={16} light={light} />}
+                >
+                  <ReorderButtons
+                    name={label}
+                    index={index}
+                    count={agentOrder.length}
+                    onMove={(delta) => moveAgent(index, index + delta)}
+                  />
+                </SettingsRow>
+              </div>
             );
           })}
         </CollapsibleCard>

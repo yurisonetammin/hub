@@ -24,6 +24,8 @@ const MAX_TEXT_BYTES: usize = 24_000;
 struct BrowserCapture {
     text: String,
     image: Option<String>,
+    #[serde(default)]
+    target: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -83,10 +85,18 @@ impl Inspector {
     }
 
     fn publish(&self, app: &AppHandle, capture: BrowserCapture) -> Result<(), String> {
-        *self.draft.lock().map_err(|e| e.to_string())? = Some(CaptureDraft {
+        let workspace = capture.target.as_deref() == Some("workspace");
+        let draft = CaptureDraft {
             id: uuid::Uuid::new_v4().to_string(),
             capture,
-        });
+        };
+        *self.draft.lock().map_err(|e| e.to_string())? = Some(draft.clone());
+        if workspace {
+            if let Some(window) = app.get_webview_window("hud-workspace") {
+                let _ = window.emit("workspace://inspector-draft", &draft);
+            }
+            return Ok(());
+        }
         if let Some(shared) = app.try_state::<crate::AppSharedState>() {
             let _ = shared.manager.set_rail_collapsed(false);
             crate::position_windows(app, &shared.manager.config(), false);

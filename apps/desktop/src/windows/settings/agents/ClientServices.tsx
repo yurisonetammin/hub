@@ -1,68 +1,109 @@
-import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { agentTools, type McpClientRow } from "../../../agentToolsApi";
 import { useI18n } from "../../../i18n";
-import { SettingsRow, SettingsSection } from "../settingsShared";
-import type { ClientCard } from "./clientModel";
+import { SettingsRow, SettingsSection, SettingsStatusPill } from "../settingsShared";
+import { DiagnosticEvidence } from "./DiagnosticEvidence";
+import { toolState, TOOL_ACTIONS, type DiagCapability } from "./clientModel";
+import type { ClientDiagnostics } from "./clientDiagnostics";
 
-type MessageState = "ready" | "off" | "unsupported" | "needs_config" | "read_failed";
-
-interface Services {
-  messages: MessageState;
-  atStop: boolean;
-  mcpId: string | null;
+/** One diagnosed capability: what it is, why, the actions that repair it and
+ * the evidence it was decided from. */
+function Capability({
+  title,
+  capability,
+  busy,
+  actions,
+  onAction,
+}: {
+  title: string;
+  capability: DiagCapability | null;
+  busy: boolean;
+  actions: string[];
+  onAction: (action: string) => void;
+}) {
+  const { t } = useI18n();
+  if (!capability) {
+    return <SettingsRow title={title} subtitle={t("clients.state_unverified")} />;
+  }
+  const state = toolState(capability.state);
+  const reason = state.reason ? capability.reason : t("clients.tools_no_connection_hint");
+  return (
+    <SettingsRow
+      title={title}
+      subtitle={reason ?? undefined}
+      below={<DiagnosticEvidence capability={capability} />}
+    >
+      <SettingsStatusPill tone={state.tone}>{t(state.key)}</SettingsStatusPill>
+      {actions.map((action) => (
+        <button
+          key={action}
+          type="button"
+          disabled={busy}
+          onClick={() => onAction(action)}
+          className="rounded-md border px-2 py-1 text-[11px] cursor-pointer disabled:opacity-50"
+          style={{ borderColor: "var(--hud-border)", color: "var(--hud-text)" }}
+        >
+          {t(TOOL_ACTIONS[action] ?? `clients.tools_action_${action}`)}
+        </button>
+      ))}
+    </SettingsRow>
+  );
 }
 
-export function ClientServices({ card, onToast }: { card: ClientCard; onToast: (text: string) => void }) {
+/** The repairs for what Agent HUD put into this client. The capability
+ * matrix beside it says what each component can do; this panel is where the
+ * backend's own actions are run. */
+export function ClientServices({ diagnostics }: { diagnostics: ClientDiagnostics }) {
   const { t } = useI18n();
-  const [service, setService] = useState<Services | null>(null);
-  const [tools, setTools] = useState<McpClientRow[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [toolsReadFailed, setToolsReadFailed] = useState(false);
-  useEffect(() => {
-    let active = true;
-    void invoke<Services>("client_services", { id: card.id }).then((result) => {
-      if (active) setService(result);
-    }).catch(() => {
-      if (active) setService({ messages: "read_failed", atStop: false, mcpId: null });
-    });
-    void agentTools.mcpClients("status").then(({ clients }) => {
-      if (active) setTools(clients);
-    }).catch(() => {
-      if (active) setToolsReadFailed(true);
-    });
-    return () => { active = false; };
-  }, [card.id, card.enabled]);
+  const { service, mcpId, mcp, readFailed, busy, reload, run } = diagnostics;
 
-  const mcp = tools.find((tool) => tool.id === service?.mcpId);
-  const mcpState = toolsReadFailed ? "read_failed"
-    : !service ? "unverified"
-      : !service.mcpId ? "unsupported"
-        : mcp?.installed ? "ready" : "needs_config";
-  const change = async () => {
-    if (!mcp || busy) return;
-    setBusy(true);
-    try {
-      const status = await agentTools.mcpClients(mcp.installed ? "remove" : "install", mcp.id);
-      setTools(status.clients);
-    } catch (err) {
-      onToast(String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
+  // The backend names the repairs for each state; removing what is installed
+  // stays available whatever the state says, as it always was.
+  const toolActions = mcp
+    ? [...new Set([...mcp.tools.actions, ...(mcp.installed && !mcp.tools.actions.includes("remove") ? ["remove"] : [])])]
+    : [];
+  const channelActions = mcp && mcpId === "claude"
+    ? [...new Set([...mcp.messages.actions.filter((action) => action === "prepare")])]
+    : [];
+
   return (
-    <SettingsSection title={t("tools.title")}>
+    <SettingsSection
+      title={t("tools.title")}
+      action={
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void reload()}
+          className="rounded-md border px-2 py-1 text-[11px] cursor-pointer disabled:opacity-50"
+          style={{ borderColor: "var(--hud-border)", color: "var(--hud-text)" }}
+        >
+          {t("clients.install_refresh")}
+        </button>
+      }
+    >
       <SettingsRow title={t("clients.feature_messages")} subtitle={service?.atStop ? t("clients.messages_at_stop") : undefined}>
         {t("clients.state_" + (service?.messages ?? "unverified"))}
       </SettingsRow>
-      <SettingsRow title={t("clients.feature_tools")} subtitle={t("clients.state_" + mcpState)}>
-        {mcp && (mcp.available || mcp.installed) && (
-          <button type="button" disabled={busy} onClick={() => void change()}>
-            {t(mcp.installed ? "tools.mcp_remove" : "tools.mcp_install", { name: mcp.name })}
-          </button>
-        )}
-      </SettingsRow>
+      {readFailed ? (
+        <SettingsRow title={t("clients.feature_tools")} subtitle={t("clients.state_read_failed")} />
+      ) : !mcpId ? (
+        <SettingsRow title={t("clients.feature_tools")} subtitle={t("tools.mcp_no_setup")} />
+      ) : (
+        <Capability
+          title={t("clients.feature_tools")}
+          capability={mcp?.tools ?? null}
+          busy={busy}
+          actions={toolActions}
+          onAction={(action) => void run(action)}
+        />
+      )}
+      {mcp && (
+        <Capability
+          title={t("clients.channel_title")}
+          capability={mcp.messages}
+          busy={busy}
+          actions={channelActions}
+          onAction={(action) => void run(action)}
+        />
+      )}
     </SettingsSection>
   );
 }

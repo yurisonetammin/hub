@@ -100,9 +100,11 @@ export function SessionsTab({ snapshot, light, refreshTick, onToast }: SessionsT
     if (selectedKey) {
       const hit = filtered.find((r) => `${r.agent}:${r.session_id}` === selectedKey);
       if (hit) return hit;
+      const child = data?.find((r) => r.parent_session_id && `${r.agent}:${r.session_id}` === selectedKey);
+      if (child) return child;
     }
     return filtered[0] ?? null;
-  }, [filtered, selectedKey]);
+  }, [filtered, selectedKey, data]);
 
   const { data: detail } = useResource<SessionUsageDetail | null>(
     () =>
@@ -253,7 +255,7 @@ export function SessionsTab({ snapshot, light, refreshTick, onToast }: SessionsT
               contextWindow={detail?.context_window || selected.context_window || 0}
             />
             <TokenBreakdownCard tokens={detail?.totals.tokens ?? selected.tokens} />
-            <SubagentTimeline parent={selected} rows={data ?? []} />
+            <SubagentTimeline selected={selected} rows={data ?? []} onSelect={(row) => setSelectedKey(`${row.agent}:${row.session_id}`)} />
           </>
         ) : (
           <div

@@ -3,6 +3,8 @@ pub mod agents;
 pub mod clients;
 pub mod lan;
 pub mod hooks_config;
+mod hooks_config_snippets;
+mod hooks_config_toml;
 pub mod ledger;
 pub mod protocol;
 pub mod recovery;

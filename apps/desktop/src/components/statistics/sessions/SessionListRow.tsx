@@ -1,7 +1,9 @@
+import { useState } from "react";
 import { useI18n } from "../../../i18n";
 import type { SessionUsageRef, SessionView } from "../../../types";
 import { AgentIcon, STATUS_META } from "../../AgentBadge";
 import { fmtMoney } from "../statsHelpers";
+import { SessionRequestPanel } from "./SessionRequestPanel";
 import {
   fmtCompactTok,
   fmtRelativeAge,
@@ -27,6 +29,7 @@ export function SessionListRow({
   onSelect,
 }: Props) {
   const { t } = useI18n();
+  const [requestsOpen, setRequestsOpen] = useState(false);
   const title = resolveSessionTitle(row, live);
   const fullPath = resolveSessionPath(row, live);
   const bars = row.turn_bars && row.turn_bars.length > 0 ? row.turn_bars : [row.total_tokens];
@@ -37,11 +40,20 @@ export function SessionListRow({
   const ctxWin = row.context_window ?? 0;
   const ctxPct = ctxWin > 0 ? Math.min(100, Math.round((ctxUsed / ctxWin) * 100)) : 0;
   const statusMeta = live ? STATUS_META[live.status] : null;
+  const pendingRequests = live?.pending_approval_count ?? 0;
 
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       onClick={onSelect}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onSelect();
+        }
+      }}
       className="flex w-full cursor-pointer flex-col gap-2 rounded-xl border px-3 py-2.5 text-left transition-all"
       style={{
         backgroundColor: selected
@@ -171,6 +183,37 @@ export function SessionListRow({
           )}
         </div>
       </div>
-    </button>
+
+      {pendingRequests > 0 && (
+        <div className="flex items-center">
+          <button
+            type="button"
+            aria-expanded={requestsOpen}
+            onClick={(event) => {
+              event.stopPropagation();
+              setRequestsOpen((open) => !open);
+            }}
+            className="cursor-pointer rounded-md border px-2 py-0.5 text-[10.5px] font-medium transition hover:opacity-90"
+            style={{
+              borderColor: "rgba(245, 158, 11, 0.45)",
+              backgroundColor: "rgba(245, 158, 11, 0.12)",
+              color: "var(--hud-text)",
+            }}
+          >
+            {t("approval.open_requests", { count: pendingRequests })}
+          </button>
+        </div>
+      )}
+
+      {requestsOpen && (
+        <div onClick={(event) => event.stopPropagation()}>
+          <SessionRequestPanel
+            agent={row.agent}
+            sessionId={row.session_id}
+            onClose={() => setRequestsOpen(false)}
+          />
+        </div>
+      )}
+    </div>
   );
 }

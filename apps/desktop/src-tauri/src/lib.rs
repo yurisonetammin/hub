@@ -2,6 +2,7 @@ mod agent_tools;
 mod account_actions;
 mod commands;
 mod drawer_focus;
+mod hotkey_actions;
 mod hud_design;
 mod hud_input;
 mod hud_screens;
@@ -12,6 +13,9 @@ pub mod mcp;
 mod recovery;
 mod standalone_windows;
 mod surface_watch;
+mod tray;
+mod updates;
+mod workspace;
 
 #[cfg(test)]
 mod test_support;
@@ -19,10 +23,8 @@ mod test_support;
 use hud_core::{
     state::IpcAction,
     watchers::{start_watchers, WslHomesProbeFn},
-    AgentKind, ApprovalDecision, DockSide, HotkeyAction, HudConfig, HudStateManager, IpcResponse,
-    NotifyKind, SessionSource,
+    AgentKind, ApprovalDecision, HotkeyAction, HudConfig, HudStateManager, IpcResponse, NotifyKind,
 };
-use hud_l10n::tr;
 use hud_platform_win::{
     codex_ipc::start_codex_desktop_ipc,
     hotkey::HotkeyManager,
@@ -31,21 +33,16 @@ use hud_platform_win::{
     jump_back::detect_agent_processes,
     locale::system_language_tag,
     notify::show_windows_toast,
-    window::{apply_hud_window_style, enumerate_monitors, is_fullscreen_busy},
+    window::{apply_hud_window_style, is_fullscreen_busy},
     wsl::discover_running_wsl_homes,
 };
 use recovery::{watch_window, RecoveryTracker};
-use serde_json::json;
 use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicBool, AtomicU64},
     Arc, Mutex,
 };
-use tauri::{
-    menu::{Menu, MenuItem},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager,
-};
+use tauri::{AppHandle, Emitter, Manager};
 
 pub struct AppSharedState {
     pub manager: HudStateManager,
@@ -72,14 +69,8 @@ pub fn bindings_from_config(cfg: &HudConfig) -> Vec<(HotkeyAction, String)> {
 }
 
 pub fn position_windows(app: &AppHandle, config: &HudConfig, rail_collapsed: bool) {
-    // Fixed-canvas HUD: the collapse flag never moves a window — the rail
-    // renders its peek pill inside the same frame. Every call simply places
-    // all surfaces at their screens' expanded frames.
+    // The fixed canvas uses each screen's expanded frame in both states.
     hud_screens::position_windows_legacy(app, config, rail_collapsed)
-}
-
-fn resolve_config_path() -> Option<PathBuf> {
-    Some(default_data_dir().join("config.json"))
 }
 
 fn resolve_hook_exe_path() -> Option<String> {
@@ -121,8 +112,10 @@ pub fn run() {
     };
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::UpdateState::default())
         .setup(move |app| {
-            let cfg_path = resolve_config_path();
+            let cfg_path = Some(default_data_dir().join("config.json"));
             let cfg_dir = cfg_path.as_deref().and_then(|p| p.parent()).map(PathBuf::from);
             let hook_exe_path = resolve_hook_exe_path();
             let pipe_name = default_ipc_pipe_name();
@@ -150,51 +143,13 @@ pub fn run() {
                     if let Some(screen) = mgr_handover.screens().into_iter().find(|s| s.is_target) {
                         let _ = mgr_handover.set_screen_drawer_open(&screen.screen_id, true);
                     }
-                    let _ = app_handover.emit("hud://toast", tr!("instance.brought_forward"));
+                    standalone_windows::spawn_open_workspace(app_handover.clone());
+                    let _ = app_handover.emit("hud://toast", hud_l10n::tr!("instance.brought_forward"));
                 }))
             });
 
             // Global Hotkey Manager
-            let app_hk = app.handle().clone();
-            let mgr_hk = manager.clone();
-            let hotkey_manager = Arc::new(HotkeyManager::start(move |action| match action {
-                HotkeyAction::CaptureClipboard => inspector::clipboard::shortcut(app_hk.clone()),
-                HotkeyAction::ToggleDrawer => {
-                    toggle_drawer(&app_hk, &mgr_hk);
-                }
-                HotkeyAction::ApproveTop => match mgr_hk.resolve_top_approval_via_hotkey(true) {
-                    Ok(summary) => {
-                        let _ = app_hk.emit("hud://toast", tr!("hotkey.approved", summary = summary));
-                    }
-                    Err(msg) => {
-                        let _ = mgr_hk.set_rail_collapsed(false);
-                        let cfg = mgr_hk.config();
-                        position_windows(&app_hk, &cfg, false);
-                        if let Some(screen) = mgr_hk.screens().into_iter().find(|s| s.is_target) {
-                            let _ = mgr_hk.set_screen_drawer_open(&screen.screen_id, true);
-                        }
-                        let _ = app_hk.emit("hud://toast", &msg);
-                        if cfg.toast_enabled && !cfg.dnd {
-                            show_windows_toast(&tr!("hotkey.security_block_title"), &msg);
-                        }
-                    }
-                },
-                HotkeyAction::DenyTop => match mgr_hk.resolve_top_approval_via_hotkey(false) {
-                    Ok(summary) => {
-                        let _ = app_hk.emit("hud://toast", tr!("hotkey.denied", summary = summary));
-                    }
-                    Err(msg) => {
-                        let _ = app_hk.emit("hud://toast", &msg);
-                    }
-                },
-                HotkeyAction::ToggleDock => {
-                    let _ = mgr_hk.set_rail_collapsed(false);
-                    let cfg = mgr_hk.update_config(|c| {
-                        c.dock_side = c.dock_side.next();
-                    });
-                    position_windows(&app_hk, &cfg, false);
-                }
-            }));
+            let hotkey_manager = hotkey_actions::start(app.handle(), &manager);
 
             let init_hk_statuses =
                 hotkey_manager.apply_bindings(init_cfg.hotkeys_enabled, bindings_from_config(&init_cfg));
@@ -248,103 +203,7 @@ pub fn run() {
             app.manage(hud_input::HudInput::default());
 
             // System Tray
-            let toggle_item = MenuItem::with_id(app, "toggle", tr!("tray.toggle_drawer"), true, None::<&str>)?;
-            let settings_item = MenuItem::with_id(app, "open_settings", standalone_windows::tr_or("tray.open_settings", "drawer.tab_rules"), true, None::<&str>)?;
-            let stats_item = MenuItem::with_id(app, "open_statistics", standalone_windows::tr_or("tray.open_statistics", "ledger.analytics"), true, None::<&str>)?;
-            let dock_left = MenuItem::with_id(app, "dock_left", tr!("tray.dock_left"), true, None::<&str>)?;
-            let dock_right = MenuItem::with_id(app, "dock_right", tr!("tray.dock_right"), true, None::<&str>)?;
-            let next_mon = MenuItem::with_id(app, "next_monitor", tr!("tray.next_monitor"), true, None::<&str>)?;
-            let sim_item = MenuItem::with_id(app, "sim_agy", tr!("tray.sim_agy"), true, None::<&str>)?;
-            let repo_item = MenuItem::with_id(app, "reposition", tr!("tray.reposition"), true, None::<&str>)?;
-            let dnd_item = MenuItem::with_id(app, "dnd", tr!("tray.dnd"), true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", tr!("tray.quit"), true, None::<&str>)?;
-            let tray_menu = Menu::with_items(app, &[&toggle_item, &settings_item, &stats_item, &dock_left, &dock_right, &next_mon, &sim_item, &repo_item, &dnd_item, &quit_item])?;
-
-            let mgr_tray_menu = manager.clone();
-            let mgr_tray_click = manager.clone();
-            TrayIconBuilder::with_id("main-tray")
-                .icon(app.default_window_icon().unwrap().clone())
-                .tooltip("Agent HUD · 48 Agents & 30d Ledger")
-                .menu(&tray_menu)
-                .show_menu_on_left_click(false)
-                .on_menu_event(move |app, event| match event.id.as_ref() {
-                    "toggle" => toggle_drawer(app, &mgr_tray_menu),
-                    "open_settings" => standalone_windows::spawn_open_settings(app.clone(), None),
-                    "open_statistics" => standalone_windows::spawn_open_statistics(app.clone(), None),
-                    "dock_left" => {
-                        let _ = mgr_tray_menu.set_rail_collapsed(false);
-                        let cfg = mgr_tray_menu.update_config(|c| c.dock_side = DockSide::Left);
-                        position_windows(app, &cfg, false);
-                    }
-                    "dock_right" => {
-                        let _ = mgr_tray_menu.set_rail_collapsed(false);
-                        let cfg = mgr_tray_menu.update_config(|c| c.dock_side = DockSide::Right);
-                        position_windows(app, &cfg, false);
-                    }
-                    "next_monitor" => {
-                        let _ = mgr_tray_menu.set_rail_collapsed(false);
-                        let monitors = enumerate_monitors();
-                        let count = monitors.len().max(1);
-                        let next = (monitors.iter().position(|m| {
-                            Some(&m.screen_id) == mgr_tray_menu.config().screen_id.as_ref()
-                        }).unwrap_or(0) + 1)
-                            % count;
-                        let screen_id = monitors.get(next).map(|m| m.screen_id.clone());
-                        let cfg = mgr_tray_menu.update_config(|c| {
-                            c.monitor_index = next;
-                            c.screen_id = screen_id;
-                        });
-                        position_windows(app, &cfg, false);
-                    }
-                    "reposition" => {
-                        let _ = mgr_tray_menu.set_rail_collapsed(false);
-                        let cfg = mgr_tray_menu.update_config(|c| c.rail_y_ratio = 0.42);
-                        position_windows(app, &cfg, false);
-                    }
-                    "sim_agy" => {
-                        std::mem::drop(mgr_tray_menu.submit_approval(
-                            AgentKind::Antigravity,
-                            "sim-antigravity-tray".to_string(),
-                            Some(r"E:\agentgongztai\Agent HUD".to_string()),
-                            None,
-                            Some(tr!("session.tray_test")),
-                            "run_command".to_string(),
-                            "cargo test --workspace".to_string(),
-                            json!({"CommandLine": "cargo test --workspace"}),
-                            Some(45),
-                            SessionSource::Simulated,
-                        ));
-                        if !mgr_tray_menu.config().dnd {
-                            let _ = mgr_tray_menu.set_rail_collapsed(false);
-                            let cfg = mgr_tray_menu.config();
-                            position_windows(app, &cfg, false);
-                            if let Some(screen) =
-                                mgr_tray_menu.screens().into_iter().find(|s| s.is_target)
-                            {
-                                let _ =
-                                    mgr_tray_menu.set_screen_drawer_open(&screen.screen_id, true);
-                            }
-                        }
-                    }
-                    "dnd" => {
-                        let _ = mgr_tray_menu.update_config(|c| c.dnd = !c.dnd);
-                    }
-                    "quit" => {
-                        app.exit(0);
-                    }
-                    _ => {}
-                })
-                .on_tray_icon_event(move |tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = event
-                    {
-                        toggle_drawer(tray.app_handle(), &mgr_tray_click);
-                    }
-                })
-                .build(app)?;
+            tray::install(app.handle(), &manager)?;
 
             // Snapshot broadcast -> Tauri events, tray tooltip, and attention cards.
             let app_handle = app.handle().clone();
@@ -410,7 +269,9 @@ pub fn run() {
             local_services::start_wsl_bridge(&app.state(), &init_cfg, cfg_dir.as_deref());
             account_actions::initialize(app.handle(), &manager, cfg_dir.as_deref());
             agent_tools::start(app.handle(), manager.clone(), cfg_dir.unwrap_or_else(default_data_dir));
+            standalone_windows::spawn_open_workspace(app.handle().clone());
             inspector::clipboard::start(app.handle().clone(), manager.clone());
+            updates::start(app.handle());
 
             // Background log/process/quota watchers (37 agents + optional WSL2 scan)
             let mgr_watch = manager.clone();
@@ -429,12 +290,17 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            updates::check_update,
+            updates::install_update,
+            updates::set_automatic_updates,
             agent_tools::agent_tools_status,
             agent_tools::set_agent_messaging,
             agent_tools::prepare_claude_messaging,
             agent_tools::prepare_delivery_addon,
             agent_tools::agent_tool_sessions,
             agent_tools::agent_tool_messages,
+            agent_tools::withdraw_agent_message,
+            agent_tools::stop_agent_turn,
             agent_tools::get_messaging_preferences,
             agent_tools::update_messaging_preferences,
             agent_tools::mcp_client_setup,
@@ -454,6 +320,7 @@ pub fn run() {
             account_actions::sign_in::open_account_sign_in,
             commands::get_snapshot,
             commands::refresh_account_quotas,
+            commands::clients::set_antigravity_quota_engine,
             commands::configure_relay,
             commands::resolve_approval,
             commands::interaction::dismiss_reply_preview,
@@ -473,6 +340,9 @@ pub fn run() {
             commands::clients::set_client_preference,
             commands::clients::refresh_client,
             commands::clients::open_client,
+            commands::clients::client_installation,
+            commands::clients::set_client_program_path,
+            commands::clients::refresh_client_installation, commands::clients::install_vscode_bridge,
             commands::update_appearance,
             commands::visuals::update_hud_visual_config,
             commands::set_hud_mode,
@@ -481,6 +351,7 @@ pub fn run() {
             commands::set_living_bots,
             standalone_windows::open_settings_window,
             standalone_windows::open_statistics_window,
+            workspace::open_workspace_window, workspace::workspace_action, workspace::workspace_pick_folder,
             commands::update_hotkeys,
             commands::set_language,
             commands::get_autostart_status,
@@ -491,6 +362,7 @@ pub fn run() {
             commands::screens::set_screen_enabled,
             commands::screens::set_hud_on_all_screens,
             commands::screens::set_screen_agent_filter,
+            commands::visuals::set_screen_notch_bubbles,
             commands::screens::set_screen_dock_side,
             hud_input::hud_report_regions,
             hud_input::drag::hud_drag_start,

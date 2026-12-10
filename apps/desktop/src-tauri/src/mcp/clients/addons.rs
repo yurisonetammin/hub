@@ -1,4 +1,4 @@
-mod install;
+mod install; mod vscode;
 
 use super::Outcome;
 use crate::mcp::{journal::write_private_json, sender::{client_id, plain_id}, CallContext};
@@ -7,8 +7,8 @@ use hud_platform_win::{acl::private_file, jump_back::snapshot_processes};
 use serde_json::{json, Value};
 use std::{fs, io::Read, os::windows::process::CommandExt, path::{Path, PathBuf}, time::{Duration, Instant}};
 
-pub use install::prepare;
-pub const CLIENTS: &[AgentKind] = &[AgentKind::DeepSeek, AgentKind::Pi, AgentKind::OpenCode];
+pub use install::prepare; pub use vscode::install_bridge;
+pub const CLIENTS: &[AgentKind] = &[AgentKind::DeepSeek, AgentKind::Pi, AgentKind::OhMyPi, AgentKind::StepCode, AgentKind::OpenCode, AgentKind::Kilo, AgentKind::MimoCode, AgentKind::Cline, AgentKind::RooCode];
 const CHECK_IN_MS: i64 = 30_000;
 const EXPIRE_MS: i64 = 60 * 60 * 1000;
 
@@ -80,6 +80,52 @@ pub fn send(data: &Path, client: AgentKind, session: &str, id: &str, text: &str,
     }
 }
 
+/// Ends the turn a DeepSeek Harness session runs, through the add-on's own
+/// `cancel` — what Harness's stop button does — and waits for it. It may
+/// name the turn it is for; the add-on then stops only that one and refuses
+/// when another turn runs, so a stop never ends a turn the person did not
+/// see. `interrupted` names the turn it stopped.
+pub fn stop(data: &Path, client: AgentKind, session: &str, id: &str, turn: Option<&str>) -> Outcome {
+    if client != AgentKind::DeepSeek {
+        return Outcome::failed("Only DeepSeek Harness takes a stop through its delivery add-on.");
+    }
+    if presence(data, client, session).is_none() { return Outcome::failed("The session has not checked in with its Agent HUD delivery add-on."); }
+    let Some(directory) = boxes(data, client, session) else { return Outcome::failed("The client session id is invalid."); };
+    let file_name = format!("{id}.json");
+    let now = now();
+    let payload = json!({"id":id,"text":"","at":now,"expiresAt":now + 7_000,"mode":"stop","turn":turn});
+    if let Err(error) = write_private_json(&directory, &file_name, &payload) { return Outcome::failed(error); }
+    stop_outcome(&wait(&directory.join(&file_name), Duration::from_secs(9)).unwrap_or_default())
+}
+
+/// What the add-on answered a stop with: the turn it stopped, its refusal,
+/// a stop it took without confirming, or one it never took.
+fn stop_outcome(value: &Value) -> Outcome {
+    if value["stoppedAt"].is_number() {
+        return Outcome {
+            turn: value["stopped"].as_str().map(str::to_owned),
+            reason: Some("The turn was interrupted.".into()),
+            ..Outcome::success("interrupted")
+        };
+    }
+    if let Some(reason) = value["refused"].as_str() {
+        return Outcome::failed(format!("DeepSeek Harness refused the stop: {reason}"));
+    }
+    if value["expiredAt"].is_number() {
+        return Outcome::failed("DeepSeek Harness did not take the stop before it expired.");
+    }
+    if value["takenAt"].is_number() {
+        Outcome::uncertain("DeepSeek Harness took the stop without confirming that the turn ended.")
+    } else {
+        Outcome::failed("DeepSeek Harness's add-on did not take the stop.")
+    }
+}
+
+/// The turn a session's add-on last reported running, for a stop to name.
+pub fn turn_of(data: &Path, client: AgentKind, session: &str) -> Option<String> {
+    presence(data, client, session)?["turn"].as_str().filter(|turn| !turn.is_empty()).map(str::to_owned)
+}
+
 pub fn queue_result(data: &Path, client: AgentKind, session: &str, id: &str) -> Option<Outcome> {
     let folder = boxes(data, client, session)?;
     let path = folder.join(format!("{id}.json"));
@@ -100,7 +146,7 @@ fn wait(file: &Path, timeout: Duration) -> Option<Value> {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         if let Some(value) = read(file).filter(|row| {
-            ["startedAt", "steeredInto", "refused", "expiredAt"].iter().any(|key| !row[*key].is_null())
+            ["startedAt", "steeredInto", "refused", "expiredAt", "stoppedAt"].iter().any(|key| !row[*key].is_null())
         }) {
             return Some(value);
         }
@@ -138,6 +184,27 @@ fn catalog_has(status: &Value, model: &str) -> bool {
     })
 }
 
+/// Whether the catalog offers `effort` for `model`, or for the default model
+/// where none is named. A model that reports no levels takes the client's
+/// own default, so any level is left to Harness.
+fn effort_offered(status: &Value, model: Option<&str>, effort: &str) -> bool {
+    let chosen = match model {
+        Some(model) => Some(model.to_owned()),
+        None => status["models"]["default"]["provider"].as_str().zip(status["models"]["default"]["model"].as_str())
+            .map(|(provider, model)| format!("{provider}/{model}")),
+    };
+    let Some(chosen) = chosen else { return true };
+    let mut levels = None;
+    for group in status["models"]["groups"].as_array().into_iter().flatten() {
+        for row in group["models"].as_array().into_iter().flatten() {
+            if chosen.split_once('/').is_some_and(|(provider, id)| group["id"] == provider && row["id"] == id) {
+                levels = row["supportedReasoningEfforts"].as_array();
+            }
+        }
+    }
+    levels.is_none_or(|levels| levels.iter().any(|level| level.as_str() == Some(effort)))
+}
+
 fn deepseek_present() -> bool {
     std::env::var_os("DSH_HOME").is_some_and(|path| !path.is_empty())
         || super::user_home().is_some_and(|home| home.join(".dsh").is_dir())
@@ -146,8 +213,14 @@ fn deepseek_present() -> bool {
 pub fn start(data: &Path, id: &str, cwd: &Path, text: &str, model: Option<&str>, effort: Option<&str>) -> Outcome {
     if host(data).is_none() { launch_desktop(data); }
     let Some((host, status)) = host(data) else { return Outcome::failed("No running DeepSeek Harness add-on is available."); };
+    // The model and the thinking level are checked against the live catalog
+    // before anything is asked of Harness, so a choice it does not offer
+    // leaves no empty session behind.
     if model.is_some_and(|model| !catalog_has(&status, model)) {
         return Outcome::failed("DeepSeek Harness does not offer the requested model.");
+    }
+    if effort.is_some_and(|effort| !effort_offered(&status, model, effort)) {
+        return Outcome::failed("DeepSeek Harness does not offer the requested reasoning effort for this model.");
     }
     let destination = directory(data, AgentKind::DeepSeek).join("starts").join(host);
     let model = model.and_then(|value| value.split_once('/')).map(|(provider, model)| json!({"provider":provider,"model":model}));
@@ -192,40 +265,6 @@ pub fn models(data: &Path) -> Result<Value, String> {
 
 pub fn desktop_host(data: &Path) -> bool {
     host(data).is_some_and(|(_, status)| status["desktop"] == true)
-}
-
-pub fn workspace_folders() -> Vec<PathBuf> {
-    let mut roots = Vec::new();
-    if let Some(home) = std::env::var_os("DSH_HOME").filter(|home| !home.is_empty()) { roots.push(PathBuf::from(home)); }
-    if let Some(home) = super::user_home() { roots.push(home.join(".dsh")); }
-    for root in roots {
-        let Some(value) = read(&root.join("storages").join("workspace.json")) else { continue };
-        let mut folders = Vec::new();
-        collect_folders(&value, &mut folders);
-        if !folders.is_empty() { return folders; }
-    }
-    Vec::new()
-}
-
-fn collect_folders(value: &Value, folders: &mut Vec<PathBuf>) {
-    if folders.len() >= 10 { return; }
-    if let Some(text) = value.as_str() {
-        let path = PathBuf::from(text);
-        if path.is_dir() && !folders.contains(&path) { folders.push(path); }
-        return;
-    }
-    if let Some(object) = value.as_object() {
-        for key in ["path", "folder", "cwd", "workspace"] {
-            if let Some(text) = object.get(key).and_then(Value::as_str) {
-                let path = PathBuf::from(text);
-                if path.is_dir() && !folders.contains(&path) { folders.push(path); }
-            }
-        }
-        for child in object.values() { collect_folders(child, folders); }
-    }
-    if let Some(list) = value.as_array() {
-        for child in list { collect_folders(child, folders); }
-    }
 }
 
 fn launch_desktop(data: &Path) {
@@ -304,5 +343,62 @@ mod tests {
         let receipt = wait(&file, Duration::from_secs(3)).unwrap();
         assert_eq!(receipt["steeredInto"], "turn-123");
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    fn catalog() -> Value {
+        json!({"models":{
+            "default":{"provider":"deepseek","model":"chat"},
+            "groups":[{"id":"deepseek","models":[
+                {"id":"chat","supportedReasoningEfforts":["low","high"],"defaultReasoningEffort":"low"},
+                {"id":"reasoner","supportedReasoningEfforts":null},
+            ]}],
+        }})
+    }
+
+    /// A thinking level is checked against the catalog of the model the
+    /// session would run, and a model that reports no levels is left to
+    /// Harness's own default.
+    #[test]
+    fn a_reasoning_effort_is_offered_only_where_the_catalog_lists_it() {
+        let status = catalog();
+        assert!(effort_offered(&status, Some("deepseek/chat"), "high"));
+        assert!(!effort_offered(&status, Some("deepseek/chat"), "maximum"));
+        assert!(effort_offered(&status, None, "low"), "the default model is the one checked");
+        assert!(!effort_offered(&status, None, "maximum"));
+        assert!(effort_offered(&status, Some("deepseek/reasoner"), "anything"));
+        assert!(catalog_has(&status, "deepseek/reasoner"));
+        assert!(!catalog_has(&status, "deepseek/absent"));
+    }
+
+    /// A stop is only asked of DeepSeek Harness, and only of a session that
+    /// checked in; its add-on's answers are told apart.
+    #[test]
+    fn a_stop_is_refused_without_a_checked_in_deepseek_session() {
+        let temp = crate::test_support::TempDir::new().unwrap();
+        let data = temp.path().join("mcp");
+        assert_eq!(stop(&data, AgentKind::Pi, "pi:fixt", "m-stop", None).state, "failed");
+        assert_eq!(stop(&data, AgentKind::DeepSeek, "deepseek:fixt", "m-stop", Some("3")).state, "failed");
+        assert_eq!(turn_of(&data, AgentKind::DeepSeek, "deepseek:fixt"), None);
+        // A checked-in session reports the turn a stop would name.
+        let sessions = directory(&data, AgentKind::DeepSeek).join("sessions");
+        write_private_json(&sessions, "fixt.json", &json!({
+            "at": now(), "version": 1, "status": "running", "turn": "3",
+        })).unwrap();
+        assert_eq!(turn_of(&data, AgentKind::DeepSeek, "deepseek:fixt").as_deref(), Some("3"));
+    }
+
+    /// The add-on's answers to a stop: the turn it ended, its refusal of a
+    /// turn that is no longer the one running, one it took without
+    /// confirming, and one it never took.
+    #[test]
+    fn the_add_ons_answers_to_a_stop_are_told_apart() {
+        let stopped = stop_outcome(&json!({"stoppedAt": 1, "stopped": "3"}));
+        assert_eq!((stopped.state, stopped.turn.as_deref()), ("interrupted", Some("3")));
+        let waiting = stop_outcome(&json!({"stoppedAt": 1}));
+        assert_eq!((waiting.state, waiting.turn.as_deref()), ("interrupted", None));
+        assert_eq!(stop_outcome(&json!({"refused": "Turn 2 has ended; turn 3 is in progress now and was not stopped."})).state, "failed");
+        assert_eq!(stop_outcome(&json!({"expiredAt": 1})).state, "failed");
+        assert_eq!(stop_outcome(&json!({"takenAt": 1})).state, "uncertain");
+        assert_eq!(stop_outcome(&json!({})).state, "failed");
     }
 }

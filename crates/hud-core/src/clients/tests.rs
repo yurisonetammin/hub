@@ -48,13 +48,17 @@ fn codex_surfaces_do_not_share_a_switch() {
 #[test]
 fn surface_identity_and_unknown_source_stay_on_the_primary_client() {
     assert_eq!(client_id(AgentKind::Codex, Some("Desktop")), "codex-desktop");
-    assert_eq!(client_id(AgentKind::Codex, Some("IDE")), "codex-ide");
+    assert_eq!(client_id(AgentKind::Codex, Some("IDE")), "codex");
+    assert!(by_id("codex-ide").is_none());
     assert_eq!(client_id(AgentKind::Codex, None), "codex");
     assert_eq!(client_id(AgentKind::ClaudeCode, Some("cowork")), "claude-desktop");
     assert_eq!(client_id(AgentKind::Antigravity, Some("CLI · exec")), "antigravity-cli");
     assert_eq!(client_id(AgentKind::Kimi, Some("Desktop")), "kimi-desktop");
     assert_eq!(client_id(AgentKind::QoderWork, None), "qoder_work");
-    assert!(by_id("qoder_work").is_some_and(|client| client.flags & super::catalog::F_LEGACY != 0));
+    assert!(by_id("qoder_work").is_some_and(|client| {
+        client.flags & super::catalog::F_LEGACY != 0
+            && client.label == by_id("qwen_work").unwrap().label
+    }));
 }
 
 #[test]
@@ -145,6 +149,7 @@ fn codex_pages_reference_the_same_account() {
         logs: &HashMap::new(),
         now_ms: 10,
         manus_ready: false,
+        cached: false,
     };
     let built = build_cards(&input);
     let cli = built.iter().find(|card| card.id == "codex").unwrap();

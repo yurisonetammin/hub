@@ -56,6 +56,7 @@ pub(super) fn format_stdout_for_agent(
             _ => None,
         },
         AgentKind::CodeBuddy
+        | AgentKind::CodeBuddyCn
         | AgentKind::Qoder
         | AgentKind::QoderCn
         | AgentKind::QoderWork

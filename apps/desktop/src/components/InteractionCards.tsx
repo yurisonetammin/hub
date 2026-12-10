@@ -7,6 +7,7 @@ import type {
 } from "../types";
 import { AgentIcon, getAgentMeta } from "./AgentBadge";
 import { ApprovalCard } from "./ApprovalCard";
+import { uniqueBy } from "./statistics/approvalInput";
 
 const primary = "rounded-lg bg-sky-400 px-2.5 py-1.5 font-semibold text-slate-950 hover:bg-sky-300 disabled:opacity-40";
 const secondary = "rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-200 hover:border-slate-500 disabled:opacity-40";
@@ -20,20 +21,22 @@ export function InteractionCards({
   onError: (error: string) => void;
 }) {
   const { t } = useI18n();
+  // A client may resend the same event; each request and receipt shows once.
+  const approvals = uniqueBy(snapshot.approvals, (approval) => approval.id);
   const replies = snapshot.sessions.flatMap((session) =>
     session.reply_preview && !session.reply_preview.dismissed
       ? [{ session, reply: session.reply_preview }] : [],
   ).sort((a, b) => b.reply.completed_at_ms - a.reply.completed_at_ms);
-  const receipts = (snapshot.native_receipts ?? []).slice(0, 4);
+  const receipts = uniqueBy(snapshot.native_receipts ?? [], (receipt) => receipt.id).slice(0, 4);
 
   return (
     <>
-      {snapshot.approvals.length > 0 && (
+      {approvals.length > 0 && (
         <section className="space-y-2" aria-label={t("interaction.requests")}>
           <h2 className="text-[11px] font-semibold uppercase tracking-wider text-amber-300">
-            {t("live.pending_title", { count: snapshot.approvals.length })}
+            {t("live.pending_title", { count: approvals.length })}
           </h2>
-          {snapshot.approvals.map((approval) => <RequestCard key={approval.id} approval={approval} />)}
+          {approvals.map((approval) => <RequestCard key={approval.id} approval={approval} />)}
         </section>
       )}
       {replies.length > 0 && (
@@ -111,10 +114,12 @@ function RequestFrame({
 }: { approval: ApprovalRequest; kind: "question" | "plan"; children: ReactNode }) {
   const { t } = useI18n();
   const [now, setNow] = useState(Date.now);
+  const hasDeadline = approval.expires_at_ms > 0;
   useEffect(() => {
+    if (!hasDeadline) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1_000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [hasDeadline]);
   const meta = getAgentMeta(approval.agent);
   const Icon = kind === "question" ? MessageCircle : ScrollText;
   const seconds = Math.max(0, Math.ceil((approval.expires_at_ms - now) / 1_000));
@@ -129,7 +134,7 @@ function RequestFrame({
           <Icon className="h-3.5 w-3.5" />{t(`interaction.${kind}`)}
         </h3>
         <span className="ml-auto tabular-nums text-slate-400">
-          {t("approval.fallback_countdown", { secs: seconds })}
+          {hasDeadline ? t("approval.fallback_countdown", { secs: seconds }) : t("approval.waiting_for_client")}
         </span>
       </header>
       {approval.cwd && <p className="truncate text-slate-400" title={approval.cwd}>{approval.cwd}</p>}

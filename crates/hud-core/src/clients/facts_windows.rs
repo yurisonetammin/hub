@@ -41,6 +41,7 @@ struct Cache {
 }
 
 static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
+static PROBING: Mutex<bool> = Mutex::new(false);
 
 pub fn collect() -> HostFacts {
     if let Ok(guard) = CACHE.lock() {
@@ -55,6 +56,47 @@ pub fn collect() -> HostFacts {
         *guard = Some(Cache { at: Instant::now(), facts: facts.clone() });
     }
     facts
+}
+
+/// The last facts this process kept, with a worker asked to look again when
+/// they are older than the time-to-live. A card build never waits for the
+/// registry, the Start Menu or the process list: the first build after a
+/// start answers `unknown` and the worker fills the cache behind it.
+pub fn cached() -> HostFacts {
+    if let Ok(guard) = CACHE.lock() {
+        if let Some(cache) = guard.as_ref() {
+            if cache.at.elapsed() < Duration::from_secs(20) {
+                return cache.facts.clone();
+            }
+        }
+    }
+    schedule();
+    CACHE.lock().ok().and_then(|guard| guard.as_ref().map(|cache| cache.facts.clone())).unwrap_or_default()
+}
+
+fn schedule() {
+    let Ok(mut probing) = PROBING.lock() else { return };
+    if *probing {
+        return;
+    }
+    *probing = true;
+    let _ = std::thread::Builder::new().name("hud-host-facts".into()).spawn(|| {
+        super::installation::probe_begin();
+        let facts = scan();
+        if let Ok(mut guard) = CACHE.lock() {
+            *guard = Some(Cache { at: Instant::now(), facts });
+        }
+        if let Ok(mut probing) = PROBING.lock() {
+            *probing = false;
+        }
+        super::installation::probe_end();
+    });
+}
+
+pub fn forget() {
+    if let Ok(mut guard) = CACHE.lock() {
+        *guard = None;
+    }
 }
 
 fn scan() -> HostFacts {

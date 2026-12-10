@@ -3,7 +3,7 @@ import type { HudPanelName, HudPanelNode, HudPanelSlot } from "../hudPanelLayout
 import { useI18n } from "../i18n";
 import { formatQuantity, quotaUsedPct } from "../quota";
 import type { AccountQuotaView, QuotaWindow, SessionView, UsageSummary } from "../types";
-import { getAgentMeta } from "./AgentBadge";
+import { accountProviderLabel, getAgentMeta } from "./AgentBadge";
 import { useHudLayout, useHudRedaction } from "./HudDesign";
 
 type Slots = Partial<Record<HudPanelSlot, ReactNode>>;
@@ -153,7 +153,7 @@ function NodeContent({ node, slots, data, item }: NodeProps) {
       const account = item?.kind === "balance" ? item.account : data.accounts.find((account) =>
         (!node.agent || account.agent === node.agent) && account.balance != null);
       if (!account || account.balance == null) return <span>—</span>;
-      return <span className="tabular-nums">{account.provider} · {formatQuantity(account.balance)} {account.balance_currency}</span>;
+      return <span className="tabular-nums">{accountProviderLabel(account.agent, account.provider)} · {formatQuantity(account.balance)} {account.balance_currency}</span>;
     }
     case "chart":
       return <DailyChart usage={data.usage} cost={node.measure === "daily_cost"} />;
@@ -206,13 +206,13 @@ function BoundField({ item, field }: { item: CollectionItem; field: HudPanelNode
     model: item.session.model,
   } : item.kind === "window" ? {
     agent: getAgentMeta(item.account.agent).label,
-    provider: item.account.provider,
+    provider: accountProviderLabel(item.account.agent, item.account.provider),
     window: item.window.label,
     used: `${Math.round(item.used)}%`,
     remaining: `${Math.round(100 - item.used)}%`,
   } : {
     agent: getAgentMeta(item.account.agent).label,
-    provider: item.account.provider,
+    provider: accountProviderLabel(item.account.agent, item.account.provider),
     balance: formatQuantity(item.balance),
     currency: item.account.balance_currency,
   };
@@ -227,7 +227,7 @@ function HudQuota({ node, windows }: { node: HudPanelNode; windows: WindowItem[]
   const value = node.remaining ? 100 - match.used : match.used;
   const amount = `${Math.round(value)}%`;
   const quotaLabel = t(node.remaining ? "quota.left_pct" : "quota.used_pct", { pct: Math.round(value) });
-  const details = `${match.account.provider} · ${match.window.label} · ${quotaLabel}`;
+  const details = `${accountProviderLabel(match.account.agent, match.account.provider)} · ${match.window.label} · ${quotaLabel}`;
   if (node.variant === "number") {
     return <span className="tabular-nums" title={details}>{amount}</span>;
   }

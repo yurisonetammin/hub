@@ -42,6 +42,16 @@ pub(super) fn latest_prompt(session: &SessionView) -> Option<String> {
     found.filter(|prompt| !prompt.trim().is_empty())
 }
 
+pub(super) fn saw_prompt(session: &SessionView, digest: &str, after: i64) -> bool {
+    if digest.is_empty() { return false; }
+    transcript(session).and_then(|path| tail(&path, 512 * 1024)).is_some_and(|text| {
+        text.lines().rev().filter_map(|line| serde_json::from_str::<Value>(line).ok()).any(|value| {
+            stamp(&value["timestamp"]).is_some_and(|at| at >= after)
+                && user_text(session.agent, &value).is_some_and(|prompt| super::journal::fingerprint(prompt.trim().as_bytes()) == digest)
+        })
+    })
+}
+
 fn user_text(agent: AgentKind, value: &Value) -> Option<String> {
     match agent {
         AgentKind::Codex => codex_prompt(value),

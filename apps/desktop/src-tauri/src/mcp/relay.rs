@@ -93,7 +93,7 @@ async fn dispatch(request: Value, mut context: CallContext) -> Option<Value> {
             context.apply_metadata(&params["_meta"]);
             let request_id = format!("m-{}", Uuid::new_v4().simple());
             let call = matches!(name, "send_message" | "start_session").then(|| format!("c-{}", Uuid::new_v4().simple()));
-            match call_host(&HostRequest::Call { name: name.into(), arguments, context, request_id, call }).await {
+            match call_host(&HostRequest::Call { name: name.into(), arguments, context: Box::new(context), request_id, call }).await {
                 Ok(result) if result["content"].is_array() => result,
                 Ok(result) => json!({"content":[{"type":"text","text": result.to_string()}],"structuredContent":result}),
                 Err(error) => json!({"isError":true,"content":[{"type":"text","text":error}]}),

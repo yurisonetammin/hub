@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useI18n } from "../../i18n";
 import { quotaUsedPct } from "../../quota";
 import type { AgentKind, HudSnapshot } from "../../types";
-import { AgentIcon, getAgentMeta } from "../AgentBadge";
+import { AgentIcon, accountProviderLabel } from "../AgentBadge";
 import {
   displayQuotaPct,
   levelFillColor,
@@ -66,7 +66,7 @@ export function QuotaHistorySection({
         out.push({
           key: `${acc.id}:${w.label}`,
           agent: acc.agent,
-          provider: acc.provider || getAgentMeta(acc.agent).label,
+          provider: accountProviderLabel(acc.agent, acc.provider),
           windowLabel: w.label,
           currentUsed,
           samples,

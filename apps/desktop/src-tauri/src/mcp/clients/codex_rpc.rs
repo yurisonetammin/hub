@@ -8,6 +8,9 @@ use std::{
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 const OUTPUT_LIMIT: u64 = 8 * 1024 * 1024;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+// Codex validates the transport even when a server is disabled. A complete
+// entry also works in a fresh Codex home or over an existing HTTP entry.
+const DISABLED_HUD_MCP: &str = r#"mcp_servers.agent-hud={command="cmd.exe",enabled=false}"#;
 
 pub(super) enum RpcError {
     Rejected(String),
@@ -31,7 +34,7 @@ pub(super) struct Rpc {
 impl Rpc {
     pub fn open(executable: &Path, home: Option<&Path>) -> Result<Self, RpcError> {
         let mut command = Command::new(executable);
-        command.args(["app-server", "--listen", "stdio://"]).creation_flags(CREATE_NO_WINDOW)
+        command.args(["-c", DISABLED_HUD_MCP, "app-server", "--listen", "stdio://"]).creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         if let Some(home) = home { command.env("CODEX_HOME", home); }
         let mut child = command.spawn().map_err(|error| RpcError::Unavailable(format!("Could not open Codex app-server: {error}")))?;

@@ -194,12 +194,7 @@ export function botSpecs(light: boolean): Record<string, BotSpec> {
 }
 
 const SPEC_ALIASES: Readonly<Record<string, string>> = {
-  codebuddy_cn: "codebuddy",
-  qoder_cn: "qoder",
-  qoder_work: "qoder",
-  trae_cn: "trae",
-  minimax_code: "minimax",
-  roo_code: "cline",
+  qoder_work: "qwen_work",
 };
 
 export function botSpecForAgent(

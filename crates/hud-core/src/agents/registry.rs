@@ -93,7 +93,7 @@ pub static DESCRIPTORS: [AgentDescriptor; 48] = [
     desc!(GeminiCli, "gemini_cli", &["gemini", "gemini-cli", "geminicli"], "Gemini CLI", "google", &["gemini.exe"], &["gemini"], true, &[".gemini"], true, "gemini-2.5-flash"),
     desc!(OpenCode, "opencode", &["open-code", "open_code"], "OpenCode", "opencode", &["opencode.exe"], &["opencode"], true, &[".local/share/opencode", ".config/opencode"], true, "deepseek-v3"),
     desc!(CodeBuddy, "codebuddy", &["code-buddy"], "CodeBuddy", "tencent", &["codebuddy.exe"], &["codebuddy"], false, &[".codebuddy"], true, "hunyuan-coder"),
-    desc!(CodeBuddyCn, "codebuddy_cn", &["codebuddy-cn", "codebuddycn"], "CodeBuddy CN", "tencent", &["codebuddycn.exe", "codebuddy-cn.exe"], &["codebuddy cn"], false, &[".codebuddy-cn"], false, "hunyuan-coder"),
+    desc!(CodeBuddyCn, "codebuddy_cn", &["codebuddy-cn", "codebuddycn"], "CodeBuddy CN", "tencent", &["codebuddycn.exe", "codebuddy-cn.exe"], &["codebuddy cn"], false, &[".codebuddy-cn"], true, "hunyuan-coder"),
     desc!(DeepSeek, "deepseek", &["deep-seek"], "DeepSeek", "deepseek", &["deepseek.exe"], &["deepseek"], true, &[".deepseek"], false, "deepseek-reasoner"),
     desc!(GrokCli, "grok_cli", &["grok-cli", "grokcli", "grok"], "Grok CLI", "xai", &["grok.exe"], &["grok"], true, &[".grok"], false, "grok-3"),
     desc!(GrokBot, "grok_bot", &["grok-bot", "grokbot"], "Grok Bot", "xai", &["grok-bot.exe"], &["grok bot"], false, &[".grok"], false, "grok-3"),

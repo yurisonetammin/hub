@@ -80,3 +80,4 @@ function setup(ctx) {
 
 const usesPluginHost = await import("@opencode/plugin").then(() => true, () => false);
 export default usesPluginHost ? { id: "agent-hud-delivery", setup, server } : server;
+export const AgentHUDDelivery = server;

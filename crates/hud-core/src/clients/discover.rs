@@ -29,12 +29,24 @@ pub fn current_facts() -> HostFacts {
     facts_impl::collect()
 }
 
+/// The last facts this process kept, asking a worker to look again instead
+/// of waiting: the settings page shows its cards at once and the probes
+/// finish behind them.
+pub fn cached_facts() -> HostFacts {
+    facts_impl::cached()
+}
+
+/// Drops the cached host facts, so an explicit re-probe looks again.
+pub fn forget_facts() {
+    facts_impl::forget();
+}
+
 pub fn presence_for(client: &ClientDef, facts: &HostFacts, sessions: &[SessionView]) -> Presence {
     let mut evidence = Vec::new();
-    if dir_hit(&client.find.dirs, &facts.config_dirs) {
+    if dir_hit(client.find.dirs, &facts.config_dirs) {
         evidence.push("config");
     }
-    if dir_hit(&client.find.sessions, &facts.session_dirs) || dir_hit(&client.find.dirs, &facts.session_dirs)
+    if dir_hit(client.find.sessions, &facts.session_dirs) || dir_hit(client.find.dirs, &facts.session_dirs)
     {
         evidence.push("sessions");
     }
@@ -109,7 +121,38 @@ fn app_hit(client: &ClientDef, facts: &HostFacts) -> bool {
     facts.apps.iter().any(|app| best_app_owner(app).is_some_and(|id| id == client.id))
 }
 
+/// Which client an installed-app name belongs to. The catalog is fixed for
+/// the life of the process, so the answer for a name never changes — and a
+/// card build asks the same question for every name against every client,
+/// twice per card. Keeping the answers turns that scan into lookups; a host
+/// with a few thousand installed programs otherwise spends most of a warm
+/// build re-matching names it already matched.
+static APP_OWNERS: std::sync::Mutex<Option<std::collections::HashMap<String, Option<&'static str>>>> = std::sync::Mutex::new(None);
+/// The names a host can report are bounded by what is installed, but a cap
+/// keeps a hostile or runaway list from growing the map without end.
+const APP_OWNER_MAX: usize = 16_384;
+
 fn best_app_owner(app: &str) -> Option<&'static str> {
+    let Ok(mut owners) = APP_OWNERS.lock() else { return match_app_owner(app) };
+    let owners = owners.get_or_insert_with(Default::default);
+    // The names the scan reports are already trimmed and lower-cased, so the
+    // raw text hits without building a key; the normalised key is what gets
+    // stored, so two spellings of one name still share one answer.
+    if let Some(found) = owners.get(app) {
+        return *found;
+    }
+    let key = app.trim().to_ascii_lowercase();
+    if let Some(found) = owners.get(&key) {
+        return *found;
+    }
+    let found = match_app_owner(&key);
+    if owners.len() < APP_OWNER_MAX {
+        owners.insert(key, found);
+    }
+    found
+}
+
+fn match_app_owner(app: &str) -> Option<&'static str> {
     let mut best: Option<(&str, usize)> = None;
     for client in catalog() {
         for needle in client.find.apps {

@@ -9,6 +9,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
+mod code_quota;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Region {
     Global,
@@ -125,6 +127,7 @@ pub fn parse_minimax_remains(
             ("current_interval", "end_time", "remains_time", "5h", 18_000.0),
             ("current_weekly", "weekly_end_time", "weekly_remains_time", "Weekly", 604_800.0),
         ] {
+            if num(&item[format!("{prefix}_status")]) == Some(3.0) { continue; }
             let total = num(&item[format!("{prefix}_total_count")]);
             let left = num(&item[format!("{prefix}_usage_count")]);
             let rem_pct = num(&item[format!("{prefix}_remaining_percent")]).or_else(|| {
@@ -320,10 +323,8 @@ pub fn poll_accounts(ctx: &ScanContext) -> Vec<AccountQuotaView> {
                 Some("MiniMax Code access token expired; open MiniMax Code to renew.".into()),
                 ctx.now_ms,
             ));
-        } else if let Some(body) = fetch_remains(&token, Some(reg)) {
-            if let Some(view) = parse_minimax_remains(&body, AgentKind::MiniMaxCode, &id, ctx.now_ms) {
-                results.push(view);
-            }
+        } else {
+            results.push(code_quota::poll(&token, reg, &id, ctx.now_ms));
         }
     }
     results

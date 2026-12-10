@@ -6,7 +6,7 @@ pub fn tool(name: &str, description: &str, input_schema: Value) -> Value {
 }
 
 pub(super) fn is_messaging_tool(name: &str) -> bool {
-    matches!(name, "list_sessions" | "list_models" | "send_message" | "start_session" | "list_sent_messages")
+    matches!(name, "list_sessions" | "list_models" | "send_message" | "start_session" | "list_sent_messages" | "get_replies")
 }
 
 const ALWAYS_ASKS: &str = "Unless the user chose to send as themselves, the recipient sees a first line naming you, a message id and, when your project folder is in a git repository, the commit it is at and whether files had uncommitted changes, and a last line asking it to reply with send_message and reply_to that id.";
@@ -40,7 +40,8 @@ pub(super) fn messaging_tools(preferences: &Preferences) -> Vec<Value> {
 
 fn listed() -> Vec<Value> {
     vec![
-        tool("list_sessions", "List the sessions Agent HUD sees on this computer (main sessions only): id, client, title, cwd, status, model (the model it last ran, when known), reachable (true, false or null) and reason, steerable and steerReason, and me (your own session). startFolders says where start_session can open a session: folders, withoutFolder (an empty folder starts an isolated task folder) and app (whether that client's desktop app is what receives it). passLimit is how many passes in a row are allowed before the user steps in, or null for no limit. sendsAs is user or labelled.", json!({"type":"object","properties":{},"additionalProperties":false})),
+        tool("get_replies", "Read replies addressed to your current session when it has no native receiving route. Replies remain available for one hour and can be read again after a connection loss. Deduplicate by receipt.id and optionally filter on since (Unix milliseconds).", json!({"type":"object","properties":{"since":{"type":"integer"}},"additionalProperties":false})),
+        tool("list_sessions", "List the sessions Agent HUD sees on this computer (main sessions only): id, client, title, cwd, status, model (the model it last ran, when known), reachable (true, false or null) and reason, steerable and steerReason, and me (your own session). Each row also carries program (the program path Agent HUD uses for that session's client, when found), programSource (custom, path, folder, app, store, extension, process or shortcut) and programInstalled. startFolders says where start_session can open a session: folders, withoutFolder (an empty folder starts an isolated task folder), app (whether that client's desktop app is what receives it), and program, programSource and programVersion (the program Agent HUD runs, where it came from and its version, null when unknown). passLimit is how many passes in a row are allowed before the user steps in, or null for no limit. sendsAs is user or labelled.", json!({"type":"object","properties":{},"additionalProperties":false})),
         tool("list_models", "List the models a client offers. id is what model takes, name is the picker label. aliases true means short names resolve in the client. atStart says whether start_session can name a model (false for Codex while its desktop app is installed). perMessage says whether send_message can name one (DeepSeek Harness). supportedReasoningEfforts and defaultReasoningEffort are included when the client reports them. reasoningEffortAtStart says whether start_session can set one. Leave model and reasoningEffort out unless the user asked.", json!({
             "type":"object","properties":{"client":{"type":"string","enum":["codex","claude","antigravity","deepseek"]}},"additionalProperties":false
         })),
@@ -56,7 +57,7 @@ fn listed() -> Vec<Value> {
         })),
         tool("start_session", "Start a separate native session with one prompt. Use a folder from startFolders, the sender's folder by default, or an empty folder when withoutFolder is true. Where app is true the session lands in the desktop app. Counts as one pass. Returns delivered true with sessionId, or false or null with the reason. Codex Desktop ignores an explicit model and reasoningEffort: leave them out while atStart or reasoningEffortAtStart is false.", json!({
             "type":"object","properties":{
-                "client":{"type":"string","enum":["codex","claude","antigravity","deepseek"]},
+                "client":{"type":"string","enum":["codex","claude","deepseek","kimi-desktop","antigravity-cli","gemini_cli","qwen","muse_code","prime_agent"]},
                 "text":{"type":"string","minLength":1,"maxLength":40000},
                 "folder":{"type":"string"},
                 "model":{"type":"string","description":"Only when the user asked, and only when atStart is true."},
@@ -64,7 +65,7 @@ fn listed() -> Vec<Value> {
                 "request_id":{"type":"string","description":"Stable attempt id. Reuse it after an uncertain result."}
             },"required":["client","text"],"additionalProperties":false
         })),
-        tool("list_sent_messages", "List this session's recent Agent HUD deliveries, newest first: id, to, state, atMs, replyTo, depth and reason. Use it when a send did not return, so the same text is not sent twice.", json!({
+        tool("list_sent_messages", "List this session's recent Agent HUD deliveries, newest first: id, to, state, atMs, replyTo, depth and reason. Queued means the client accepted a prompt for later delivery. Awaiting_pickup means the sender can retrieve the reply with get_replies. Use after a send that did not return and keep the request_id when resolving uncertainty.", json!({
             "type":"object","properties":{
                 "limit":{"type":"integer","minimum":1,"maximum":50,"default":20},
                 "since":{"type":"integer","description":"Optional Unix timestamp in milliseconds."}

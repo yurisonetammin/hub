@@ -115,6 +115,14 @@ export function DisplayPane({
           checked={screenEnabled}
           onChange={toggleScreenHud}
         />
+        {activeMonitor && cfg.hud_mode === "notch" && (
+          <SettingsSwitchRow
+            label={t("notch.merge_bubbles")}
+            checked={activeScreen?.merge_notch_bubbles ?? true}
+            disabled={!screenEnabled}
+            onChange={(next) => void api.setScreenNotchBubbles(activeMonitor.screen_id, next)}
+          />
+        )}
 
         <SettingsSwitchRow
           label={t("hud.toggle_messages")}

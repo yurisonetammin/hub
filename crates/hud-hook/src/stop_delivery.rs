@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::io::Write;
 
 pub(super) fn event(agent: AgentKind, hook: &str, session: &str, raw: &Value) -> Option<StopEvent> {
-    if !matches!(hook, "Stop" | "stop") || stop_limit(agent).is_none() || session.ends_with("-default")
+    if !matches!(hook, "Stop" | "stop" | "AfterAgent" | "agentStop") || stop_limit(agent).is_none() || session.ends_with("-default")
         || (agent == AgentKind::Cursor && raw["status"].as_str().is_some_and(|status| status != "completed"))
     {
         return None;

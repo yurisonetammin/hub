@@ -186,7 +186,7 @@ pub(crate) fn parse_user_status_json(parsed: &Value, now_ms: i64) -> Option<Acco
         .unwrap_or(now_ms);
 
     let mut windows = Vec::new();
-    for (pct_f, rst_f, label) in [(15, 17, "Daily"), (14, 18, "Weekly")] {
+    for (pct_f, rst_f, label) in [(14, 17, "Daily"), (15, 18, "Weekly")] {
         let reset_ms = sub
             .get(&rst_f)
             .and_then(ProtoVal::as_varint)
@@ -196,8 +196,8 @@ pub(crate) fn parse_user_status_json(parsed: &Value, now_ms: i64) -> Option<Acco
             .get(&pct_f)
             .and_then(ProtoVal::as_varint)
             .filter(|&n| n <= 100)
-            .map(|n| n as f64)
-            .or_else(|| (!sub.contains_key(&pct_f) && reset_ms.is_some()).then_some(0.0));
+            .map(|n| (100 - n) as f64)
+            .or_else(|| (!sub.contains_key(&pct_f) && reset_ms.is_some()).then_some(100.0));
         if used_pct.is_none() && reset_ms.is_none() { continue; }
         windows.push(QuotaWindow {
             label: label.into(), used_pct,
@@ -206,10 +206,13 @@ pub(crate) fn parse_user_status_json(parsed: &Value, now_ms: i64) -> Option<Acco
         });
     }
     if plan.is_none() && windows.is_empty() { return None; }
+    let status = if windows.iter().any(|window| window.used_pct == Some(100.0)) {
+        QuotaStatus::RateLimited
+    } else { QuotaStatus::Ok };
     Some(AccountQuotaView {
         id: format!("devin:{}", email.as_deref().unwrap_or("default")),
         agent: AgentKind::Devin, provider: "Devin".into(), account_label: email, plan,
-        status: QuotaStatus::Ok, windows, balance: None, balance_currency: None,
+        status, windows, balance: None, balance_currency: None,
         note: Some("Read from Devin CLI cache".into()), updated_at_ms: observed, reset_credits: None,
     })
 }

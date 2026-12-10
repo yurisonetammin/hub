@@ -4,11 +4,11 @@ import { api } from "../api";
 import { useI18n } from "../i18n";
 import { formatQuantity } from "../quota";
 import type { AccountAnalytics, AccountQuotaView, AgentKind, QuotaStatus } from "../types";
-import { AgentIcon, getAgentMeta } from "./AgentBadge";
+import { AgentIcon, accountProviderLabel, getAgentMeta } from "./AgentBadge";
 import { QuotaIncident, QuotaPlanValue } from "./QuotaInsights";
 import { QuotaWindowMeter } from "./QuotaWindowMeter";
 
-const WEB_ACCOUNTS: AgentKind[] = ["workbuddy", "cursor", "trae", "trae_cn", "qoder", "qoder_cn", "qoder_work"];
+const WEB_ACCOUNTS: AgentKind[] = ["workbuddy", "cursor", "trae", "trae_cn", "qoder", "qoder_cn"];
 
 interface Props {
   accounts: AccountQuotaView[];
@@ -147,6 +147,7 @@ export function AccountQuotaSection({ accounts, analytics, onToast, clientAgent 
         <div className="space-y-2">
           {visibleAccounts.map((acc) => {
             const meta = getAgentMeta(acc.agent);
+            const provider = accountProviderLabel(acc.agent, acc.provider);
             const detail = analytics?.accounts[acc.id];
             const st = STATUS_PILL[detail?.stale ? "unavailable" : acc.status] ?? STATUS_PILL.unavailable;
             return (
@@ -172,9 +173,9 @@ export function AccountQuotaSection({ accounts, analytics, onToast, clientAgent 
                           </span>
                         )}
                       </div>
-                      {(acc.account_label || acc.provider !== meta.label) && (
+                      {(acc.account_label || provider !== meta.label) && (
                         <div className="truncate text-[10px] text-slate-400">
-                          {acc.account_label ?? acc.provider}
+                          {acc.account_label ?? provider}
                         </div>
                       )}
                     </div>

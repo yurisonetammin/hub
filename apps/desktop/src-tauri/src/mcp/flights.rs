@@ -37,6 +37,10 @@ pub(super) fn back(
     ends(from_client, from_session, to_client, to_session, from_left, false, false)
 }
 
+pub(super) fn from_user(to_client: &str, to_session: &str, failed: bool) -> Flight {
+    ends("user", "", to_client, to_session, true, false, failed)
+}
+
 fn ends(
     from_client: &str,
     from_session: &str,

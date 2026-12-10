@@ -1,18 +1,11 @@
 use crate::account_monitor::status;
-use crate::agents::{
-    self,
-    types::{
-        FileCursor, ScanContext, ScanOutput, SessionDelta,
-        TrackerState,
-    },
-};
+use crate::agents::types::ScanContext;
 use crate::protocol::{AgentKind, SessionSource, SessionStatus};
 use crate::state::HudStateManager;
 use chrono::Utc;
-use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 // Declared from within the watcher's file set (rather than lib.rs) so the
 // event-driven collector keeps its sources self-contained; resolved relative
@@ -49,15 +42,15 @@ pub fn build_scan_context(extra_homes: Vec<PathBuf>) -> ScanContext {
 }
 
 mod checkpoints;
+mod collector;
 mod families;
 mod quotas;
 mod title_backfill;
 mod title_backfill_eco;
 mod title_backfill_extractors;
 
-use checkpoints::{hydrate_checkpoints, save_tracker_blob, stale_active_files, sync_cursors, tracker_map_signature};
-use families::{family_affected, scanner_families};
-pub use quotas::refresh_account_quotas_now;
+use collector::run_session_collector;
+pub use quotas::{refresh_account_quotas_now, set_antigravity_quota_engine};
 
 pub fn start_watchers(
     state: HudStateManager,
@@ -112,197 +105,14 @@ pub fn start_watchers(
 /// Event-driven session collector (agenthub design): native fs events plus a
 /// stat-only look over recently active files trigger scan passes; a 300s
 /// reconcile guarantees eventual full coverage; checkpoints persist to the
-/// SQLite ledger after every pass.
-async fn run_session_collector(
-    state: HudStateManager,
-    process_probe: ProcessProbeFn,
-    wsl_homes_probe: WslHomesProbeFn,
-) {
-    let mut tracker = TrackerState::default();
-    hydrate_checkpoints(&state, &mut tracker);
-    title_backfill::sync_tracker_meta_to_ledger(&state, &tracker);
-    title_backfill::spawn_title_backfill(state.clone(), Arc::clone(&wsl_homes_probe));
-
-    // Watch every top-level dir the scanners read. Roots that fail to register
-    // are retried by the watch thread with capped exponential backoff and are
-    // re-read on every pass in the meantime.
-    let watcher = fs_watch::FileChangeWatcher::new();
-    let initial_roots = {
-        let extra_homes = if state.config().wsl_scan_enabled {
-            wsl_homes_probe()
-        } else {
-            Vec::new()
-        };
-        fs_watch::watch_roots(&build_scan_context(extra_homes))
-    };
-    watcher.start_watching(initial_roots);
-    let waker = watcher.waker();
-
-    // What the ledger already holds: hydrated cursors are exactly DB content.
-    let mut saved_cursors: HashMap<PathBuf, FileCursor> = tracker.cursors.clone();
-    let mut blob_dirty = false;
-    let mut last_blob_save = Instant::now();
-    let mut map_signature = tracker_map_signature(&tracker);
-
-    // First pass runs immediately.
-    let had_output = scan_once(&state, &mut tracker, &wsl_homes_probe, None);
-    probe_processes(&state, &process_probe, Utc::now().timestamp_millis());
-    state.prune_and_age_sessions();
-    blob_dirty |= had_output;
-    blob_dirty |= sync_cursors(&state, &tracker, &mut saved_cursors);
-
-    let mut last_pass = Instant::now();
-    let mut last_reconcile = Instant::now();
-    let mut last_look = Instant::now();
-    let mut last_probe = Instant::now();
-
-    loop {
-        tokio::select! {
-            _ = waker.notified() => {}
-            _ = tokio::time::sleep(Duration::from_secs(1)) => {}
-        }
-        let now = Instant::now();
-
-        // LOOK: stat-only check (no reading) of recently active files, on its own
-        // 3s schedule. Differences become events like any fs change.
-        if now.duration_since(last_look) >= LOOK {
-            last_look = now;
-            for path in stale_active_files(&tracker, LOOK_MAX_FILES) {
-                watcher.push_change(path);
-            }
-        }
-
-        // Process discovery keeps its own 3s cadence: quiet periods without any
-        // fs event must not delay newly started agent processes.
-        if now.duration_since(last_probe) >= PROBE_EVERY {
-            last_probe = now;
-            probe_processes(&state, &process_probe, Utc::now().timestamp_millis());
-        }
-
-        // Throttled blob persistence, evaluated every wake so it is never
-        // postponed by event bursts.
-        if blob_dirty && now.duration_since(last_blob_save) >= BLOB_SAVE_EVERY {
-            save_tracker_blob(&state, &tracker);
-            blob_dirty = false;
-            last_blob_save = now;
-        }
-
-        // Due-ness is evaluated from timestamps (never by queueing), so repeated
-        // event bursts cannot postpone the reconcile or the look. The 2s spacing
-        // is the only gate on execution.
-        let reconcile_due = now.duration_since(last_reconcile) >= RECONCILE;
-        let activity_pending = watcher.has_pending_activity();
-        let spacing_ok = now.duration_since(last_pass) >= SPACING;
-        if !(reconcile_due || activity_pending) || !spacing_ok {
-            continue;
-        }
-
-        // Consume the pending change set first so the pass can skip scanner
-        // families the events provably cannot affect (cursors skip the rest).
-        let changed = watcher.take_changes();
-        let had_output = scan_once(&state, &mut tracker, &wsl_homes_probe, changed.as_ref());
-        state.prune_and_age_sessions();
-        last_pass = Instant::now();
-        if reconcile_due {
-            last_reconcile = last_pass;
-        }
-
-        // Checkpoint diffs: cursors are saved individually (only what changed),
-        // the tracker blob is throttled by BLOB_SAVE_EVERY above.
-        blob_dirty |= had_output;
-        blob_dirty |= sync_cursors(&state, &tracker, &mut saved_cursors);
-        let signature = tracker_map_signature(&tracker);
-        if signature != map_signature {
-            blob_dirty = true;
-            map_signature = signature;
-        }
-    }
-}
-
-/// Restores persisted checkpoints into the tracker: file cursors from the ledger
-/// plus the tracker blob (session_meta / seen_ids / custom_kv / cumulative_tokens).
-/// Hydrated cursors mean unchanged files produce zero new lines on the next pass;
-/// recent sessions themselves are already restored from the DB by HudStateManager.
-fn scan_once(
-    state: &HudStateManager,
-    tracker: &mut TrackerState,
-    wsl_homes_probe: &WslHomesProbeFn,
-    changed: Option<&HashSet<PathBuf>>,
-) -> bool {
-    let extra_homes = if state.config().wsl_scan_enabled {
-        wsl_homes_probe()
-    } else {
-        Vec::new()
-    };
-    let ctx = build_scan_context(extra_homes);
-    let families = scanner_families(&ctx);
-    let mut combined = ScanOutput::default();
-
-    let due = |family: &str| -> bool {
-        changed.is_none_or(|set| family_affected(family, set, &families))
-    };
-    if due("codex") {
-        combined.extend(agents::codex::scan(&ctx, tracker));
-    }
-    if due("gemini") {
-        combined.extend(agents::antigravity::scan(&ctx, tracker));
-    }
-    if due("workbuddy") {
-        combined.extend(agents::workbuddy::scan(&ctx, tracker));
-    }
-    if due("claude") {
-        combined.extend(agents::claude::scan(&ctx, tracker));
-    }
-    if due("cursor") {
-        combined.extend(agents::cursor::scan(&ctx, tracker));
-    }
-    if due("opencode") {
-        combined.extend(agents::opencode::scan(&ctx, tracker));
-    }
-    if due("gemini") {
-        combined.extend(agents::gemini_cli::scan(&ctx, tracker));
-    }
-    // eco spans ~17 sub-agents with scattered data dirs; it stays always-on and
-    // relies on per-file cursors to make unchanged files cheap.
-    combined.extend(agents::eco::scan(&ctx, tracker));
-
-    // Batched writes: one SQLite transaction + one broadcast per pass.
-    let had_output = !combined.sessions.is_empty()
-        || !combined.usages.is_empty()
-        || !combined.marks.is_empty();
-    state.record_usage_marks(std::mem::take(&mut combined.marks));
-    state.record_usage_deltas(std::mem::take(&mut combined.usages));
-    for session in combined.sessions {
-        state.apply_session_delta(session);
-    }
-
-    had_output
-}
-
-/// One-off process discovery: synthesizes Running sessions for detected agent
-/// processes. Runs on its own cadence, independent of filesystem events.
-fn probe_processes(state: &HudStateManager, process_probe: &ProcessProbeFn, now_ms: i64) {
-    for (agent, pid, proc_name) in process_probe() {
-        let mut delta = SessionDelta::new(
-            agent,
-            format!("proc-{}-{}", agent.cli_arg(), pid),
-            SessionStatus::Running,
-            format!("检测到本地进程 {proc_name} (PID {pid})"),
-            now_ms,
-        );
-        delta.pid = Some(pid);
-        delta.title_hint = Some(format!("{} (进程监听)", agent.label()));
-        delta.source = SessionSource::Process;
-        state.apply_session_delta(delta);
-    }
-}
-
+/// SQLite ledger after every pass. The loop itself lives in `collector.rs`.
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::types::SessionMeta;
-    use checkpoints::restore_tracker_blob;
+    use crate::agents::types::{FileCursor, SessionMeta, TrackerState};
+    use checkpoints::{restore_tracker_blob, save_tracker_blob, stale_active_files, sync_cursors};
     use crate::protocol::DEFAULT_PIPE_NAME;
+    use std::collections::{HashMap, HashSet};
     use std::fs;
     use std::time::UNIX_EPOCH;
 
@@ -437,11 +247,11 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert!(stale_active_files(&tracker, 64).is_empty());
+        assert!(stale_active_files(&tracker, &HashMap::new(), &HashSet::new(), 64).is_empty());
 
         // Growing the file makes the recent cursor differ.
         fs::write(&file, b"hello world").expect("grow");
-        let hits = stale_active_files(&tracker, 64);
+        let hits = stale_active_files(&tracker, &HashMap::new(), &HashSet::new(), 64);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0], file);
     }

@@ -24,6 +24,8 @@ struct Awaiting {
     thread: String,
     reply: NativeReply,
     expires_at: Instant,
+    late_until: Instant,
+    marked_uncertain: bool,
 }
 
 #[derive(Default)]
@@ -171,13 +173,16 @@ impl<'a> Requests<'a> {
         }
         let reply = reply?;
         let request_id = reply.frame["requestId"].as_str()?.to_owned();
+        let sent_at = Instant::now();
         self.awaiting.insert(
             request_id.clone(),
             Awaiting {
                 id,
                 thread: identity.thread,
                 reply,
-                expires_at: Instant::now() + Duration::from_secs(6),
+                expires_at: sent_at + Duration::from_secs(6),
+                late_until: sent_at + Duration::from_secs(30),
+                marked_uncertain: false,
             },
         );
         Some(request_id)
@@ -202,12 +207,15 @@ impl<'a> Requests<'a> {
             if now < entry.expires_at {
                 return true;
             }
-            self.manager.record_native_receipt(
-                entry.id.clone(),
-                entry.thread.clone(),
-                NativeReceiptState::Uncertain,
-            );
-            false
+            if !entry.marked_uncertain {
+                self.manager.record_native_receipt(
+                    entry.id.clone(),
+                    entry.thread.clone(),
+                    NativeReceiptState::Uncertain,
+                );
+                entry.marked_uncertain = true;
+            }
+            now < entry.late_until
         });
     }
 }
@@ -220,6 +228,7 @@ impl Drop for Requests<'_> {
             }
         }
         for (_, entry) in self.awaiting.drain() {
+            if entry.marked_uncertain { continue; }
             self.manager.record_native_receipt(
                 entry.id,
                 entry.thread,

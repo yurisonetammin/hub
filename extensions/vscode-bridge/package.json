@@ -1,0 +1,29 @@
+{
+  "name": "vscode-bridge",
+  "displayName": "Agent HUD VS Code Bridge",
+  "description": "Bridges Cline, Roo Code, and Kilo Code VS Code extensions to Agent HUD local messaging.",
+  "version": "0.1.0",
+  "publisher": "agent-hud",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "agentHudBridge.status",
+        "title": "Agent HUD Bridge: Show Status"
+      },
+      {
+        "command": "agentHudBridge.checkInNow",
+        "title": "Agent HUD Bridge: Check In Now"
+      }
+    ]
+  }
+}

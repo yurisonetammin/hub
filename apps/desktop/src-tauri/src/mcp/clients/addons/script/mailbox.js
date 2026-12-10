@@ -96,7 +96,7 @@ function mailbox(session) {
 }
 
 function noteCall(session, tool, args, call) {
-  const match = /^(?:mcp__)?agent[-_]hud(?:__|_)(list_sessions|list_models|send_message|start_session|list_sent_messages)$/.exec(String(tool));
+  const match = /^(?:mcp__)?agent[-_]hud(?:__|_)(list_sessions|list_models|send_message|start_session|list_sent_messages|get_replies)$/.exec(String(tool));
   if (!validId(session) || !match || typeof call !== "string") return;
   const id = createHash("sha256").update(call).digest("hex");
   const file = mailPath("calls", String(process.pid), id + ".json");

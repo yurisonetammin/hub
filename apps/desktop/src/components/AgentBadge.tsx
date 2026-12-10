@@ -4,6 +4,7 @@ import {
   ALL_AGENTS,
   WEB_SIGN_IN_AGENTS,
   getAgentMeta,
+  accountProviderLabel,
   type AgentMeta,
 } from "./agentMeta";
 import {
@@ -22,6 +23,7 @@ export {
   WEB_SIGN_IN_AGENTS,
   getAgentIcon,
   getAgentMeta,
+  accountProviderLabel,
   hasAgentIcon,
 };
 export type { AgentIconSpec, AgentMeta };

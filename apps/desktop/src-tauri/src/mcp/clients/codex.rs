@@ -1,4 +1,4 @@
-use super::{codex_rpc::{Rpc, RpcError}, path_executable, Outcome};
+use super::{codex_rpc::{Rpc, RpcError}, Outcome};
 use hud_core::{agents::{codex::providers::discover_codex_homes, types::ScanContext}, SessionView};
 use hud_platform_win::{codex_ipc::{codex_owner_available, steer_codex_turn, SteerError}, process::wake_codex_thread};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
@@ -6,19 +6,22 @@ use serde_json::{json, Value};
 use std::{fs, path::{Path, PathBuf}};
 use uuid::Uuid;
 
+/// The program the last probe found for Codex CLI, without waiting for the
+/// host: the person's own path first, then the self-installed CLI, then the
+/// copy an app, an extension or the Store carries. Reporting state uses this
+/// so a listing never blocks on a scan.
 pub fn executable() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let npm = std::env::split_paths(&path).flat_map(|dir| {
-        let root = dir.join("node_modules/@openai");
-        [
-            root.join("codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/codex/codex.exe"),
-            root.join("codex/vendor/x86_64-pc-windows-msvc/codex/codex.exe"),
-        ]
-    });
-    path_executable("codex.exe", npm)
+    hud_core::clients::installation_cached("codex", super::saved("codex").as_deref()).selected.map(PathBuf::from)
 }
 
-fn homes() -> Vec<PathBuf> {
+/// The program a real run takes: the same unified answer, with one
+/// synchronous re-probe before giving up, so a Store-only install the last
+/// background probe had not reached yet still runs.
+fn run_executable() -> Option<PathBuf> {
+    super::run_program("codex")
+}
+
+pub(in crate::mcp) fn homes() -> Vec<PathBuf> {
     discover_codex_homes(&ScanContext::from_env(Vec::new(), chrono::Utc::now().timestamp_millis()))
 }
 
@@ -103,7 +106,7 @@ pub fn steer(thread: &str, id: &str, text: &str) -> Outcome {
 
 pub fn send(target: &SessionView, id: &str, text: &str) -> Outcome {
     let Ok(thread) = Uuid::parse_str(&target.id) else { return Outcome::failed("The Codex thread id is invalid."); };
-    let Some(executable) = executable() else { return Outcome::failed("Codex CLI was not found."); };
+    let Some(executable) = run_executable() else { return Outcome::failed("Codex CLI was not found."); };
     let Some(home) = active_home(thread, target) else { return Outcome::failed("Could not identify a single active Codex home for this thread."); };
     let mut server = match Rpc::open(&executable, Some(&home)) {
         Ok(server) => server,
@@ -127,7 +130,8 @@ fn queue(server: &mut Rpc, thread: Uuid, id: &str, text: &str) -> Outcome {
 
 fn wake(mut receipt: Outcome, home: &Path, thread: Uuid) -> Outcome {
     if !thread_open(home, &thread.to_string()) {
-        let desktop_home = default_home().and_then(|path| path.canonicalize().ok()) == home.canonicalize().ok();
+        let desktop_home = desktop_installed() && default_home().and_then(|path| path.canonicalize().ok())
+            .is_some_and(|desktop| home.canonicalize().ok().as_ref() == Some(&desktop));
         receipt.reason = Some(if desktop_home && wake_codex_thread(thread) {
             "Queued; requested the Codex application to open the thread."
         } else {
@@ -137,17 +141,25 @@ fn wake(mut receipt: Outcome, home: &Path, thread: Uuid) -> Outcome {
     receipt
 }
 
-pub fn start(id: &str, folder: &Path, text: &str, model: Option<&str>, effort: Option<&str>) -> Outcome {
-    if desktop_installed() && (model.is_some() || effort.is_some()) {
+pub fn start(id: &str, folder: &Path, text: &str, model: Option<&str>, effort: Option<&str>, assign_project: bool) -> Outcome {
+    let desktop = desktop_installed();
+    if desktop && (model.is_some() || effort.is_some()) {
         return Outcome::failed("Codex Desktop starts a new thread in its own model and reasoning effort.");
     }
-    let Some(executable) = executable() else { return Outcome::failed("Codex CLI was not found."); };
+    let Some(executable) = run_executable() else { return Outcome::failed("Codex CLI was not found."); };
     let Some(home) = default_home() else { return Outcome::failed("Codex home was not found."); };
     let mut server = match Rpc::open(&executable, Some(&home)) {
         Ok(server) => server,
         Err(error) => return Outcome::failed(error.to_string()),
     };
     let mut params = json!({"cwd": folder,"ephemeral":false});
+    if desktop && assign_project {
+        match super::codex_projects::for_folder(&mut server, folder) {
+            Ok(Some(project)) => params["projectId"] = project.into(),
+            Ok(None) => {}
+            Err(reason) => return Outcome::failed(reason),
+        }
+    }
     if let Some(model) = model { params["model"] = model.into(); }
     if let Some(effort) = effort { params["reasoningEffort"] = effort.into(); }
     let started = match server.request("thread/start", params) {
@@ -172,7 +184,7 @@ pub fn start(id: &str, folder: &Path, text: &str, model: Option<&str>, effort: O
 }
 
 pub fn models() -> Result<Value, String> {
-    let executable = executable().ok_or("Codex CLI was not found.")?;
+    let executable = run_executable().ok_or("Codex CLI was not found.")?;
     let mut server = Rpc::open(&executable, default_home().as_deref()).map_err(|error| error.to_string())?;
     let mut models = Vec::new();
     let settings = server.request("config/read", json!({})).ok();

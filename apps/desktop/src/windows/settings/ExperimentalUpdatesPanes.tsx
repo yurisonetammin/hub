@@ -4,6 +4,7 @@ import { api } from "../../api";
 import type { ResolvedAppearance } from "../../appearance";
 import { AgentIcon, getAgentMeta } from "../../components/AgentBadge";
 import { SystemSettingsSection } from "../../components/SystemSettingsSection";
+import { SignedUpdateRow } from "./SignedUpdateRow";
 import { useI18n } from "../../i18n";
 import type { HudSnapshotEx } from "../../screenTypes";
 import type {
@@ -18,13 +19,13 @@ import {
   GlowStudioPane,
   type GlowPreviewRenderProps,
 } from "./GlowStudioPane";
+import { AcrylicExperimentalSection } from "./display/AcrylicExperimentalSection";
 import {
   SegmentedControl,
   SettingsRow,
   SettingsSection,
   SettingsStatusPill,
   SettingsSwitchRow,
-  pickText,
 } from "./settingsShared";
 
 export type BotPreviewRenderer = (props: {
@@ -159,6 +160,9 @@ export function ExperimentalPane({
         renderGlowPreview={renderGlowPreview}
         onToast={onToast}
       />
+
+      {/* Windows Acrylic — experimental, off by default, not persisted */}
+      <AcrylicExperimentalSection />
     </div>
   );
 }
@@ -174,7 +178,7 @@ export function UpdatesPane({
   onRefreshDiagnostics: () => Promise<void>;
   onToast: (msg: string) => void;
 }) {
-  const { t, resolvedLang } = useI18n();
+  const { t } = useI18n();
   const version = health?.app_version?.trim() || "";
 
   return (
@@ -199,16 +203,12 @@ export function UpdatesPane({
       >
         <SettingsRow
           title={version ? `Agent HUD v${version}` : t("clients.version_unknown")}
-          subtitle={pickText(resolvedLang, {
-            zh: "当前构建只提供诊断刷新、Hook 路径检查和安装包内的 WebView2 引导。没有签名应用内更新。",
-            en: "This build can refresh diagnostics and show the hook path. WebView2 ships as a bootstrapper. Signed in-app update is not available.",
-            ja: "このビルドは診断の更新と Hook パスの表示に対応します。WebView2 はブートストラップ同梱です。署名付きアプリ内更新はありません。",
-          })}
         >
           <SettingsStatusPill tone="green">
             {t("settings.version_live")}
           </SettingsStatusPill>
         </SettingsRow>
+        <SignedUpdateRow automatic={snapshot.config.auto_install_updates ?? false} />
 
         <SettingsRow
           title={t("settings.diag_pipe")}

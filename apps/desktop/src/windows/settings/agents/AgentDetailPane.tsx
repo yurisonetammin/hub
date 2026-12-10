@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ChevronLeft, ExternalLink, RefreshCw } from "lucide-react";
 import { api } from "../../../api";
-import { AgentIcon, getAgentMeta } from "../../../components/AgentBadge";
+import { AgentIcon, accountProviderLabel, getAgentMeta } from "../../../components/AgentBadge";
 import { QuotaWindowMeter } from "../../../components/QuotaWindowMeter";
 import { useI18n } from "../../../i18n";
 import { formatQuantity } from "../../../quota";
@@ -191,7 +191,7 @@ export function AgentDetailPane({
                         className="truncate text-[13px] font-medium"
                         style={{ color: "var(--hud-text)" }}
                       >
-                        {acc.account_label ?? acc.provider}
+                        {acc.account_label ?? accountProviderLabel(acc.agent, acc.provider)}
                       </span>
                       {acc.plan && (
                         <SettingsStatusPill tone="blue">{acc.plan}</SettingsStatusPill>

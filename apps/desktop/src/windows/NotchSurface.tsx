@@ -91,6 +91,7 @@ export function NotchSurface({
 }: NotchSurfaceProps) {
   const { t } = useI18n();
   const cfg = snapshot.config;
+  const mergedBubbles = screen?.merge_notch_bubbles ?? true;
 
   const agents = useMemo(
     () =>
@@ -126,6 +127,8 @@ export function NotchSurface({
     ? Math.min(geometry.canvasW - 32, Math.max(targetBarW, geometry.panelW))
     : targetBarW;
   const barLeft = Math.floor((geometry.canvasW - barW) / 2);
+  const bubbleStyle = { backgroundColor: islandFill, borderColor: islandOutline };
+  const bubbleClass = "h-full items-center rounded-b-[18px] border-x border-b px-3 shadow-2xl backdrop-blur-2xl";
 
   return (
     <div className="relative h-full w-full">
@@ -141,7 +144,7 @@ export function NotchSurface({
           height: geometry.barH,
         }}
       >
-        <NotchEarSvg side="left" fill={islandFill} />
+        {mergedBubbles && <NotchEarSvg side="left" fill={islandFill} />}
         <div className="relative h-full flex-1">
           {renderGlow && (
             <div className="pointer-events-none absolute inset-0 z-0">
@@ -151,19 +154,16 @@ export function NotchSurface({
           <div
             role="button"
             tabIndex={0}
-            data-hud-region
+            data-hud-region={mergedBubbles ? "" : undefined}
             onClick={onToggleExpand}
             onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
+              if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                 e.preventDefault();
                 onToggleExpand();
               }
             }}
-            className="relative z-10 flex h-full w-full cursor-pointer items-center justify-between gap-2 overflow-hidden rounded-b-[18px] border-x border-b px-3 shadow-2xl backdrop-blur-2xl transition-all duration-200"
-            style={{
-              backgroundColor: islandFill,
-              borderColor: islandOutline,
-            }}
+            className={`relative z-10 flex h-full w-full cursor-pointer items-center justify-between gap-2 transition-all duration-200 ${mergedBubbles ? `overflow-hidden ${bubbleClass}` : "px-4"}`}
+            style={mergedBubbles ? bubbleStyle : undefined}
             title={t("notch.toggle_hint")}
           >
             {!renderGlow && (
@@ -176,6 +176,8 @@ export function NotchSurface({
               />
             )}
 
+            <div className={mergedBubbles ? "contents" : `flex min-w-0 flex-1 ${bubbleClass}`}
+              data-hud-region={!mergedBubbles ? "" : undefined} style={!mergedBubbles ? bubbleStyle : undefined}>
             <NotchAgentRow
               agents={agents}
               usageStyle={cfg.usage_style ?? "segments"}
@@ -199,7 +201,10 @@ export function NotchSurface({
               onHoverAgent={onHoverAgent}
               renderBot={renderBot}
             />
+            </div>
 
+            <div className={mergedBubbles ? "contents" : `flex shrink-0 ${bubbleClass}`}
+              data-hud-region={!mergedBubbles ? "" : undefined} style={!mergedBubbles ? bubbleStyle : undefined}>
             <NotchRightWing
               pendingCount={snapshot.approvals.length}
               hasHighRisk={hasHighRisk}
@@ -208,9 +213,10 @@ export function NotchSurface({
               expanded={expanded}
               light={light}
             />
+            </div>
           </div>
         </div>
-        <NotchEarSvg side="right" fill={islandFill} />
+        {mergedBubbles && <NotchEarSvg side="right" fill={islandFill} />}
       </div>
 
       {/* Expanded downward Dynamic Island HoverPanel */}

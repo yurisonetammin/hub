@@ -128,15 +128,17 @@ pub fn compute_canvas(
     let work_w = (work.right - work.left).max(1);
     let work_h = (work.bottom - work.top).max(1);
 
-    let rail_w = (rail_logical_w * scale).round() as i32;
-    let rail_h = (rail_logical_h * scale).round() as i32;
+    let usable_w = (work_w - margin * 2).max(1);
+    let usable_h = (work_h - margin * 2).max(1);
+    let rail_w = ((rail_logical_w * scale).round() as i32).clamp(1, usable_w);
+    let rail_h = ((rail_logical_h * scale).round() as i32).clamp(1, usable_h);
     let drawer_w = (drawer_logical_w * scale).round() as i32;
     let drawer_h = (drawer_logical_h * scale).round() as i32;
 
     let (canvas_w, canvas_h, rail_x, rail_y, drawer_x, drawer_y) = match side {
         DockSide::Left | DockSide::Right => {
-            let canvas_w = (rail_w + drawer_w).max(1).min(work_w - margin * 2);
-            let canvas_h = drawer_h.max(rail_h).max(1).min(work_h - margin * 2);
+            let canvas_w = (rail_w + drawer_w).clamp(1, usable_w);
+            let canvas_h = drawer_h.max(rail_h).clamp(1, usable_h);
             let rail_x = match side {
                 DockSide::Left => 0,
                 _ => canvas_w - rail_w,
@@ -149,8 +151,8 @@ pub fn compute_canvas(
             (canvas_w, canvas_h, rail_x, rail_y, drawer_x, 0)
         }
         DockSide::Top | DockSide::Bottom => {
-            let canvas_h = (rail_h + drawer_h).max(1).min(work_h - margin * 2);
-            let canvas_w = drawer_w.max(rail_w).max(1).min(work_w - margin * 2);
+            let canvas_h = (rail_h + drawer_h).clamp(1, usable_h);
+            let canvas_w = drawer_w.max(rail_w).clamp(1, usable_w);
             let rail_y = match side {
                 DockSide::Top => 0,
                 _ => canvas_h - rail_h,
@@ -350,5 +352,22 @@ mod tests {
         assert_eq!(canvas.rail_y, 0);
         assert_eq!(canvas.drawer_y, canvas.rail_h);
         assert!(canvas.drawer_y + canvas.drawer_h <= canvas.height);
+    }
+
+    #[test]
+    fn mixed_dpi_dock_stays_inside_a_secondary_monitor() {
+        for dpi_scale in [1.25, 1.5] {
+            let work = MonitorWorkArea { left: -720, right: 0, top: 120, bottom: 600, dpi_scale };
+            for side in [DockSide::Left, DockSide::Right, DockSide::Top, DockSide::Bottom] {
+                let (w, h) = if side.vertical_rail() { (56.0, 340.0) } else { (340.0, 56.0) };
+                let canvas = compute_canvas(work, side, 0.9, w, h, 416.0, 580.0);
+                assert!(canvas.x >= work.left && canvas.x + canvas.width <= work.right);
+                assert!(canvas.y >= work.top && canvas.y + canvas.height <= work.bottom);
+                assert!(canvas.rail_x >= 0 && canvas.rail_x + canvas.rail_w <= canvas.width);
+                assert!(canvas.rail_y >= 0 && canvas.rail_y + canvas.rail_h <= canvas.height);
+                assert!(canvas.drawer_x + canvas.drawer_w <= canvas.width);
+                assert!(canvas.drawer_y + canvas.drawer_h <= canvas.height);
+            }
+        }
     }
 }

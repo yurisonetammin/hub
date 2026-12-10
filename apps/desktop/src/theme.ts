@@ -47,12 +47,14 @@ export function surfaceRgba(
   theme: ThemePreset,
   opacity: number,
   appearance: ResolvedAppearance = "dark",
+  bounds?: readonly [number, number],
 ): string {
   if (appearance === "light") {
-    return lightPresetSurface(theme, opacity).bg;
+    return lightPresetSurface(theme, opacity, bounds).bg;
   }
   const t = THEME_PRESETS[theme] ?? THEME_PRESETS.obsidian;
-  const clamped = Math.max(0.65, Math.min(0.98, opacity));
+  const [min, max] = bounds ?? [0.65, 0.98];
+  const clamped = Math.max(min, Math.min(max, opacity));
   return `rgba(${t.rgb}, ${clamped})`;
 }
 

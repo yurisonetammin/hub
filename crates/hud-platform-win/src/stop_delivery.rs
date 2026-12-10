@@ -24,6 +24,7 @@ pub fn stop_limit(agent: AgentKind) -> Option<u64> {
         ZCode | Qoder | QoderCn | QoderWork => 3,
         WorkBuddy | CodeBuddy | CodeBuddyCn => 4,
         Kimi => 1,
+        GeminiCli | Qwen | Copilot | Droid | Devin | Goose => 3,
         _ => return None,
     })
 }
@@ -33,7 +34,8 @@ pub fn stop_output(agent: AgentKind, prompt: &str) -> Option<Value> {
     Some(match agent {
         Cursor => json!({"followup_message":prompt}),
         Trae | TraeCn | ZCode | WorkBuddy | CodeBuddy | CodeBuddyCn => json!({"decision":"block","reason":prompt}),
-        Qoder | QoderCn | QoderWork => json!({"decision":"deny","reason":prompt}),
+        Qoder | QoderCn | QoderWork | GeminiCli => json!({"decision":"deny","reason":prompt}),
+        Qwen | Copilot | Droid | Devin | Goose => json!({"decision":"block","reason":prompt}),
         Kimi => json!({"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":prompt}}),
         _ => return None,
     })
@@ -57,4 +59,23 @@ async fn request(payload: Value) -> Option<Value> {
         &mcp_pipe_name().ok()?, &payload, 4096, 256 * 1024,
         Duration::from_millis(100), Duration::from_millis(350), true,
     ).await.ok()?.ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn route1_stop_hooks_expose_limits_and_stdout_json() {
+        for agent in [
+            AgentKind::GeminiCli, AgentKind::Qwen, AgentKind::Copilot,
+            AgentKind::Droid, AgentKind::Devin, AgentKind::Goose,
+            AgentKind::CodeBuddyCn, AgentKind::Kimi,
+        ] {
+            assert!(stop_limit(agent).is_some(), "{agent:?} missing stop_limit");
+            assert!(stop_output(agent, "next prompt").is_some(), "{agent:?} missing stop_output");
+        }
+        assert_eq!(stop_output(AgentKind::GeminiCli, "hi").unwrap()["decision"], "deny");
+        assert_eq!(stop_output(AgentKind::Copilot, "hi").unwrap()["decision"], "block");
+    }
 }

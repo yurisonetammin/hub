@@ -111,6 +111,8 @@ pub struct HudConfig {
     #[serde(default)]
     pub relay_settings: BTreeMap<String, crate::agents::eco::plans_relays::RelaySettings>,
     #[serde(default)]
+    pub antigravity_quota_engine: crate::agents::antigravity::quota_source::QuotaEngine,
+    #[serde(default)]
     pub price_region: PriceRegion,
     #[serde(default = "default_fx_cny_per_usd")]
     pub fx_cny_per_usd: f64,
@@ -156,6 +158,8 @@ pub struct HudConfig {
     pub show_requests: bool,
     #[serde(default = "default_true")]
     pub show_agent_flights: bool,
+    #[serde(default)]
+    pub auto_install_updates: bool,
     /// Per-client switches keyed by client id (`codex`, `codex-desktop`, …).
     /// Missing entries keep the historical default for that client.
     #[serde(default)]
@@ -175,11 +179,16 @@ pub struct ClientPreference {
     pub answer: Option<bool>,
     #[serde(default)]
     pub auto_approve: Option<bool>,
+    /// Absolute program path the person set for this client; it wins over
+    /// automatic discovery until cleared. Old config files keep loading
+    /// without it.
+    #[serde(default)]
+    pub program_path: Option<String>,
 }
 
 impl Default for ClientPreference {
     fn default() -> Self {
-        Self { enabled: true, live: None, notify_done: None, answer: None, auto_approve: None }
+        Self { enabled: true, live: None, notify_done: None, answer: None, auto_approve: None, program_path: None }
     }
 }
 
@@ -225,6 +234,7 @@ impl Default for HudConfig {
             clipboard_watch: false,
             language: default_language(),
             relay_settings: Default::default(),
+            antigravity_quota_engine: Default::default(),
             price_region: PriceRegion::International,
             fx_cny_per_usd: default_fx_cny_per_usd(),
             custom_prices: Default::default(),
@@ -246,6 +256,7 @@ impl Default for HudConfig {
             show_messages: true,
             show_requests: true,
             show_agent_flights: true,
+            auto_install_updates: false,
             client_prefs: BTreeMap::new(),
         }
     }

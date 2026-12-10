@@ -1,5 +1,5 @@
 //! Reads Claude Desktop's `oauth:tokenCacheV2` (`config.json`, Electron `safeStorage`)
-//! when Claude Code CLI has no credentials on disk, matching upstream `claude/desktop_token.rs`.
+//! independently of the Claude Code CLI sign-in.
 use super::account::{fetch_oauth_usage, parse_rate_limits_windows, resolve_plan};
 use crate::agents::crypto::unseal_safe_storage_dir;
 use crate::agents::types::{AccountQuotaView, QuotaStatus, ScanContext};
@@ -47,15 +47,30 @@ struct DesktopSignIn {
     plan_profile: Value,
 }
 
-fn find_best_token(ctx: &ScanContext) -> Option<DesktopSignIn> {
+fn read_cache(dir: &std::path::Path) -> Result<Option<Value>, &'static str> {
+    let raw = match fs::read_to_string(dir.join("config.json")) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("Claude Desktop's account cache could not be read."),
+    };
+    let cfg: Value = serde_json::from_str(&raw).map_err(|_| "Claude Desktop's account cache is being written or is invalid.")?;
+    let Some(encoded) = cfg[CACHE_KEY].as_str() else { return Ok(None); };
+    let unreadable = "Claude Desktop's account cache could not be decrypted for this Windows user.";
+    let sealed = STANDARD.decode(encoded.trim()).map_err(|_| unreadable)?;
+    let plain = unseal_safe_storage_dir(dir, "Claude", &sealed).map_err(|_| unreadable)?;
+    serde_json::from_str(&plain).map(Some).map_err(|_| "Claude Desktop's account cache uses an unknown format.")
+}
+
+fn find_best_token(ctx: &ScanContext) -> Result<Option<DesktopSignIn>, (QuotaStatus, &'static str)> {
     let mut best: Option<DesktopSignIn> = None;
+    let mut unread = None;
+    let mut expired = false;
     for dir in claude_desktop_dirs(ctx) {
-        let Ok(raw) = fs::read_to_string(dir.join("config.json")) else { continue; };
-        let Ok(cfg) = serde_json::from_str::<Value>(&raw) else { continue; };
-        let Some(encoded) = cfg[CACHE_KEY].as_str() else { continue; };
-        let Ok(sealed) = STANDARD.decode(encoded.trim()) else { continue; };
-        let Ok(plain) = unseal_safe_storage_dir(&dir, "Claude", &sealed) else { continue; };
-        let Ok(cache) = serde_json::from_str::<Value>(&plain) else { continue; };
+        let cache = match read_cache(&dir) {
+            Ok(Some(cache)) => cache,
+            Ok(None) => continue,
+            Err(reason) => { unread = Some(reason); continue; }
+        };
         let Some(map) = cache.as_object() else { continue; };
 
         for (key, entry) in map {
@@ -63,7 +78,9 @@ fn find_best_token(ctx: &ScanContext) -> Option<DesktopSignIn> {
             let Some((account, _)) = who.split_once('|') else { continue; };
             let expires = entry["expiresAt"].as_f64().unwrap_or(0.0) as i64;
             let Some(token) = entry["token"].as_str().filter(|t| !t.is_empty()) else { continue; };
-            if !scopes.split(' ').any(|s| s == "user:profile") || expires <= ctx.now_ms + 60_000 {
+            if !scopes.split(' ').any(|s| s == "user:profile") { continue; }
+            if expires <= ctx.now_ms + 60_000 {
+                expired = true;
                 continue;
             }
             let cand = DesktopSignIn {
@@ -82,34 +99,58 @@ fn find_best_token(ctx: &ScanContext) -> Option<DesktopSignIn> {
             }
         }
     }
-    best
+    if best.is_some() { return Ok(best); }
+    if expired { return Err((QuotaStatus::AuthRequired, "Open Claude Desktop to refresh its expired sign-in.")); }
+    if let Some(reason) = unread { return Err((QuotaStatus::Unavailable, reason)); }
+    Ok(None)
 }
 
 pub(super) fn poll_desktop_account(ctx: &ScanContext) -> Option<AccountQuotaView> {
-    let sign_in = find_best_token(ctx)?;
-    let limits = fetch_oauth_usage(&sign_in.token).ok()?;
-    let windows = parse_rate_limits_windows(&limits)?;
-    let email = fetch_desktop_email(&sign_in.token);
-    let plan = resolve_plan(&sign_in.plan_profile);
-    let st = if windows.iter().any(|w| w.used_pct.unwrap_or(0.0) >= 100.0) {
-        QuotaStatus::RateLimited
-    } else {
-        QuotaStatus::Ok
-    };
-    Some(AccountQuotaView {
-        id: format!("claude:{}", sign_in.account),
+    let mut view = AccountQuotaView {
+        id: "claude-desktop:local".to_owned(),
         agent: AgentKind::ClaudeCode,
-        provider: "Anthropic".to_owned(),
-        account_label: email.or(Some(sign_in.account)),
-        plan,
-        status: st,
-        windows,
+        provider: "Claude Desktop".to_owned(),
+        account_label: None,
+        plan: None,
+        status: QuotaStatus::Unavailable,
+        windows: vec![],
         balance: None,
         balance_currency: None,
         note: None,
         updated_at_ms: ctx.now_ms,
         reset_credits: None,
-    })
+    };
+    let sign_in = match find_best_token(ctx) {
+        Ok(Some(token)) => token,
+        Ok(None) => return None,
+        Err((status, note)) => {
+            view.status = status;
+            view.note = Some(note.into());
+            return Some(view);
+        }
+    };
+    view.id = format!("claude-desktop:{}", sign_in.account);
+    view.plan = resolve_plan(&sign_in.plan_profile);
+    match fetch_oauth_usage(&sign_in.token) {
+        Ok(limits) => {
+            view.windows = parse_rate_limits_windows(&limits).unwrap_or_default();
+            if view.windows.is_empty() {
+                view.note = Some("Claude Desktop did not report quota windows for this plan.".into());
+            } else {
+                view.status = if view.windows.iter().any(|w| w.used_pct.unwrap_or(0.0) >= 100.0) {
+                    QuotaStatus::RateLimited
+                } else { QuotaStatus::Ok };
+            }
+            view.account_label = fetch_desktop_email(&sign_in.token);
+        }
+        Err(error) if error == "auth_required" => {
+            view.status = QuotaStatus::AuthRequired;
+            view.note = Some("Open Claude Desktop to renew its sign-in.".into());
+        }
+        Err(error) => view.note = Some(error),
+    }
+    view.account_label = view.account_label.or(Some(sign_in.account));
+    Some(view)
 }
 
 fn fetch_desktop_email(token: &str) -> Option<String> {

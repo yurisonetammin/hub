@@ -12,6 +12,12 @@ import {
   pickText,
 } from "../settingsShared";
 import { SmallHUDPreview } from "./SmallHUDPreview";
+import {
+  DOCK_OPACITY_MAX,
+  DOCK_OPACITY_MIN,
+  resolveDockOpacity,
+  useDockOpacity,
+} from "./dockOpacity";
 
 function usageStyleSubtitle(style: UsageStyle, lang: ResolvedLanguage): string {
   switch (style) {
@@ -63,6 +69,7 @@ export function HudSection({
   const shortestFirst = cfg.shortest_window_first ?? false;
   const separatesAgents = cfg.separates_agents ?? false;
   const surfaceOpacity = cfg.surface_opacity ?? 0.92;
+  const [dockOpacity, setDockOpacity] = useDockOpacity();
 
   const patchVisual = (patch: VisualConfigPatch) => {
     void api.updateVisualConfig(patch);
@@ -224,6 +231,40 @@ export function HudSection({
         formatValue={(v) => `${Math.round(v * 100)}%`}
         onChange={(v) => patchVisual({ surface_opacity: v })}
       />
+
+      <SliderRow
+        label={t("hud.dock_transparency")}
+        subtitle={
+          dockOpacity === null
+            ? t("hud.dock_transparency_inherit")
+            : t("hud.dock_transparency_independent")
+        }
+        value={resolveDockOpacity(dockOpacity, surfaceOpacity)}
+        min={DOCK_OPACITY_MIN}
+        max={DOCK_OPACITY_MAX}
+        step={0.02}
+        formatValue={(v) => `${Math.round(v * 100)}%`}
+        onChange={(v) => setDockOpacity(v)}
+      />
+
+      <SettingsRow
+        title={t("hud.dock_transparency_reset")}
+        subtitle={t("hud.dock_transparency_reset_hint")}
+      >
+        <button
+          type="button"
+          disabled={dockOpacity === null}
+          onClick={() => setDockOpacity(null)}
+          className="rounded-md border px-2.5 py-1 text-[11px] transition hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+          style={{
+            borderColor: "var(--hud-border)",
+            backgroundColor: "var(--hud-card)",
+            color: "var(--hud-text-secondary)",
+          }}
+        >
+          {t("hud.dock_transparency_reset")}
+        </button>
+      </SettingsRow>
     </SettingsSection>
   );
 }

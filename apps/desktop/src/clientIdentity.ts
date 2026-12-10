@@ -2,7 +2,6 @@
 export function clientId(agent: string, surface?: string | null): string {
   const raw = (surface ?? "").trim().toLowerCase();
   if (agent === "codex" && raw === "desktop") return "codex-desktop";
-  if (agent === "codex" && (raw === "ide" || raw === "vscode")) return "codex-ide";
   if (
     agent === "claude_code" &&
     ["desktop", "claude-desktop", "claude-desktop-3p", "local-agent", "cowork"].includes(raw)

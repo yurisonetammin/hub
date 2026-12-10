@@ -88,6 +88,8 @@ export const ALL_AGENTS: AgentKind[] = [
   "doubao_desktop",
 ];
 
+const QWEN_WORK_META = m("千问办公", "QWw", "alibaba", P.emerald);
+
 export const AGENT_META: Record<AgentKind, AgentMeta> = {
   codex: m("Codex", "CX", "openai", P.emerald),
   antigravity: m("Antigravity", "AG", "google", P.sky),
@@ -111,7 +113,7 @@ export const AGENT_META: Record<AgentKind, AgentMeta> = {
   oh_my_pi: m("Oh My Pi", "OP", "pi", P.pink),
   qoder: m("Qoder", "QD", "alibaba", P.indigo),
   qoder_cn: m("Qoder CN", "QDc", "alibaba", P.indigo),
-  qoder_work: m("QoderWork", "QDw", "alibaba", P.purple),
+  qoder_work: QWEN_WORK_META,
   trae: m("TRAE", "TR", "bytedance", P.emerald),
   trae_cn: m("TRAE CN", "TRc", "bytedance", P.teal),
   devin: m("Devin", "DV", "cognition", P.cyan),
@@ -127,7 +129,7 @@ export const AGENT_META: Record<AgentKind, AgentMeta> = {
   roo_code: m("Roo Code", "RC", "cline", P.purple),
   goose: m("Goose", "GS", "block", P.lime),
   kimi_work: m("Kimi Work", "KW", "moonshot", P.cyan),
-  qwen_work: m("千问办公", "QWw", "alibaba", P.indigo),
+  qwen_work: QWEN_WORK_META,
   command_code: m("Command Code", "CM", "commandcode", P.lime),
   prime_agent: m("Prime Agent", "PA", "prime", P.amber),
   muse_code: m("Muse Code", "MU", "meta", P.rose),
@@ -146,6 +148,13 @@ export function getAgentMeta(agent: AgentKind | string): AgentMeta {
   return m(String(agent), String(agent).slice(0, 2).toUpperCase(), "other", P.slate);
 }
 
+export function accountProviderLabel(agent: AgentKind, provider?: string | null): string {
+  if (agent === "qoder_work" && /^qoder[-_ ]?work$/i.test(provider?.trim() ?? "")) {
+    return QWEN_WORK_META.label;
+  }
+  return provider || getAgentMeta(agent).label;
+}
+
 export const WEB_SIGN_IN_AGENTS: ReadonlySet<AgentKind> = new Set([
   "workbuddy",
   "cursor",
@@ -153,5 +162,4 @@ export const WEB_SIGN_IN_AGENTS: ReadonlySet<AgentKind> = new Set([
   "trae_cn",
   "qoder",
   "qoder_cn",
-  "qoder_work",
 ]);

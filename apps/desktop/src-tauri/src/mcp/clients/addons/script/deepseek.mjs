@@ -9,6 +9,10 @@ export function apply(ctx) {
   const hostFile = mailPath("hosts", host + ".json");
   let models;
   let catalogAt = 0;
+  // A Harness that turned out to have no session-only model selector:
+  // known once a session was made for it, and remembered while this Harness
+  // runs, so that no second empty session is made (agenthub 339d00e7).
+  let selectorMissing = false;
 
   function agents() {
     const list = ctx.agents?.list?.();
@@ -51,7 +55,10 @@ export function apply(ctx) {
     const next = new Set();
     for (const agent of agents()) {
       next.add(agent.id);
-      checkIn(agent.id, { status: status(agent), cwd: agent.cwd, title: agent.title || "DeepSeek Harness" });
+      checkIn(agent.id, {
+        status: status(agent), cwd: agent.cwd, title: agent.title || "DeepSeek Harness",
+        turn: running(agent) ? String(agent.phase.turn) : null,
+      });
     }
     for (const id of open) if (!next.has(id)) stopCheckIn(id);
     open.clear();
@@ -91,25 +98,62 @@ export function apply(ctx) {
 
   async function chooseModel(sessionId, model) {
     if (!model) return;
-    if (typeof controller()?.selectModel !== "function") throw new Error("Cannot select a model.");
-    const choice = defaults()?.currentSelection?.();
-    await controller().selectModel({ sessionId, ...model });
-    if (choice && typeof defaults()?.saveSelection === "function") {
-      await Promise.resolve(defaults().saveSelection(choice)).catch(() => {});
+    if (typeof controller()?.selectModel !== "function") {
+      selectorMissing = true;
+      throw new Error("This DeepSeek Harness exposes no session-only model selector.");
     }
+    await withDefaults(() => controller().selectModel({ sessionId, ...model }));
   }
 
   async function chooseEffort(sessionId, effort) {
     if (typeof effort !== "string" || !effort) return;
     const set = controller()?.setReasoningEffort;
     if (typeof set !== "function") return;
-    await set.call(controller(), { sessionId, effort }).catch(() => {});
+    await withDefaults(() => set.call(controller(), { sessionId, effort }).catch(() => {}));
   }
+
+  // A choice made for one session leaves the client's own defaults alone:
+  // what the person had selected is put back for the next session.
+  async function withDefaults(action) {
+    const choice = defaults()?.currentSelection?.();
+    try {
+      await action();
+    } finally {
+      if (choice && typeof defaults()?.saveSelection === "function") {
+        await Promise.resolve(defaults().saveSelection(choice)).catch(() => {});
+      }
+    }
+  }
+
+  // What the live catalog offers for one session-only choice, where this
+  // host has reported one; an unreported catalog leaves it to Agent HUD.
+  const offered = (model) => {
+    const row = models?.groups?.find((group) => group.id === model?.provider)?.models?.find((entry) => entry.id === model?.model);
+    return models ? Boolean(row) : true;
+  };
+  const effortOffered = (model, effort) => {
+    const row = models?.groups?.find((group) => group.id === model?.provider)?.models?.find((entry) => entry.id === model?.model);
+    return !Array.isArray(row?.supportedReasoningEfforts) || row.supportedReasoningEfforts.includes(effort);
+  };
 
   async function startSession(prompt) {
     let sessionId;
     try {
       if (typeof prompt.cwd !== "string" || !path.isAbsolute(prompt.cwd)) throw new Error("Invalid workspace.");
+      // Everything this host can take is checked before a session is made,
+      // so a choice it cannot honour leaves no empty session behind.
+      if (prompt.model) {
+        if (selectorMissing || typeof controller()?.selectModel !== "function") {
+          selectorMissing = true;
+          prompt.report({ refused: "This DeepSeek Harness exposes no session-only model selector." });
+          return;
+        }
+        if (!offered(prompt.model)) { prompt.report({ refused: "DeepSeek Harness does not offer the requested model." }); return; }
+        if (typeof prompt.reasoningEffort === "string" && prompt.reasoningEffort && !effortOffered(prompt.model, prompt.reasoningEffort)) {
+          prompt.report({ refused: "DeepSeek Harness does not offer that reasoning effort for this model." });
+          return;
+        }
+      }
       const workspaces = ctx.get?.("workspaceRegistry")?.list?.();
       const workspace = Array.isArray(workspaces) && workspaces.find((workspace) =>
         typeof workspace?.path === "string" && sameWorkspace(workspace.path, prompt.cwd));
@@ -117,7 +161,14 @@ export function apply(ctx) {
       sessionId = result?.sessionId;
       if (!validId(sessionId)) throw new Error("No session was returned.");
       prompt.report({ sessionId });
-      await chooseModel(sessionId, prompt.model);
+      try {
+        await chooseModel(sessionId, prompt.model);
+      } catch (error) {
+        // The selector this Harness advertised turned out not to select a
+        // session's model alone: remembered, so no second session is made.
+        selectorMissing = true;
+        throw error;
+      }
       await chooseEffort(sessionId, prompt.reasoningEffort);
       const response = await submit(sessionId, prompt, "queue");
       if (response?.accepted === false) { prompt.report({ sessionId, refused: "The first prompt was refused." }); return; }
@@ -127,14 +178,48 @@ export function apply(ctx) {
     }
   }
 
+  // Ends the session's turn in progress through Harness's own `cancel`, as
+  // its stop button does; messages queued after it stay queued. A stop that
+  // names a turn ends only that one, and is refused when another turn runs,
+  // so a stop never ends a turn its sender did not see.
+  async function halt(agent, prompt) {
+    const control = controller();
+    if (typeof control?.cancel !== "function") {
+      prompt.report({ refused: "This DeepSeek Harness host cannot stop a turn." });
+      return;
+    }
+    const turn = running(agent) ? String(agent.phase.turn) : undefined;
+    const named = typeof prompt.turn === "string" && prompt.turn !== "" ? prompt.turn : undefined;
+    if (turn === undefined && !pending.has(agent.id)) {
+      prompt.report({ refused: "No turn is in progress to stop." });
+      return;
+    }
+    if (named !== undefined && named !== turn) {
+      prompt.report({ refused: `Turn ${named} is no longer in progress. No turn was stopped.` });
+      return;
+    }
+    try {
+      const result = await control.cancel({ sessionId: agent.id });
+      if (result?.accepted === false) { prompt.report({ refused: String(result?.reason ?? "refused") }); return; }
+      // The turn it stopped is over, so nothing waits on an answer any more.
+      pending.delete(agent.id);
+      prompt.report({ stoppedAt: Date.now(), ...(turn === undefined ? {} : { stopped: turn }) });
+    } catch (error) {
+      prompt.report({ refused: String(error?.message ?? error) });
+    } finally {
+      handing.delete(agent.id);
+    }
+  }
+
   function poll() {
-    if (typeof controller()?.prompt !== "function") return;
+    if (typeof controller()?.prompt !== "function" && typeof controller()?.cancel !== "function") return;
     for (const agent of agents()) {
       if (handing.has(agent.id)) continue;
       const prompt = mailbox(agent.id);
       if (!prompt) continue;
       handing.add(agent.id);
-      void hand(agent, prompt);
+      if (prompt.mode === "stop") void halt(agent, prompt);
+      else void hand(agent, prompt);
     }
     if (typeof controller()?.create === "function") {
       const start = take(mailPath("starts", host));

@@ -1,18 +1,19 @@
-import { useEffect, useState } from "react";
-import { ChevronLeft, ExternalLink, RefreshCw } from "lucide-react";
-import { api } from "../../../api";
+import { useState } from "react";
+import { ChevronLeft, RefreshCw } from "lucide-react";
 import { AgentIcon } from "../../../components/AgentBadge";
-import { AccountQuotaSection } from "../../../components/AccountQuotaSection";
 import { BotMark } from "../../../components/BotMark";
 import { useI18n } from "../../../i18n";
 import type { HudSnapshotEx } from "../../../screenTypes";
-import type { HookConfigStatus, SessionUsageRef } from "../../../types";
+import type { HookConfigStatus } from "../../../types";
 import { ClientServices } from "./ClientServices";
+import { ClientCapabilities } from "./ClientCapabilities";
+import { ClientDeliveryRoutes } from "./ClientDeliveryRoutes";
+import { useClientDiagnostics } from "./clientDiagnostics";
 import { AgentHookCard } from "./AgentHookCard";
-import { WEB_SIGN_IN_AGENTS } from "./agentGroups";
+import { ClientInstallSection } from "./ClientInstallSection";
+import { ClientQuotaPane } from "./ClientQuotaPane";
 import type { ClientCard, ClientFeature } from "./clientModel";
 import {
-  SettingsRow,
   SettingsSection,
   SettingsStatusPill,
   SettingsSwitchRow,
@@ -39,21 +40,18 @@ export function ClientDetail({
 }) {
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
-  const [usage, setUsage] = useState<SessionUsageRef[]>([]);
-  const accounts = (snapshot.accounts ?? []).filter((account) => card.account_ids.includes(account.id));
-
-  useEffect(() => {
-    let alive = true;
-    setUsage([]);
-    void api.ledgerSessionUsage(8, card.id).then((rows) => {
-      if (alive) setUsage(rows);
-    }).catch(() => {
-      if (alive) setUsage([]);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [card.id]);
+  const [page, setPage] = useState<"messages" | "quota">("messages");
+  // Every backend answer about this client beside its card: the host's own
+  // message state, the diagnosed components and the delivery routes.
+  const diagnostics = useClientDiagnostics(card, onToast);
+  const capabilityInput = {
+    service: diagnostics.service,
+    mcpId: diagnostics.mcpId,
+    tools: diagnostics.mcp?.tools ?? null,
+    channel: diagnostics.mcp?.messages ?? null,
+    readFailed: diagnostics.readFailed,
+    routes: diagnostics.routes,
+  };
 
   const toggle = async (feature: ClientFeature, next: boolean) => {
     const key = feature.id === "notify" ? "notify_done" : feature.id === "auto_approve" ? "auto_approve" : feature.id;
@@ -78,7 +76,7 @@ export function ClientDetail({
         <BotMark agent={card.agent} mark={card.id} status="idle" size={36} enabled />
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-[15px] font-semibold" style={{ color: "var(--hud-text)" }}>{card.label}</h2>
-          <div className="text-[11px]" style={{ color: "var(--hud-text-muted)" }}>{card.id}</div>
+          <div className="text-[11px]" style={{ color: "var(--hud-text-muted)" }}>{card.legacy ? t("clients.legacy") : card.id}</div>
         </div>
         <SettingsStatusPill tone={card.presence === "open" ? "green" : card.presence === "not_installed" ? "neutral" : "amber"}>
           {t(`clients.presence_${card.presence}`)}
@@ -111,49 +109,32 @@ export function ClientDetail({
         ))}
       </SettingsSection>
 
-      <ClientServices key={card.id} card={card} onToast={onToast} />
-      {hookConfig && (
-        <AgentHookCard agent={card.agent} hookConfig={hookConfig} onRefreshDiagnostics={onRefreshDiagnostics} onToast={onToast} />
+      <div role="group" aria-label={t("clients.detail_pages")} className="inline-flex gap-1 rounded-lg border p-1"
+        style={{borderColor: "var(--hud-border)"}}>
+        {(["messages", "quota"] as const).map((item) => (
+          <button key={item} type="button" aria-pressed={page === item}
+            onClick={() => setPage(item)} className="rounded-md px-3 py-1.5 text-xs font-medium cursor-pointer"
+            style={page === item ? {background: "var(--hud-card)", color: "var(--hud-accent)"} : undefined}>
+            {t(`clients.page_${item}`)}
+          </button>
+        ))}
+      </div>
+
+      {page === "messages" ? (
+        <div id="client-page-messages" className="space-y-5">
+          <ClientCapabilities card={card} input={capabilityInput} />
+          <ClientDeliveryRoutes diagnostics={diagnostics} />
+          <ClientInstallSection key={`${card.id}-install`} card={card} onToast={onToast} />
+          <ClientServices diagnostics={diagnostics} />
+          {hookConfig && (
+            <AgentHookCard agent={card.agent} hookConfig={hookConfig} onRefreshDiagnostics={onRefreshDiagnostics} onToast={onToast} />
+          )}
+        </div>
+      ) : (
+        <ClientQuotaPane key={card.id} card={card} snapshot={snapshot}
+          quotaHint={describe(t, card.features.find((feature) => feature.id === "quota"))} onToast={onToast} />
       )}
 
-      <SettingsSection title={t("clients.feature_quota")}>
-        {card.merged && <SettingsRow title={t("clients.merged")} subtitle={card.merge_peers.join(", ")} />}
-        {accounts.length === 0 && (
-          <SettingsRow title={t("clients.quota_empty")} subtitle={describe(t, card.features.find((feature) => feature.id === "quota"))} />
-        )}
-        {(accounts.length > 0 || WEB_SIGN_IN_AGENTS.has(card.agent)) && (
-          <div className="px-3.5 py-2">
-            <AccountQuotaSection key={card.id} accounts={accounts} analytics={snapshot.account_analytics} onToast={onToast} clientAgent={card.agent} />
-          </div>
-        )}
-        {card.launch_path && (
-          <div className="px-3.5 pb-3">
-            <button type="button" className="inline-flex items-center gap-1 text-[12px] cursor-pointer" style={{ color: "var(--hud-accent)" }} onClick={() => void api.openClient(card.id).catch((err) => onToast(String(err)))}>
-              <ExternalLink className="h-3 w-3" />
-              {t("clients.launch")}
-            </button>
-          </div>
-        )}
-      </SettingsSection>
-
-      <SettingsSection
-        title={t("clients.usage")}
-        action={
-          <button type="button" className="text-[11px] cursor-pointer" style={{ color: "var(--hud-accent)" }} onClick={() => void api.openStatisticsWindow("sessions")}>
-            {t("clients.open_stats")}
-          </button>
-        }
-      >
-        {usage.length === 0 ? (
-          <SettingsRow title={t("clients.usage_empty")} subtitle={card.id.endsWith("desktop") || card.id.includes("-") ? undefined : t("clients.unknown_source")} />
-        ) : usage.slice(0, 8).map((row) => (
-          <SettingsRow
-            key={row.session_id}
-            title={row.title || row.session_id}
-            subtitle={row.total_tokens > 0 ? `${row.total_tokens} tok` : t("clients.usage_missing_tokens")}
-          />
-        ))}
-      </SettingsSection>
     </div>
   );
 }

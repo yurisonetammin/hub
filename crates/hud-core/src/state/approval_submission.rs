@@ -102,16 +102,12 @@ impl HudStateManager {
         let (risk_level, risk_reason) = assess_risk(&tool_name, &summary, &raw_args);
 
         let notify_ev: HudNotificationEvent;
-        let spawn_timeout: (String, u64);
+        let spawn_timeout: (String, Option<u64>);
 
         {
             let mut guard = self.inner.lock().expect("HudStateInner mutex poisoned");
             let requested_timeout = timeout_secs.unwrap_or(guard.config.approval_timeout_secs);
-            let effective_timeout = if native {
-                requested_timeout.clamp(5, 3_600)
-            } else {
-                crate::clients::effective_timeout(requested_timeout)
-            };
+            let effective_timeout = (!native).then(|| crate::clients::effective_timeout(requested_timeout));
             let prior_surface = guard
                 .sessions
                 .get(&session_id)
@@ -211,7 +207,7 @@ impl HudStateManager {
                 return rx;
             }
 
-            let expires_at_ms = now + (effective_timeout as i64) * 1000;
+            let expires_at_ms = effective_timeout.map_or(0, |secs| now + (secs as i64) * 1000);
             let status = if matches!(interaction, ApprovalInteraction::Question { .. }) {
                 SessionStatus::WaitingInput
             } else {
@@ -267,7 +263,7 @@ impl HudStateManager {
         self.emit_notification(notify_ev);
 
         let (approval_id, effective_timeout) = spawn_timeout;
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        if let (Some(effective_timeout), Ok(handle)) = (effective_timeout, tokio::runtime::Handle::try_current()) {
             let mgr = self.clone();
             handle.spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(effective_timeout)).await;

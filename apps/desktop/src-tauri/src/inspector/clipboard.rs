@@ -93,6 +93,7 @@ fn capture() -> Result<(u32, BrowserCapture), String> {
         return Ok((number, BrowserCapture {
             text: text.unwrap_or_default(),
             image: image.map(encode_png).transpose()?,
+            target: None,
         }));
     }
     Err("The clipboard changed during import. Try importing the new content.".into())

@@ -64,7 +64,7 @@ pub fn vendor_of(id: &str) -> Option<&'static str> {
 
 pub fn share_group(id: &str) -> Option<&'static str> {
     match id {
-        "codex" | "codex-desktop" | "codex-ide" => Some("codex-login"),
+        "codex" | "codex-desktop" => Some("codex-login"),
         "claude_code" | "claude-desktop" => Some("anthropic"),
         "glm" | "zcode" => Some("zhipu-coding"),
         _ => None,
@@ -104,6 +104,7 @@ fn apply_roles(list: &mut [ClientDef]) {
     set_flags(list, "minimax_code", F_QUOTA | F_LAUNCH | F_UNVERIFIED);
     if let Some(client) = list.iter_mut().find(|client| client.id == "qoder_work") {
         client.flags |= F_LEGACY;
+        client.label = registry::descriptor(AgentKind::QwenWork).label;
     }
 }
 

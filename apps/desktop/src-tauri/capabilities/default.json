@@ -6,6 +6,7 @@
     "hud-rail",
     "hud-rail-*",
     "hud-settings",
+    "hud-workspace",
     "hud-statistics"
   ],
   "permissions": [

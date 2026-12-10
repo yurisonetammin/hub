@@ -21,6 +21,8 @@ pub struct ScreenLayoutOverride {
     /// None shows everything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_filter: Option<Vec<AgentKind>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_notch_bubbles: Option<bool>,
 }
 
 /// One display's HUD view for the snapshot: identity, layout, and runtime
@@ -46,6 +48,7 @@ pub struct ScreenHudView {
     /// Agent kinds this screen's rail shows; empty means every session.
     #[serde(default)]
     pub agent_filter: Vec<AgentKind>,
+    pub merge_notch_bubbles: bool,
 }
 
 /// A stable, injective, Tauri-safe window label for a per-screen surface.

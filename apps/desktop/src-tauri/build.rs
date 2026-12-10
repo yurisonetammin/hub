@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=AGENT_HUD_UPDATE_URL");
+    println!("cargo:rerun-if-env-changed=AGENT_HUD_UPDATE_PUBKEY");
     setup_gnu_windres_shim_if_needed();
     tauri_build::build()
 }

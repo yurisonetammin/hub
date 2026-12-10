@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { HudPointerEvent, InteractiveRegion } from "./screenTypes";
 import type {
   AgentKind,
+  AntigravityQuotaEngine,
   AppearanceMode,
   ApprovalDecision,
   CustomPrice,
@@ -36,6 +37,8 @@ import type {
 export const api = {
   getSnapshot: () => invoke<HudSnapshot>("get_snapshot"),
   refreshAccountQuotas: () => invoke<HudSnapshot>("refresh_account_quotas"),
+  setAntigravityQuotaEngine: (engine: AntigravityQuotaEngine) =>
+    invoke<HudSnapshot>("set_antigravity_quota_engine", { engine }),
   configureRelay: (host: string, settings: RelaySettings) =>
     invoke<HudSnapshot>("configure_relay", { host, settings }),
   saveManualRelay: (host: string, settings: RelaySettings, apiKey: string | null) =>
@@ -79,6 +82,8 @@ export const api = {
     invoke<HudSnapshot>("set_screen_enabled", { screenId, enabled }),
   setScreenDockSide: (screenId: string, side: DockSide) =>
     invoke<HudSnapshot>("set_screen_dock_side", { screenId, side }),
+  setScreenNotchBubbles: (screenId: string, merged: boolean) =>
+    invoke<HudSnapshot>("set_screen_notch_bubbles", { screenId, merged }),
   setHudOnAllScreens: (enabled: boolean) =>
     invoke<HudSnapshot>("set_hud_on_all_screens", { enabled }),
   setScreenAgentFilter: (screenId: string, agents: AgentKind[]) =>

@@ -318,11 +318,8 @@ pub fn poll_accounts(ctx: &ScanContext) -> Vec<AccountQuotaView> {
             }
         }
     }
-    if results.iter().all(|v| v.windows.is_empty()) {
-        if let Some(desktop) = super::desktop_token::poll_desktop_account(ctx) {
-            results.retain(|v| v.id != desktop.id && !v.windows.is_empty());
-            results.push(desktop);
-        }
+    if let Some(desktop) = super::desktop_token::poll_desktop_account(ctx) {
+        results.push(desktop);
     }
     results
 }

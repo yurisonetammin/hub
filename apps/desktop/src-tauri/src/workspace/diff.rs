@@ -89,7 +89,7 @@ pub(crate) fn command(store: &Store, service: &Service, action: Action) -> Resul
             let cwd = cwd(store, &room, &path)?;
             let message = super::bounded(&message, 2000)?;
             super::git::git(&cwd, &["add", "-A"])?;
-            super::git::git(&cwd, &["-c", "user.name=Agent HUD", "-c", "user.email=hud@example.com", "commit", "-m", message])?;
+            super::git::git(&cwd, &commit_git_args(message))?;
             Ok(json!({ "committed": true }))
         }
         Action::Push { room, path } => {
@@ -101,7 +101,9 @@ pub(crate) fn command(store: &Store, service: &Service, action: Action) -> Resul
             let cwd = cwd(store, &room, &path)?;
             let title = super::bounded(&title, 200)?;
             let body = if body.trim().is_empty() { title.to_owned() } else { super::bounded(&body, 8000)?.to_owned() };
-            let output = std::process::Command::new("gh").args(["pr", "create", "--title", title, "--body", &body]).current_dir(&cwd).output().map_err(|error| format!("GitHub CLI (gh) was not found: {error}"))?;
+            let mut command = std::process::Command::new("gh");
+            hud_platform_win::process::configure_no_window(&mut command);
+            let output = command.args(["pr", "create", "--title", title, "--body", &body]).current_dir(&cwd).output().map_err(|error| format!("GitHub CLI (gh) was not found: {error}"))?;
             if !output.status.success() {
                 return Err(String::from_utf8_lossy(&output.stderr).chars().take(600).collect());
             }
@@ -130,7 +132,14 @@ pub fn worktree_patch(cwd: &Path) -> Result<String, String> {
     let untracked = super::git::git(cwd, &["ls-files", "--others", "--exclude-standard"])?;
     for file in untracked.lines().map(str::trim).filter(|line| !line.is_empty() && !line.ends_with(".lock")) {
         let body = std::fs::read(cwd.join(file)).unwrap_or_default();
-        if body.len() > 8000 || body.contains(&0) { continue; }
+        if body.contains(&0) {
+            text.push_str(&format!("\ndiff --git a/{file} b/{file}\nBinary file {file}\n"));
+            continue;
+        }
+        if body.len() > 8000 {
+            text.push_str(&format!("\ndiff --git a/{file} b/{file}\n--- /dev/null\n+++ b/{file}\n@@ truncated @@\n"));
+            continue;
+        }
         let body = String::from_utf8_lossy(&body);
         text.push_str(&format!("\ndiff --git a/{file} b/{file}\n--- /dev/null\n+++ b/{file}\n@@ -0,0 +1 @@\n"));
         for line in body.lines().take(200) {
@@ -140,6 +149,10 @@ pub fn worktree_patch(cwd: &Path) -> Result<String, String> {
         }
     }
     Ok(text)
+}
+
+fn commit_git_args(message: &str) -> Vec<&str> {
+    vec!["commit", "-m", message]
 }
 
 fn git_diff(cwd: &Path) -> Result<String, String> {
@@ -180,5 +193,16 @@ mod tests {
         let patch = worktree_patch(root).unwrap();
         assert!(patch.contains("a.txt"), "{patch}");
         assert!(patch.contains("+fresh") || patch.contains("new.txt"), "{patch}");
+        std::fs::write(root.join("big.txt"), "x".repeat(9000)).unwrap();
+        let patch = worktree_patch(root).unwrap();
+        assert!(patch.contains("big.txt"), "{patch}");
+        assert!(patch.contains("truncated"), "{patch}");
+    }
+
+    #[test]
+    fn commit_keeps_the_users_git_identity() {
+        let args = commit_git_args("ship");
+        assert_eq!(args, ["commit", "-m", "ship"]);
+        assert!(args.iter().all(|arg| !arg.contains("user.email") && !arg.contains("user.name")));
     }
 }

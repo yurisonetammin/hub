@@ -37,6 +37,40 @@ export function insertDraft(room: string, chat: string, token: string) {
   window.dispatchEvent(new CustomEvent("agent-hud-draft", { detail: { key, text: next } }));
 }
 
+export function stashDraft(storageKey: string, text?: string, image?: string) {
+  if (text?.trim()) {
+    const current = localStorage.getItem(storageKey) ?? "";
+    const next = current.trim() ? `${current}\n${text.trim()}` : text.trim();
+    localStorage.setItem(storageKey, next);
+    window.dispatchEvent(new CustomEvent("agent-hud-draft", { detail: { key: storageKey, text: next } }));
+  }
+  if (image) {
+    const saved = readList(`${storageKey}:images`);
+    const url = image.startsWith("data:") ? image : `data:image/png;base64,${image}`;
+    const next = [...saved, url].slice(-4);
+    localStorage.setItem(`${storageKey}:images`, JSON.stringify(next));
+    window.dispatchEvent(new CustomEvent("agent-hud-images", { detail: { images: next } }));
+  }
+}
+
+export function loadStashedImages(storageKey: string) {
+  return readList(`${storageKey}:images`).slice(0, 4);
+}
+
+export function clearStashedImages(storageKey: string) {
+  localStorage.removeItem(`${storageKey}:images`);
+  window.dispatchEvent(new CustomEvent("agent-hud-images", { detail: { images: [] } }));
+}
+
+function readList(key: string) {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(key) ?? "[]") as unknown;
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 export function useInspectorDraft(setDraft: (value: string | ((current: string) => string)) => void) {
   useEffect(() => {
     const events = listen<{ text?: string; image?: string }>("workspace://inspector-draft", event => {

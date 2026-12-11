@@ -38,5 +38,5 @@ pub use matrix::{Proof, Row};
 pub use own::{Lock, Noted, Notes};
 pub use probe::{Entry, EntryKind, Report, Source, State};
 pub use route::{OLDEST, OWN_FOLDER};
-pub use state::{About, Ask, Sent, StopReport, TurnEnd};
+pub use state::{About, Ask, Sent, StopReport, TurnEnd, TurnPiece};
 pub use wire::{AcpError, AgentCommand, SessionOption};

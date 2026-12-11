@@ -10,7 +10,7 @@ import { StageHost, type Stage } from "./StageHost";
 import { CommandPalette } from "./views/CommandPalette";
 import { TerminalDock } from "./views/TerminalDock";
 import { applyWorkspace, useEventCursor, type WorkspaceEvent } from "./workspaceEvents";
-import { stageAction } from "./workspaceApi";
+import { stageAction, stashDraft } from "./workspaceApi";
 import "./workspace.css";
 import "./panels.css";
 
@@ -40,9 +40,13 @@ export default function WorkspaceWindow({appearance}: {appearance: string}) {
   const [pathEntry, setPathEntry] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [inbox, setInbox] = useState(false);
-  const [stage, setStage] = useState<Stage>("group");
+  const [stage, setStage] = useState<Stage>(() => new URLSearchParams(window.location.search).get("chat") ? "managed" : "group");
   const [palette, setPalette] = useState(false);
-  const [chat, setChat] = useState("");
+  const [chat, setChat] = useState(() => new URLSearchParams(window.location.search).get("chat") ?? "");
+  const stageRef = useRef(stage);
+  const chatRef = useRef(chat);
+  stageRef.current = stage;
+  chatRef.current = chat;
   const [worktrees, setWorktrees] = useState<Worktree[] | null>(null);
   const [status, setStatus] = useState("");
   const [highlight, setHighlight] = useState(() => new URLSearchParams(window.location.search).get("task"));
@@ -87,12 +91,41 @@ export default function WorkspaceWindow({appearance}: {appearance: string}) {
         if (patched) { dataRef.current = patched; setData(patched); }
       });
     });
+    const seen = new Set<string>();
+    const applyCapture = (payload: { id?: string; text?: string; image?: string; target?: string } | null) => {
+      if (!active || !payload || (payload.target && payload.target !== "workspace")) return;
+      if (payload.id && seen.has(payload.id)) return;
+      if (payload.id) seen.add(payload.id);
+      const roomId = dataRef.current.room;
+      const key = stageRef.current === "managed" && chatRef.current ? `agent-hud-workspace-draft:chat:${chatRef.current}` : roomId ? `agent-hud-workspace-draft:${roomId}` : "";
+      if (key) stashDraft(key, payload.text, payload.image);
+      void invoke("take_workspace_inspector_draft").catch(() => {});
+    };
+    void invoke<{ id?: string; text?: string; image?: string; target?: string } | null>("take_workspace_inspector_draft").then(applyCapture).catch(() => {});
+    const drafts = listen<{ id?: string; text?: string; image?: string; target?: string }>("workspace://inspector-draft", event => applyCapture(event.payload));
+    const focusChat = listen<{ chat?: string; room?: string }>("workspace://focus-chat", event => {
+      if (!active) return;
+      const nextChat = event.payload.chat ?? "";
+      const nextRoom = event.payload.room;
+      setInbox(false);
+      setStage("managed");
+      setChat(nextChat);
+      if (nextRoom && nextRoom !== dataRef.current.room) {
+        void action<Snapshot>({ kind: "select_room", room: nextRoom }).then(next => { if (active) { adopt(next); setStage("managed"); setChat(nextChat); } });
+      }
+    });
+    const onSlash = (event: Event) => {
+      const command = (event as CustomEvent<string>).detail;
+      if (command === "review") { setInbox(false); setStage("diff"); }
+      if (command === "worktree" && dataRef.current.room) void action<Worktree[]>({ kind: "worktrees", room: dataRef.current.room }).then(setWorktrees);
+    };
+    window.addEventListener("agent-hud-slash", onSlash);
     const timer = window.setInterval(() => { if (active) refresh(); }, 30_000);
     const onKey = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); setPalette(value => !value); }
     };
     window.addEventListener("keydown", onKey);
-    return () => { active = false; window.clearInterval(timer); window.removeEventListener("keydown", onKey); void focus.then(off => off()); void events.then(off => off()); };
+    return () => { active = false; window.clearInterval(timer); window.removeEventListener("keydown", onKey); window.removeEventListener("agent-hud-slash", onSlash); void focus.then(off => off()); void events.then(off => off()); void drafts.then(off => off()); void focusChat.then(off => off()); };
   }, []);
 
   async function run(job: () => Promise<void>) {
@@ -226,7 +259,7 @@ export default function WorkspaceWindow({appearance}: {appearance: string}) {
         onChat={id => { setChat(id); setStage("managed"); setInbox(false); }} />
     </section>
     <aside className="wb-members">
-      {room && <PolicyControls policy={policy} members={data.members} disabled={busy} update={next => void run(async () => {
+      {room && <PolicyControls key={room.id} policy={policy} members={data.members} disabled={busy} update={next => void run(async () => {
         adopt(await action({kind: "update_policy", room: room.id, commander: next.commander, paused: next.paused, parallel: next.parallel}));
       })} saveBudget={(daily, task) => void run(async () => {
         adopt(await action({kind: "set_budget", room: room.id, daily, task}));

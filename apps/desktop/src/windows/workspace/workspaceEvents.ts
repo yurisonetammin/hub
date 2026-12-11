@@ -7,6 +7,8 @@ export interface WorkspaceEvent {
   chat?: string;
   key?: string;
   delta?: string;
+  role?: string;
+  kind?: string;
   item?: { id?: number; key?: string; role?: string; text?: string; kind?: string };
   status?: string;
   detail?: string | null;
@@ -41,10 +43,10 @@ export function applyConversation<T extends ConversationPatch>(chat: T, event: W
     const index = messages.findIndex(message => message.key === event.key);
     if (index >= 0) {
       const current = messages[index];
-      messages[index] = { ...current, text: current.text + event.delta };
+      messages[index] = { ...current, text: current.text + event.delta, role: event.role ?? current.role, kind: event.kind ?? current.kind };
     } else {
       const id = messages.reduce((max, message) => Math.max(max, message.id), 0) + 1;
-      messages.push({ id, key: event.key, role: "assistant", text: event.delta });
+      messages.push({ id, key: event.key, role: event.role || "assistant", text: event.delta, kind: event.kind });
     }
     return { ...chat, messages };
   }

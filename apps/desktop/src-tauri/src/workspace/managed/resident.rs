@@ -101,11 +101,16 @@ pub(super) fn serve(
         }
     };
     pid.store(warm.pid(), Ordering::SeqCst);
-    let mut seq = 1u64;
+    let mut seq = crate::workspace::checkpoint::next_seq(&store, &chat);
     loop {
-        let _ = crate::workspace::checkpoint::snapshot(Path::new(&entry.cwd), &chat, seq);
+        if let Ok(commit) = crate::workspace::checkpoint::snapshot(Path::new(&entry.cwd), &chat, seq) {
+            let _ = crate::workspace::checkpoint::remember(&store, &chat, seq, &commit);
+        }
         let result = warm.turn(&store, &chat, &request, &prompt, &controls, &deferred);
-        let _ = crate::workspace::checkpoint::snapshot(Path::new(&entry.cwd), &chat, seq.saturating_add(1));
+        let after = seq.saturating_add(1);
+        if let Ok(commit) = crate::workspace::checkpoint::snapshot(Path::new(&entry.cwd), &chat, after) {
+            let _ = crate::workspace::checkpoint::remember(&store, &chat, after, &commit);
+        }
         seq = seq.saturating_add(2);
         if result.as_ref().is_err_and(|error| closed(error)) {
             let detail = result.err().unwrap_or_else(|| "The session was closed.".into());
@@ -125,7 +130,7 @@ fn open(store: &Store, chat: &str, entry: &Chat, token: Option<&str>, controls: 
     match entry.engine.as_str() {
         "claude-code" => Ok(Warm::Claude(claude::open(store, chat, entry, token, controls, deferred, pid)?)),
         "codex" => Ok(Warm::Codex(codex::open(store, chat, entry, token, controls, deferred, pid)?)),
-        engine => Ok(Warm::Acp(Box::new(acp_session::open(store, engine, &entry.cwd, entry.native.clone(), controls, deferred)?))),
+        engine => Ok(Warm::Acp(Box::new(acp_session::open(store, engine, &entry.cwd, entry.native.clone(), token, controls, deferred)?))),
     }
 }
 

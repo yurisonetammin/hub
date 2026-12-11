@@ -6,7 +6,7 @@ use super::super::route;
 use super::super::state::{Queued, Sent};
 use super::super::wire::{self, AcpError, SessionOption};
 use super::Driver;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -20,7 +20,7 @@ impl Driver {
         route::no_command(text).map_err(AcpError::Failed)?;
         let made = self.ask(
             "session/new",
-            json!({ "cwd": folder, "mcpServers": [] }),
+            json!({ "cwd": folder, "mcpServers": self.mcp }),
             true,
         )?;
         let session = made["sessionId"]
@@ -92,17 +92,28 @@ impl Driver {
     /// The person's answer to a permission request: an option's id, or none
     /// to cancel the request.
     pub fn answer(&mut self, ask: u64, option: Option<&str>) -> Result<(), AcpError> {
+        self.answer_with(ask, option, None)
+    }
+
+    /// Answers a permission request. A question keeps `body`'s `answers`
+    /// instead of dropping the person's reply.
+    pub fn answer_with(&mut self, ask: u64, option: Option<&str>, body: Option<&Value>) -> Result<(), AcpError> {
         let at = self
             .asks
             .iter()
             .position(|waiting| waiting.id == ask)
             .ok_or_else(|| AcpError::Failed("no such request is waiting".to_owned()))?;
         let waiting = self.asks.remove(at);
-        let outcome = match option {
-            Some(option) => json!({ "outcome": { "outcome": "selected", "optionId": option } }),
-            None => json!({ "outcome": { "outcome": "cancelled" } }),
+        let mut outcome = match option {
+            Some(option) => json!({ "outcome": "selected", "optionId": option }),
+            None => json!({ "outcome": "cancelled" }),
         };
-        self.conn.send(&wire::response(&waiting.rpc, outcome))
+        if waiting.question {
+            if let Some(answers) = body.and_then(|body| body.get("answers")).filter(|answers| !answers.is_null()) {
+                outcome["answers"] = answers.clone();
+            }
+        }
+        self.conn.send(&wire::response(&waiting.rpc, json!({ "outcome": outcome })))
     }
 
     /// Stops a turn an earlier run of Agent HUD left in `session`: it is

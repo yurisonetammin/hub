@@ -146,6 +146,8 @@ fn handoff_room(store: &Store, service: &managed::Service, room: &str, chat: &st
     messages.extend(notes);
     let text = format!("{}\nModel: {}", handoff::prompt_from(&messages, Path::new(&entry.cwd)), model.unwrap_or("default"));
     let created = store.create_chat(room, &format!("handoff-{engine}"), &entry.cwd, engine)?;
+    store.save_chat_prefs(&created, model, entry.reasoning.as_deref(), &entry.sandbox, &entry.approval)?;
+    store.set_handoff_from(&created, chat)?;
     let request = Uuid::new_v4().to_string();
     if installed(engine) {
         service.launch(store, &created, &request, &text, None)?;

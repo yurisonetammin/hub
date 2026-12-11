@@ -55,15 +55,29 @@ pub fn reference(chat: &str, seq: u64) -> String {
     format!("refs/agent-hud/checkpoints/{chat}/{seq}")
 }
 
+pub fn next_seq(store: &super::store::Store, chat: &str) -> u64 {
+    store.next_checkpoint(chat).unwrap_or(1)
+}
+
+pub fn remember(store: &super::store::Store, chat: &str, seq: u64, commit: &str) -> Result<(), String> {
+    store.save_checkpoint(chat, seq, commit)
+}
+
 #[derive(serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Command {
     Create { room: String, chat: String, seq: u64 },
     Restore { room: String, chat: String, seq: u64 },
+    List { room: String, chat: String },
 }
 
 pub(crate) fn command(store: &super::store::Store, action: Command) -> Result<serde_json::Value, String> {
     let (room, chat, seq, restore_ref) = match action {
+        Command::List { room, chat } => {
+            let entry = store.chat(&chat)?;
+            if entry.room != room { return Err("That conversation is in another room.".into()); }
+            return Ok(serde_json::json!(store.checkpoints(&chat)?));
+        }
         Command::Create { room, chat, seq } => (room, chat, seq, false),
         Command::Restore { room, chat, seq } => (room, chat, seq, true),
     };
@@ -111,5 +125,20 @@ mod tests {
         assert!(!status.contains("a.txt"), "{status}");
         assert!(!status.contains("gone.txt"), "{status}");
         assert!(!first.is_empty());
+    }
+
+    #[test]
+    fn checkpoint_sequence_does_not_restart_when_the_store_reopens() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("ws.sqlite");
+        let store = crate::workspace::store::Store::initialize(path.clone()).unwrap();
+        let room = store.open_project(dir.path(), "Main").unwrap();
+        let chat = store.create_chat(&room, "Codex", dir.path().to_str().unwrap(), "codex").unwrap();
+        assert_eq!(next_seq(&store, &chat), 1);
+        remember(&store, &chat, 4, "abc").unwrap();
+        let reopened = crate::workspace::store::Store::initialize(path).unwrap();
+        assert_eq!(next_seq(&reopened, &chat), 5);
+        let listed = reopened.checkpoints(&chat).unwrap();
+        assert_eq!(listed[0]["seq"], 4);
     }
 }

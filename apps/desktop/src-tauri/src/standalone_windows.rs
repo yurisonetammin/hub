@@ -10,7 +10,7 @@ use hud_l10n::tr;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 mod workspace_window;
-pub(crate) use workspace_window::{open_workspace, show_workspace_task, spawn_open_workspace};
+pub(crate) use workspace_window::{focus_workspace_chat, open_workspace, show_workspace_task, spawn_open_workspace};
 
 static WINDOW_OPEN_LOCK: Mutex<()> = Mutex::new(());
 

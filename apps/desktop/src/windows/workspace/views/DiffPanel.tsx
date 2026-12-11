@@ -1,10 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useI18n } from "../../../i18n";
-import { workbenchAction } from "../workspaceApi";
+import { stageAction, workbenchAction } from "../workspaceApi";
 
 interface Part { file: string; header: string; body: string }
 interface Comment { id: string; file: string; line: number; side: string; body: string; resolved: number }
 interface DiffResult { parts?: Part[]; truncated?: boolean; hunks?: number }
+interface Tree { path: string; branch: string | null }
+interface Chat { id: string; name: string }
+interface Mark { seq: number }
 
 export function DiffPanel({ room, busy, run }: { room: string; busy: boolean; run: (job: () => Promise<void>) => void }) {
   const { t } = useI18n();
@@ -15,27 +18,59 @@ export function DiffPanel({ room, busy, run }: { room: string; busy: boolean; ru
   const [body, setBody] = useState("");
   const [note, setNote] = useState("");
   const [chat, setChat] = useState("");
-  const [seq, setSeq] = useState("1");
+  const [seq, setSeq] = useState("");
   const [message, setMessage] = useState("");
   const [title, setTitle] = useState("");
+  const [prBody, setPrBody] = useState("");
+  const [path, setPath] = useState("");
+  const [trees, setTrees] = useState<Tree[]>([]);
+  const [chats, setChats] = useState<Chat[]>([]);
+  const [marks, setMarks] = useState<Mark[]>([]);
   const files = [...new Set(parts.map(part => part.file))];
+  useEffect(() => {
+    void workbenchAction<Tree[]>({ kind: "worktrees", room }).then(setTrees).catch(() => setTrees([]));
+    void stageAction<Chat[]>("managed", "list", { room }).then(rows => { setChats(rows); setChat(current => current || rows[0]?.id || ""); }).catch(() => setChats([]));
+  }, [room]);
+  useEffect(() => {
+    if (!chat) { setMarks([]); return; }
+    void workbenchAction<Mark[]>({ kind: "checkpoint", action: { kind: "list", room, chat } }).then(rows => {
+      setMarks(rows);
+      setSeq(current => current || String(rows.at(-1)?.seq ?? ""));
+    }).catch(() => setMarks([]));
+  }, [room, chat]);
   const load = () => void run(async () => {
-    const diff = await workbenchAction<DiffResult>({ kind: "diff", action: { kind: "worktree_diff", room, path: "" } });
+    const diff = await workbenchAction<DiffResult>({ kind: "diff", action: { kind: "worktree_diff", room, path } });
     setParts(diff.parts ?? []);
     setFile(diff.parts?.[0]?.file ?? "");
     setNote(diff.truncated ? t("workspace.diff_truncated") : "");
     setComments(await workbenchAction<Comment[]>({ kind: "diff", action: { kind: "comments", room } }));
   });
+  const nextSeq = (marks.at(-1)?.seq ?? 0) + 1;
   return <div className="wb-stage">
-    <div className="wb-stage-bar"><strong>{t("workspace.diff_title")}</strong><button type="button" disabled={busy} onClick={load}>{t("workspace.refresh")}</button></div>
+    <div className="wb-stage-bar"><strong>{t("workspace.diff_title")}</strong>
+      <select aria-label={t("workspace.worktree_pick")} value={path} onChange={event => setPath(event.target.value)}>
+        <option value="">{t("workspace.worktree_root")}</option>
+        {trees.map(tree => <option key={tree.path} value={tree.path}>{tree.branch ?? tree.path}</option>)}
+      </select>
+      <button type="button" disabled={busy} onClick={load}>{t("workspace.refresh")}</button>
+    </div>
     <form className="wb-stage-form" onSubmit={event => {
       event.preventDefault();
-      void run(async () => { await workbenchAction({ kind: "checkpoint", action: { kind: "create", room, chat, seq: Number(seq) } }); });
+      void run(async () => {
+        await workbenchAction({ kind: "checkpoint", action: { kind: "create", room, chat, seq: nextSeq } });
+        setMarks(await workbenchAction({ kind: "checkpoint", action: { kind: "list", room, chat } }));
+      });
     }}>
-      <input aria-label={t("workspace.checkpoint_chat")} value={chat} required onChange={event => setChat(event.target.value)} />
-      <input aria-label={t("workspace.checkpoint_seq")} value={seq} onChange={event => setSeq(event.target.value)} />
-      <button disabled={busy}>{t("workspace.checkpoint")}</button>
-      <button type="button" disabled={busy} onClick={() => void run(async () => { await workbenchAction({ kind: "checkpoint", action: { kind: "restore", room, chat, seq: Number(seq) } }); })}>{t("workspace.checkpoint_restore")}</button>
+      <select aria-label={t("workspace.checkpoint_chat")} value={chat} required onChange={event => { setChat(event.target.value); setSeq(""); }}>
+        <option value="">{t("workspace.checkpoint_chat")}</option>
+        {chats.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </select>
+      <select aria-label={t("workspace.checkpoint_seq")} value={seq} onChange={event => setSeq(event.target.value)}>
+        <option value="">{t("workspace.checkpoint_pick")}</option>
+        {marks.map(mark => <option key={mark.seq} value={mark.seq}>{mark.seq}</option>)}
+      </select>
+      <button disabled={busy || !chat}>{t("workspace.checkpoint")}</button>
+      <button type="button" disabled={busy || !chat || !seq} onClick={() => void run(async () => { await workbenchAction({ kind: "checkpoint", action: { kind: "restore", room, chat, seq: Number(seq) } }); })}>{t("workspace.checkpoint_restore")}</button>
     </form>
     {note && <div className="wb-info">{note}</div>}
     <div className="wb-split">
@@ -45,7 +80,7 @@ export function DiffPanel({ room, busy, run }: { room: string; busy: boolean; ru
     <form className="wb-stage-form" onSubmit={event => {
       event.preventDefault();
       void run(async () => {
-        await workbenchAction({ kind: "diff", action: { kind: "add_comment", room, worktree_path: "", file_path: file, line_num: Number(line), side: "right", body } });
+        await workbenchAction({ kind: "diff", action: { kind: "add_comment", room, worktree_path: path, file_path: file, line_num: Number(line), side: "right", body } });
         setBody("");
         setComments(await workbenchAction<Comment[]>({ kind: "diff", action: { kind: "comments", room } }));
       });
@@ -56,20 +91,21 @@ export function DiffPanel({ room, busy, run }: { room: string; busy: boolean; ru
     </form>
     <form className="wb-stage-form" onSubmit={event => {
       event.preventDefault();
-      void run(async () => { await workbenchAction({ kind: "diff", action: { kind: "commit", room, path: "", message } }); setMessage(""); });
+      void run(async () => { await workbenchAction({ kind: "diff", action: { kind: "commit", room, path, message } }); setMessage(""); });
     }}>
       <input aria-label={t("workspace.commit_message")} value={message} required onChange={event => setMessage(event.target.value)} />
       <button disabled={busy}>{t("workspace.commit")}</button>
-      <button type="button" disabled={busy} onClick={() => void run(async () => { await workbenchAction({ kind: "diff", action: { kind: "push", room, path: "" } }); })}>{t("workspace.push")}</button>
+      <button type="button" disabled={busy} onClick={() => void run(async () => { await workbenchAction({ kind: "diff", action: { kind: "push", room, path } }); })}>{t("workspace.push")}</button>
     </form>
     <form className="wb-stage-form" onSubmit={event => {
       event.preventDefault();
       void run(async () => {
-        const result = await workbenchAction<{ url?: string }>({ kind: "diff", action: { kind: "create_pr", room, path: "", title, body: message } });
+        const result = await workbenchAction<{ url?: string }>({ kind: "diff", action: { kind: "create_pr", room, path, title, body: prBody } });
         setNote(result.url || t("workspace.create_pr"));
       });
     }}>
       <input aria-label={t("workspace.pr_title")} value={title} required onChange={event => setTitle(event.target.value)} />
+      <textarea aria-label={t("workspace.pr_body")} value={prBody} onChange={event => setPrBody(event.target.value)} />
       <button disabled={busy}>{t("workspace.create_pr")}</button>
       <button type="button" disabled={busy || !chat} onClick={() => void run(async () => { await workbenchAction({ kind: "diff", action: { kind: "send_comments_to_chat", room, chat } }); })}>{t("workspace.send_comments")}</button>
     </form>

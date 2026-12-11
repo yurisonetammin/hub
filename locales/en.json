@@ -1254,7 +1254,15 @@
   "workspace.quota_warning": "Quota warning",
   "workspace.quota_exhausted": "Quota exhausted",
   "workspace.checkpoint": "Checkpoint",
-  "workspace.checkpoint_chat": "Chat id",
+  "workspace.checkpoint_chat": "Chat",
   "workspace.checkpoint_seq": "Sequence",
-  "workspace.checkpoint_restore": "Restore checkpoint"
+  "workspace.checkpoint_restore": "Restore checkpoint",
+  "workspace.checkpoint_pick": "Choose a checkpoint",
+  "workspace.pr_body": "Pull request body",
+  "workspace.worktree_pick": "Worktree",
+  "workspace.worktree_root": "Project root",
+  "workspace.scope_turn": "This turn",
+  "workspace.scope_session": "This session",
+  "workspace.grid_focus": "Focus",
+  "workspace.grid_send": "Reply"
 }

@@ -198,10 +198,8 @@ mod tests {
     #[test]
     fn driver_runs_a_local_acp_stub() {
         let dir = TempDir::new().unwrap();
-        let short = PathBuf::from(format!(r"C:\Temp\h{}", std::process::id()));
-        let _ = fs::remove_dir_all(&short);
-        fs::create_dir_all(&short).unwrap();
-        fs::write(short.join("stub.rs"), r#"
+        let short = TempDir::new().unwrap();
+        fs::write(short.path().join("stub.rs"), r#"
 use std::io::{BufRead, Write};
 fn main() {
     let stdin = std::io::stdin();
@@ -222,10 +220,9 @@ fn main() {
     }
 }
 "#).unwrap();
-        let compiled = std::process::Command::new("rustc").current_dir(&short).arg("stub.rs").arg("-o").arg("stub.exe").output().expect("rustc");
+        let compiled = std::process::Command::new("rustc").current_dir(short.path()).arg("stub.rs").arg("-o").arg("stub.exe").output().expect("rustc");
         assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
-        let words = drive_prompt(&short.join("stub.exe"), &[], dir.path(), &dir.path().join("notes"), "say hello").unwrap();
-        let _ = fs::remove_dir_all(&short);
+        let words = drive_prompt(&short.path().join("stub.exe"), &[], dir.path(), &dir.path().join("notes"), "say hello").unwrap();
         assert_eq!(words, "stub-ok");
     }
 }

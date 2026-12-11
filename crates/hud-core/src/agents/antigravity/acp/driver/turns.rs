@@ -125,15 +125,33 @@ impl Driver {
         let Some(turn) = self.turns.get_mut(&session) else {
             return Ok(());
         };
-        if kind == "agent_message_chunk" {
-            if let Some(text) = update["content"]["text"].as_str() {
+        let piece = if kind == "agent_message_chunk" {
+            update["content"]["text"].as_str().map(|text| {
                 turn.words.push_str(text);
                 let over = turn.words.len().saturating_sub(SAID);
                 let cut = (over..=turn.words.len()).find(|at| turn.words.is_char_boundary(*at));
                 turn.words.drain(..cut.unwrap_or(0));
-            }
-        } else if kind != "user_message_chunk" {
-            turn.words.clear();
+                ("assistant", "text", "assistant", text.to_owned())
+            })
+        } else if kind == "agent_thought_chunk" {
+            update["content"]["text"].as_str().map(|text| ("thinking", "thinking", "thinking", text.to_owned()))
+        } else if kind == "tool_call" || kind == "tool_call_update" {
+            let key = update["toolCallId"].as_str().unwrap_or("tool");
+            let text = update["title"].as_str().map(str::to_owned).or_else(|| {
+                update.get("rawInput").filter(|value| !value.is_null()).map(|value| value.to_string())
+            }).unwrap_or_else(|| kind.to_owned());
+            Some(("tool", "tool", key, text))
+        } else {
+            None
+        };
+        if let Some((role, piece_kind, key, text)) = piece {
+            self.pieces.push(super::super::state::TurnPiece {
+                session,
+                role: role.to_owned(),
+                kind: piece_kind.to_owned(),
+                key: key.to_owned(),
+                text,
+            });
         }
         Ok(())
     }
@@ -183,6 +201,7 @@ impl Driver {
     /// `session/prompt`, replied to once the turn shows itself or the
     /// server has had `quiet` to turn it down.
     pub(super) fn prompt(&mut self, session: &str, text: &str) -> Result<(), AcpError> {
+        self.ended.remove(session);
         let id = self.request(
             "session/prompt",
             Some(session),
@@ -248,7 +267,11 @@ impl Driver {
                 route::NAME
             )));
         };
-        self.ask(method, json!({ "sessionId": session, "cwd": folder }), false)?;
+        let mut params = json!({ "sessionId": session, "cwd": folder });
+        if self.mcp.as_array().is_some_and(|rows| !rows.is_empty()) {
+            params["mcpServers"] = self.mcp.clone();
+        }
+        self.ask(method, params, false)?;
         self.open.insert(session.to_owned());
         Ok(())
     }

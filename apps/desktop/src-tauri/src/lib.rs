@@ -309,7 +309,7 @@ pub fn run() {
             hud_design::resolve_hud_design,
             hud_design::hud_capture_ready,
             inspector::inspector_info,
-            inspector::inspector_draft,
+            inspector::inspector_draft, inspector::take_workspace_inspector_draft,
             inspector::discard_inspector_draft,
             inspector::send_inspector_message,
             inspector::clipboard::clipboard_offer,

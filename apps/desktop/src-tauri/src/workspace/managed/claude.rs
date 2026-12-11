@@ -178,16 +178,19 @@ pub(super) fn turn(
                     store.chat_rich(chat, &format!("{request}:{id}:think"), "thinking", delta, "thinking", None, true)?;
                 }
             }
-            Some("assistant") if message["parent_tool_use_id"].is_null() => {
+            Some("assistant" | "user") if message["parent_tool_use_id"].is_null() => {
                 let content = &message["message"];
                 let id = content["id"].as_str().or_else(|| message["uuid"].as_str()).unwrap_or("assistant");
                 if let Some(parts) = content["content"].as_array() {
                     let text = parts.iter().filter_map(|part| part["text"].as_str()).collect::<Vec<_>>().join("\n");
-                    if !text.is_empty() && seen.insert(id.to_owned()) { store.chat_message(chat, &format!("{request}:{id}"), "assistant", &text, false)?; }
+                    if message["type"] == "assistant" && !text.is_empty() && seen.insert(id.to_owned()) {
+                        store.chat_message(chat, &format!("{request}:{id}"), "assistant", &text, false)?;
+                    }
                     for part in parts.iter().filter(|part| part["type"] == "tool_use" || part["type"] == "tool_result") {
                         if let Some(id) = part["id"].as_str().or_else(|| part["tool_use_id"].as_str()) {
                             let tool = part["name"].as_str().unwrap_or("tool");
-                            let output = part["content"].as_str().or_else(|| part["input"].as_str()).unwrap_or("");
+                            let content = json_text(&part["content"]);
+                            let output = if content.is_empty() { json_text(&part["input"]) } else { content };
                             let body = format!("{tool}\n{}", output.chars().take(16_000).collect::<String>());
                             let meta = serde_json::to_string(&json!({"name":tool,"isError":part["is_error"] == true})).ok();
                             store.chat_rich(chat, &format!("{request}:{id}"), "tool", &body, "tool", meta.as_deref(), false)?;
@@ -253,10 +256,39 @@ fn claude_reply(accept: bool, body: Option<&Value>, request: &Value) -> Value {
         return json!({"behavior":"deny","message":message});
     }
     let updated = match body.and_then(|body| body["kind"].as_str()) {
-        Some("question") => body.and_then(|body| body.get("answers")).cloned().unwrap_or_else(|| json!({})),
+        Some("question") => question_input(request, body.and_then(|body| body.get("answers")).unwrap_or(&json!({}))),
         _ => request["request"]["input"].clone(),
     };
     json!({"behavior":"allow","updatedInput":updated})
+}
+
+fn json_text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+fn question_input(request: &Value, answers: &Value) -> Value {
+    let mut input = request["request"]["input"].clone();
+    if !input.is_object() { input = json!({}); }
+    let mut written = serde_json::Map::new();
+    if let Some(questions) = input.get("questions").and_then(|item| item.as_array()) {
+        for question in questions {
+            let prompt = question["question"].as_str().unwrap_or("");
+            let key = question["id"].as_str().filter(|id| !id.trim().is_empty()).unwrap_or(prompt);
+            let answer = answers.get(key).or_else(|| answers.get(prompt)).or_else(|| answers.get("text"));
+            let text = answer.map(json_text).unwrap_or_default();
+            if !text.is_empty() && !prompt.is_empty() {
+                written.insert(prompt.to_owned(), json!(text));
+            }
+        }
+    }
+    if let Some(obj) = input.as_object_mut() {
+        obj.insert("answers".into(), Value::Object(written));
+    }
+    input
 }
 
 fn answer(pipe: &mut Rpc, request: &Value, result: Value) -> Result<(), String> {
@@ -285,8 +317,12 @@ mod tests {
         assert!(super::tool_allow("question", true, 0));
         assert!(super::tool_allow("plan", true, 0));
         assert!(!super::tool_allow("command", true, 0));
-        let reply = super::claude_reply(true, Some(&serde_json::json!({"kind":"question","answers":{"q":"yes"}})), &serde_json::json!({}));
-        assert_eq!(reply["updatedInput"]["q"], "yes");
+        let request = serde_json::json!({"request":{"input":{"questions":[{"id":"q","question":"Go?"}],"meta":"keep"}}});
+        let reply = super::claude_reply(true, Some(&serde_json::json!({"kind":"question","answers":{"q":"yes"}})), &request);
+        assert_eq!(reply["updatedInput"]["answers"]["Go?"], "yes");
+        assert_eq!(reply["updatedInput"]["meta"], "keep");
+        assert_eq!(reply["updatedInput"]["questions"][0]["id"], "q");
+        assert_eq!(super::json_text(&serde_json::json!({"command":"ls"})), "{\"command\":\"ls\"}");
         let denied = super::claude_reply(false, Some(&serde_json::json!({"kind":"plan","feedback":"narrow it"})), &serde_json::json!({}));
         assert_eq!(denied["message"], "narrow it");
     }

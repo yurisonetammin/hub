@@ -1254,7 +1254,15 @@
   "workspace.quota_warning": "额度预警",
   "workspace.quota_exhausted": "额度用尽",
   "workspace.checkpoint": "检查点",
-  "workspace.checkpoint_chat": "会话 id",
+  "workspace.checkpoint_chat": "会话",
   "workspace.checkpoint_seq": "序号",
-  "workspace.checkpoint_restore": "回滚到检查点"
+  "workspace.checkpoint_restore": "回滚到检查点",
+  "workspace.checkpoint_pick": "选择检查点",
+  "workspace.pr_body": "拉取请求正文",
+  "workspace.worktree_pick": "工作树",
+  "workspace.worktree_root": "项目根目录",
+  "workspace.scope_turn": "仅本回合",
+  "workspace.scope_session": "整个会话",
+  "workspace.grid_focus": "聚焦",
+  "workspace.grid_send": "回复"
 }

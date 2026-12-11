@@ -3,7 +3,7 @@
 use super::{acp, resident::{self, Deferred}, Control};
 use crate::workspace::store::Store;
 use hud_core::agents::antigravity::acp::Driver;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
@@ -15,13 +15,16 @@ pub(super) struct Live {
     engine: String,
 }
 
-pub(super) fn open(store: &Store, engine: &str, cwd: &str, native: Option<String>, controls: &Receiver<Control>, deferred: &Deferred) -> Result<Live, String> {
+pub(super) fn open(store: &Store, engine: &str, cwd: &str, native: Option<String>, token: Option<&str>, controls: &Receiver<Control>, deferred: &Deferred) -> Result<Live, String> {
     resident::poll_open(controls, deferred)?;
     let command = acp::command_for(engine).ok_or_else(|| format!("{engine} CLI was not found."))?;
     let notes = store.0.parent().ok_or("The workbench data folder is unavailable.")?.join("acp-sessions");
     let oldest = (engine == "antigravity").then_some(hud_core::agents::antigravity::acp::route::OLDEST);
-    let driver = Driver::start_with_policy(&command, hud_core::agents::antigravity::acp::Notes::at_prefix(notes, engine), Duration::from_secs(2), Duration::from_secs(120), oldest)
+    let mut driver = Driver::start_with_policy(&command, hud_core::agents::antigravity::acp::Notes::at_prefix(notes, engine), Duration::from_secs(2), Duration::from_secs(120), oldest)
         .map_err(|error| error.words().to_owned())?;
+    if let Some(token) = token.filter(|token| !token.is_empty()) {
+        driver.set_mcp_servers(mcp_servers(token));
+    }
     Ok(Live { driver, native, cwd: PathBuf::from(cwd), engine: engine.to_owned() })
 }
 
@@ -44,34 +47,43 @@ pub(super) fn turn(live: &mut Live, store: &Store, chat: &str, request: &str, te
         None => fresh(live, store, chat, &prompt)?,
     };
     let started = Instant::now();
+    let mut published = None;
+    let mut streamed = false;
     loop {
         for control in controls.try_iter() {
             match control {
                 Control::Evict => return Err(super::EVICTED.into()),
                 Control::Stop => { live.driver.cancel(&session); }
-                Control::Decide { token, accept, body: _ } => decide(live, &token, accept)?,
+                Control::Decide { token, accept, body } => {
+                    decide(live, &token, accept, body.as_ref())?;
+                    if published.as_deref() == Some(token.as_str()) { published = None; }
+                    store.chat_state(chat, "running", None, None)?;
+                }
                 other => resident::hold(deferred, other),
             }
         }
-        if let Some(ask) = live.driver.asks().first() {
-            let kind = if ask.question { "question" } else { "permissions" };
-            store.chat_state(chat, "approval", None, Some(&json!({
-                "token": ask.id.to_string(),
-                "description": format!("{}\n{}", ask.title, ask.input),
-                "allow": true,
-                "kind": kind,
-                "high_risk": crate::workspace::permissions::high_risk(&ask.title),
-            })))?;
+        streamed |= stream_updates(live, store, chat, request, &session)?;
+        if let Some(ask) = live.driver.asks().iter().find(|ask| ask.session == session) {
+            let token = ask.id.to_string();
+            let description = format!("{}\n{}", ask.title, ask.input);
+            let question = ask.question;
+            publish_approval(store, chat, &mut published, &token, &description, question)?;
+        } else if published.take().is_some() {
+            store.chat_state(chat, "running", None, None)?;
         }
-        if let Some(end) = live.driver.ended(&session).cloned() {
-            if let Some(words) = end.words.as_deref().filter(|words| !words.is_empty()) {
-                store.chat_rich(chat, &format!("{request}:acp"), "assistant", words, "text", None, false)?;
+        if !live.driver.turn_running(&session) {
+            if let Some(end) = live.driver.ended(&session).cloned() {
+                if !streamed {
+                    if let Some(words) = end.words.as_deref().filter(|words| !words.is_empty()) {
+                        store.chat_rich(chat, &format!("{request}:acp"), "assistant", words, "text", None, false)?;
+                    }
+                }
+                return match end.error {
+                    Some(error) => Ok(("failed", Some(error))),
+                    None if end.stop.as_deref() == Some("cancelled") => Ok(("interrupted", None)),
+                    None => Ok(("idle", None)),
+                };
             }
-            return match end.error {
-                Some(error) => Ok(("failed", Some(error))),
-                None if end.stop.as_deref() == Some("cancelled") => Ok(("interrupted", None)),
-                None => Ok(("idle", None)),
-            };
         }
         if started.elapsed() > Duration::from_secs(15 * 60) {
             return Err("The ACP turn did not finish.".into());
@@ -80,23 +92,93 @@ pub(super) fn turn(live: &mut Live, store: &Store, chat: &str, request: &str, te
     }
 }
 
+fn stream_updates(live: &mut Live, store: &Store, chat: &str, request: &str, session: &str) -> Result<bool, String> {
+    let mut any = false;
+    for piece in live.driver.drain_updates() {
+        if piece.session != session || piece.text.is_empty() { continue; }
+        any = true;
+        let append = piece.role != "tool";
+        store.chat_rich(chat, &format!("{request}:{}", piece.key), &piece.role, &piece.text, &piece.kind, None, append)?;
+    }
+    Ok(any)
+}
+
+pub(super) fn publish_approval(store: &Store, chat: &str, published: &mut Option<String>, token: &str, description: &str, question: bool) -> Result<bool, String> {
+    if published.as_deref() == Some(token) { return Ok(false); }
+    *published = Some(token.to_owned());
+    store.chat_state(chat, "approval", None, Some(&json!({
+        "token": token,
+        "description": description,
+        "allow": true,
+        "kind": if question { "question" } else { "permissions" },
+        "high_risk": crate::workspace::permissions::high_risk(description),
+    })))?;
+    Ok(true)
+}
+
 fn fresh(live: &mut Live, store: &Store, chat: &str, prompt: &str) -> Result<String, String> {
     let id = live.driver.new_session(&live.cwd, prompt, &[]).map_err(|error| error.words().to_owned())?;
-    if live.native.is_none() {
-        store.bind_chat(chat, &id)?;
-    }
+    if live.native.is_none() { store.bind_chat(chat, &id)?; }
     live.native = Some(id.clone());
     Ok(id)
 }
 
-fn decide(live: &mut Live, token: &str, accept: bool) -> Result<(), String> {
+fn decide(live: &mut Live, token: &str, accept: bool, body: Option<&Value>) -> Result<(), String> {
     let id: u64 = token.parse().map_err(|_| "The approval token is not an ACP request.".to_owned())?;
+    let waiting = live.driver.asks().iter().find(|ask| ask.id == id).cloned();
     let option = if accept {
-        live.driver.asks().iter().find(|ask| ask.id == id).and_then(|ask| {
-            ask.options.iter().find(|(_, kind)| kind.contains("allow")).or_else(|| ask.options.first()).map(|(option, _)| option.clone())
-        })
+        waiting.as_ref().and_then(|ask| preferred_option(ask, body))
     } else {
         None
     };
-    live.driver.answer(id, option.as_deref()).map_err(|error| error.words().to_owned())
+    let forwarded = body.filter(|_| waiting.as_ref().is_some_and(|ask| ask.question));
+    live.driver.answer_with(id, option.as_deref(), forwarded).map_err(|error| error.words().to_owned())
+}
+
+fn preferred_option(ask: &hud_core::agents::antigravity::acp::Ask, body: Option<&Value>) -> Option<String> {
+    let text = body.and_then(|body| body["answers"]["text"].as_str()).unwrap_or("");
+    ask.options.iter().find(|(option, kind)| !text.is_empty() && (option == text || kind == text))
+        .or_else(|| ask.options.iter().find(|(_, kind)| kind.contains("allow")))
+        .or_else(|| ask.options.first())
+        .map(|(option, _)| option.clone())
+}
+
+pub(super) fn mcp_servers(token: &str) -> Value {
+    let command = std::env::current_exe().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default();
+    json!([{
+        "name": "agent-hud",
+        "command": command,
+        "args": ["--mcp", "--client", "acp"],
+        "env": [{"name": "AGENT_HUD_MANAGED_TOKEN", "value": token}]
+    }])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn approval_is_published_once_and_decide_returns_to_running() {
+        let dir = crate::test_support::TempDir::new().unwrap();
+        let store = Store::initialize(dir.path().join("ws.sqlite")).unwrap();
+        let room = store.open_project(dir.path(), "Main").unwrap();
+        let chat = store.create_chat(&room, "Pi", dir.path().to_str().unwrap(), "pi").unwrap();
+        store.chat_state(&chat, "running", None, None).unwrap();
+        let mut published = None;
+        assert!(publish_approval(&store, &chat, &mut published, "7", "run tests", true).unwrap());
+        assert!(!publish_approval(&store, &chat, &mut published, "7", "run tests", true).unwrap());
+        assert_eq!(store.chat_snapshot(&chat).unwrap()["status"], "approval");
+        store.chat_state(&chat, "running", None, None).unwrap();
+        assert_eq!(store.chat_snapshot(&chat).unwrap()["status"], "running");
+        assert_eq!(store.chat_snapshot(&chat).unwrap()["approval"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn mcp_servers_carry_the_workspace_token() {
+        let servers = mcp_servers("token-1");
+        assert_eq!(servers[0]["env"][0]["name"], "AGENT_HUD_MANAGED_TOKEN");
+        assert_eq!(servers[0]["env"][0]["value"], "token-1");
+        assert_eq!(servers[0]["args"][0], "--mcp");
+        assert_eq!(servers[0]["args"][2], "acp");
+    }
 }

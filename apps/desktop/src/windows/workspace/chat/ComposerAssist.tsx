@@ -1,21 +1,22 @@
 import { useEffect, useState, type ClipboardEvent } from "react";
 import { useI18n } from "../../../i18n";
-import { workbenchAction } from "../workspaceApi";
+import { clearStashedImages, loadStashedImages, workbenchAction } from "../workspaceApi";
 
 const COMMANDS = ["review", "handoff", "worktree", "clear"] as const;
 
-export function ComposerAssist({ room, value, disabled, label, images, onChange, onCommand }: {
+export function ComposerAssist({ room, value, disabled, label, images, storageKey, onChange, onCommand }: {
   room: string;
   value: string;
   disabled: boolean;
   label: string;
   images: { current: string[] };
+  storageKey: string;
   onChange: (value: string) => void;
   onCommand?: (command: string) => void;
 }) {
   const { t } = useI18n();
   const [hits, setHits] = useState<string[]>([]);
-  const [skills, setSkills] = useState<{ id: string; name: string }[]>([]);
+  const [skills, setSkills] = useState<{ id: string; name: string; description?: string }[]>([]);
   const [count, setCount] = useState(0);
   const at = value.match(/(?:^|\s)@([^\s]*)$/);
   const slash = value.match(/(?:^|\s)\/([^\s]*)$/);
@@ -34,11 +35,28 @@ export function ComposerAssist({ room, value, disabled, label, images, onChange,
   useEffect(() => {
     if (!slash || !room) return;
     let live = true;
-    void workbenchAction<{ id: string; name: string }[]>({ kind: "skills", action: { kind: "list", room } })
+    void workbenchAction<{ id: string; name: string; description?: string }[]>({ kind: "skills", action: { kind: "list", room } })
       .then(rows => { if (live) setSkills(rows ?? []); })
       .catch(() => { if (live) setSkills([]); });
     return () => { live = false; };
   }, [room, Boolean(slash)]);
+
+  useEffect(() => {
+    const saved = loadStashedImages(storageKey);
+    if (saved.length) { images.current = saved; setCount(saved.length); }
+  }, [storageKey, images]);
+
+  useEffect(() => { setCount(images.current.length); }, [value, images]);
+
+  useEffect(() => {
+    const onImages = (event: Event) => {
+      const next = (event as CustomEvent<{ images?: string[] }>).detail?.images ?? [];
+      images.current = next.slice(0, 4);
+      setCount(images.current.length);
+    };
+    window.addEventListener("agent-hud-images", onImages);
+    return () => window.removeEventListener("agent-hud-images", onImages);
+  }, [images]);
 
   useEffect(() => {
     const onImage = (event: Event) => {
@@ -83,8 +101,11 @@ export function ComposerAssist({ room, value, disabled, label, images, onChange,
     </div>}
     {slash && <div className="wb-menu" role="listbox">
       {commands.map(command => <button type="button" key={command.id} onClick={() => {
-        if (command.id === "clear") { onChange(""); images.current = []; setCount(0); }
+        const skill = skills.find(item => item.name === command.id);
+        if (command.id === "clear") { onChange(""); images.current = []; setCount(0); clearStashedImages(storageKey); }
+        else if (skill) replaceToken(`/${slash[1]}`, `\n${skill.name}: ${skill.description ?? ""}\n`);
         else replaceToken(`/${slash[1]}`, "");
+        window.dispatchEvent(new CustomEvent("agent-hud-slash", { detail: command.id }));
         onCommand?.(command.id);
       }}>{command.label}</button>)}
     </div>}

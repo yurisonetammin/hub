@@ -183,6 +183,39 @@ fn a_message_goes_into_a_session_agent_hud_started_and_no_other() {
 }
 
 #[test]
+fn a_second_prompt_returns_the_second_text_not_the_first() {
+    let fixture = fixture("ok");
+    let (mut driver, session) = started(&fixture);
+    until(&mut driver, "the first turn's end", |d| !d.turn_running(&session));
+    let first = driver.ended(&session).and_then(|end| end.words.clone()).unwrap_or_default();
+    assert!(first.contains("Look at the failing test"), "{first}");
+    driver.send(&session, "second-only-text", &[]).unwrap();
+    if driver.turn_running(&session) {
+        assert!(driver.ended(&session).is_none(), "a running turn must not replay the previous end");
+    }
+    until(&mut driver, "the second turn's end", |d| !d.turn_running(&session));
+    let second = driver.ended(&session).and_then(|end| end.words.clone()).unwrap_or_default();
+    assert!(second.contains("second-only-text"), "{second}");
+    assert!(!second.contains("Look at the failing test"), "{second}");
+    driver.stop();
+}
+
+#[test]
+fn tool_calls_do_not_erase_the_streamed_turn() {
+    let fixture = fixture("stream");
+    let (mut driver, session) = started(&fixture);
+    until(&mut driver, "the streamed turn's end", |d| !d.turn_running(&session));
+    let words = driver.ended(&session).and_then(|end| end.words.clone()).unwrap_or_default();
+    assert!(words.contains("alpha-message"), "{words}");
+    assert!(words.contains("omega-message"), "{words}");
+    let pieces = driver.drain_updates();
+    assert!(pieces.iter().any(|piece| piece.kind == "thinking" && piece.text.contains("thinking-bit")), "{pieces:?}");
+    assert!(pieces.iter().any(|piece| piece.role == "tool" && piece.text.contains("run tests")), "{pieces:?}");
+    assert!(pieces.iter().any(|piece| piece.role == "assistant" && piece.text.contains("alpha-message")), "{pieces:?}");
+    driver.stop();
+}
+
+#[test]
 fn a_message_in_a_running_turn_waits_for_its_end() {
     let fixture = fixture("busy");
     let (mut driver, session) = started(&fixture);
@@ -332,7 +365,7 @@ fn a_second_copy_of_agent_hud_cannot_run_the_server_on_the_same_folder() {
 #[test]
 fn every_scenario_the_tests_play_is_one_the_simulated_server_has() {
     for scenario in [
-        "ok", "silent_new", "silent", "signed_out", "no_session", "busy", "noisy",
+        "ok", "silent_new", "silent", "signed_out", "no_session", "busy", "noisy", "stream",
     ] {
         assert!(fake::SCENARIOS.contains(&scenario), "{scenario}");
     }

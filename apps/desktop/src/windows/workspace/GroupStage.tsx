@@ -4,7 +4,7 @@ import { useI18n } from "../../i18n";
 import { ComposerAssist } from "./chat/ComposerAssist";
 import { MarkdownContent } from "./chat/MarkdownContent";
 import { TaskRelations, type Child, type Policy } from "./Coordination";
-import { useDraft, useInspectorDraft, workbenchAction } from "./workspaceApi";
+import { clearStashedImages, useDraft, workbenchAction } from "./workspaceApi";
 
 interface Member { id: string; name: string }
 export interface FeedEntry {
@@ -33,9 +33,9 @@ export function GroupStage<T extends Snapshot>({ data, busy, highlight, run, set
 }) {
   const { t } = useI18n();
   const room = data.room ?? "";
-  const [draft, setDraft] = useDraft(`agent-hud-workspace-draft:${room}`);
+  const draftKey = `agent-hud-workspace-draft:${room}`;
+  const [draft, setDraft] = useDraft(draftKey);
   const [recipient, setRecipient] = useState("");
-  useInspectorDraft(setDraft);
   const pane = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const request = useRef<{ key: string; id: string } | null>(null);
@@ -57,6 +57,7 @@ export function GroupStage<T extends Snapshot>({ data, busy, highlight, run, set
       setData(await workbenchAction<T>({ kind: "post", room, text: draft, bot: recipient || null, request: id, attachments }));
       setDraft("");
       images.current = [];
+      clearStashedImages(draftKey);
       localStorage.setItem(`agent-hud-workspace-draft:${room}`, "");
       atEnd.current = true;
       request.current = null;
@@ -86,7 +87,7 @@ export function GroupStage<T extends Snapshot>({ data, busy, highlight, run, set
         <option value="">{t("workspace.post_to_room")}</option>
         {data.members.map(member => <option key={member.id} value={member.id}>@{member.name}{member.id === policy.commander ? ` · ${t("workspace.commander")}` : ""}</option>)}
       </select>
-      <ComposerAssist room={room} value={draft} disabled={busy} label={t("workspace.message")} images={images} onChange={setDraft} onCommand={command => { if (command === "clear") setDraft(""); }} />
+      <ComposerAssist room={room} value={draft} disabled={busy} label={t("workspace.message")} images={images} storageKey={draftKey} onChange={setDraft} onCommand={command => { if (command === "clear") { setDraft(""); clearStashedImages(draftKey); } }} />
       <button className="wb-primary" disabled={busy || (!draft.trim() && images.current.length === 0)}><ArrowUp size={16} />{t(recipient ? "workspace.assign" : "workspace.send")}</button>
     </form>
   </>;

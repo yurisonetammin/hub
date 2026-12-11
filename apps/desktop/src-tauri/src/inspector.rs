@@ -92,6 +92,14 @@ impl Inspector {
         };
         *self.draft.lock().map_err(|e| e.to_string())? = Some(draft.clone());
         if workspace {
+            if let Err(error) = crate::standalone_windows::open_workspace(app) {
+                self.clear(&draft.id);
+                return Err(error);
+            }
+            let queued = self.draft.lock().map_err(|e| e.to_string())?.as_ref().map(|item| item.id.clone());
+            if queued.as_deref() != Some(draft.id.as_str()) {
+                return Err("The inspector draft was discarded.".into());
+            }
             if let Some(window) = app.get_webview_window("hud-workspace") {
                 let _ = window.show();
                 let _ = window.unminimize();
@@ -254,6 +262,22 @@ pub fn inspector_info(
         "endpoint": port.map(|port| format!("http://127.0.0.1:{port}/capture")),
         "token": inspector.token.as_str(),
     }))
+}
+
+#[tauri::command]
+pub fn take_workspace_inspector_draft(
+    window: WebviewWindow,
+    inspector: State<'_, Inspector>,
+) -> Result<Value, String> {
+    if window.label() != "hud-workspace" {
+        return Err("Open the project workbench to read this draft.".into());
+    }
+    let mut draft = inspector.draft.lock().map_err(|e| e.to_string())?;
+    let take = draft.clone().filter(|item| item.capture.target.as_deref() == Some("workspace"));
+    if take.is_some() {
+        *draft = None;
+    }
+    Ok(json!(take))
 }
 
 #[tauri::command]

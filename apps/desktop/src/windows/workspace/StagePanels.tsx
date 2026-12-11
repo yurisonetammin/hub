@@ -10,7 +10,7 @@ import { ToolCallCard } from "./chat/ToolCallCard";
 import { HandoffDialog } from "./HandoffDialog";
 import { ManagedCreateForm } from "./ManagedCreateForm";
 import { ManagedGrid } from "./views/ManagedGrid";
-import { stageAction, useDraft, useInspectorDraft } from "./workspaceApi";
+import { clearStashedImages, stageAction, useDraft } from "./workspaceApi";
 
 export { stageAction };
 
@@ -28,9 +28,9 @@ export function ManagedPanel({ room, selected, select }: { room: string; selecte
   const [creating, setCreating] = useState(false);
   const [handoff, setHandoff] = useState(false);
   const [layout, setLayout] = useState<1 | 2 | 4>(1);
-  const [draft, setDraft] = useDraft(`agent-hud-workspace-draft:chat:${selected || room}`);
+  const draftKey = `agent-hud-workspace-draft:chat:${selected || room}`;
+  const [draft, setDraft] = useDraft(draftKey);
   const images = useRef<string[]>([]);
-  useInspectorDraft(setDraft);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const request = useRef<{ text: string; id: string } | null>(null);
@@ -94,6 +94,7 @@ export function ManagedPanel({ room, selected, select }: { room: string; selecte
       adoptChat(await stageAction("managed", "send", { chat: selected, request: id, text: draft, attachments }));
       setDraft("");
       images.current = [];
+      clearStashedImages(draftKey);
       request.current = null;
       atEnd.current = true;
     });
@@ -140,12 +141,12 @@ export function ManagedPanel({ room, selected, select }: { room: string; selecte
       {current.queued?.map(item => <div key={item.id} className="wb-info">{t("workspace.queue")}: {item.text}
         <button type="button" disabled={busy} onClick={() => void run(async () => adoptChat(await stageAction("managed", "cancel_queued", { chat: selected, id: item.id })))}>{t("workspace.cancel")}</button>
       </div>)}
-      {layout > 1 && <ManagedGrid ids={[selected, ...list.map(item => item.id).filter(id => id !== selected)].slice(0, layout)} layout={layout} />}
+      {layout > 1 && <ManagedGrid ids={[selected, ...list.map(item => item.id).filter(id => id !== selected)].slice(0, layout)} layout={layout} onFocus={select} />}
       {current.approval && <InteractionCard approval={current.approval} disabled={busy} risk={t("workspace.high_risk")} allow={t("workspace.managed_allow")} deny={t("workspace.managed_deny")} onSubmit={(kind, fields) => void run(async () => {
         adoptChat(await stageAction("managed", kind, { chat: selected, ...fields }));
       })} />}
       <form className="wb-composer" onSubmit={running ? event => event.preventDefault() : send}>
-        <ComposerAssist room={room} value={draft} disabled={busy} label={t("workspace.message")} images={images} onChange={setDraft} onCommand={command => {
+        <ComposerAssist room={room} value={draft} disabled={busy} label={t("workspace.message")} images={images} storageKey={draftKey} onChange={setDraft} onCommand={command => {
           if (command === "clear") { setDraft(""); images.current = []; }
           if (command === "handoff") setHandoff(true);
         }} />

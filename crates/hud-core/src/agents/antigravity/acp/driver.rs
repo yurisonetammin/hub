@@ -14,7 +14,7 @@
 //! `Uncertain`: its words may have left, and it must not be sent again.
 use super::own::{Lock, Notes};
 use super::route;
-use super::state::{About, Ask, Queued, StopReport, Turn, TurnEnd};
+use super::state::{About, Ask, Queued, StopReport, Turn, TurnEnd, TurnPiece};
 use super::wire::{self, AcpError, AgentCommand, Conn};
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -58,6 +58,8 @@ pub struct Driver {
     asks: Vec<Ask>,
     ask_ids: u64,
     ended: HashMap<String, TurnEnd>,
+    pieces: Vec<TurnPiece>,
+    mcp: Value,
     unnoted: Option<String>,
     errors: Vec<AcpError>,
 }
@@ -102,6 +104,8 @@ impl Driver {
             asks: Vec::new(),
             ask_ids: 0,
             ended: HashMap::new(),
+            pieces: Vec::new(),
+            mcp: json!([]),
             unnoted: None,
             errors: Vec::new(),
         };
@@ -155,9 +159,25 @@ impl Driver {
         self.turns.contains_key(session)
     }
 
-    /// How the last turn in `session` ended.
+    /// How the last turn in `session` ended. A turn that is still running
+    /// hides the previous end, so a second prompt cannot replay it.
     pub fn ended(&self, session: &str) -> Option<&TurnEnd> {
-        self.ended.get(session)
+        if self.turns.contains_key(session) {
+            None
+        } else {
+            self.ended.get(session)
+        }
+    }
+
+    /// Text, thinking, and tool updates since the last drain. The driver's
+    /// own end buffer stays capped; these pieces are the uncut stream.
+    pub fn drain_updates(&mut self) -> Vec<TurnPiece> {
+        std::mem::take(&mut self.pieces)
+    }
+
+    /// MCP servers passed to the next `session/new` or session open.
+    pub fn set_mcp_servers(&mut self, servers: Value) {
+        self.mcp = if servers.is_array() { servers } else { json!([]) };
     }
 
     /// Why the session's folder could not be noted, where it could not.

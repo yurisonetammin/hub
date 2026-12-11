@@ -7,6 +7,7 @@ export interface ApprovalCard {
   allow: boolean;
   high_risk?: boolean;
   kind?: string;
+  permissions?: Record<string, unknown>;
 }
 
 export function InteractionCard({ approval, disabled, risk, allow, deny, onSubmit }: {
@@ -37,7 +38,8 @@ export function InteractionCard({ approval, disabled, risk, allow, deny, onSubmi
       <button type="button" disabled={disabled} onClick={() => send("decide_plan", { accept: false, feedback: text || null })}>{t("workspace.plan_reject")}</button>
     </>}
     {kind === "permissions" && <>
-      <button type="button" disabled={disabled} onClick={() => send("grant_permissions", { permissions: {}, scope: "turn" })}>{allow}</button>
+      <button type="button" disabled={disabled} onClick={() => send("grant_permissions", { permissions: approval.permissions ?? {}, scope: "turn" })}>{allow} · {t("workspace.scope_turn")}</button>
+      <button type="button" disabled={disabled} onClick={() => send("grant_permissions", { permissions: approval.permissions ?? {}, scope: "session" })}>{t("workspace.scope_session")}</button>
       <button type="button" disabled={disabled} onClick={() => send("approval", { accept: false })}>{deny}</button>
     </>}
     {kind === "elicitation" && <>

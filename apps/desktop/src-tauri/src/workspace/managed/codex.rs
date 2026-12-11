@@ -70,7 +70,7 @@ pub(super) fn turn(
 ) -> Result<(&'static str, Option<String>), String> {
     let native = session.native.clone();
     let server = &mut session.server;
-    let call = server.send("turn/start", json!({"threadId":native,"input":[{"type":"text","text":text,"text_elements":[]}]}))?;
+    let call = server.send("turn/start", json!({"threadId":native,"input":crate::workspace::attachments::codex_input(text)}))?;
     let mut turn_id = None::<String>;
     let mut pending_steer = None::<(u64, String, String)>;
     let mut stopped = None::<Instant>;
@@ -194,7 +194,7 @@ fn steer(
     pending: &mut Option<(u64, String, String)>,
 ) -> Result<(), String> {
     let sent = match turn_id {
-        Some(turn_id) => server.send("turn/steer", json!({"threadId":native,"turnId":turn_id,"input":[{"type":"text","text":text.clone(),"text_elements":[]}]})).ok(),
+        Some(turn_id) => server.send("turn/steer", json!({"threadId":native,"turnId":turn_id,"input":crate::workspace::attachments::codex_input(&text)})).ok(),
         None => None,
     };
     if resident::steer_route(true, turn_id.is_some(), sent.is_some()) == "queue" {
@@ -211,6 +211,7 @@ fn publish_approval(store: &Store, chat: &str, queue: &VecDeque<Approval>, stopp
         return store.chat_state(chat, "approval", None, Some(&json!({
             "token": next.token, "description": next.description, "allow": next.allow, "kind": next.kind,
             "high_risk": crate::workspace::permissions::high_risk(&next.description),
+            "permissions": next.requested,
         })));
     }
     store.chat_state(chat, "running", None, None)
@@ -238,10 +239,15 @@ fn card(message: &Value, kind: &str) -> Approval {
     }
 }
 
+fn granted_permissions(body: Option<&Value>, requested: &Value) -> Value {
+    let provided = body.and_then(|body| body.get("permissions")).cloned().unwrap_or(Value::Null);
+    if provided.as_object().is_some_and(|map| !map.is_empty()) { provided } else { requested.clone() }
+}
+
 pub(super) fn codex_result(kind: &str, accept: bool, body: Option<&Value>, requested: &Value) -> Value {
     match kind {
         "permissions" => json!({
-            "permissions": if accept { body.and_then(|body| body.get("permissions")).cloned().filter(|value| !value.is_null()).unwrap_or_else(|| requested.clone()) } else { json!({}) },
+            "permissions": if accept { granted_permissions(body, requested) } else { json!({}) },
             "scope": body.and_then(|body| body["scope"].as_str()).unwrap_or("turn"),
         }),
         "elicitation" => json!({
@@ -284,6 +290,11 @@ mod tests {
         let granted = codex_result("permissions", true, Some(&json!({"permissions":{"fs":"allow"},"scope":"session"})), &json!({}));
         assert_eq!(granted["permissions"]["fs"], "allow");
         assert_eq!(granted["scope"], "session");
+        let empty = codex_result("permissions", true, Some(&json!({"permissions":{},"scope":"turn"})), &json!({"fs":"write"}));
+        assert_eq!(empty["permissions"]["fs"], "write");
+        assert_eq!(empty["scope"], "turn");
+        let session = codex_result("permissions", true, Some(&json!({"permissions":{},"scope":"session"})), &json!({"fs":"write"}));
+        assert_eq!(session["scope"], "session");
         let declined = codex_result("elicitation", false, None, &json!({}));
         assert_eq!(declined["action"], "decline");
         let accepted = codex_result("elicitation", true, Some(&json!({"action":"accept","content":{"name":"Ada"}})), &json!({}));

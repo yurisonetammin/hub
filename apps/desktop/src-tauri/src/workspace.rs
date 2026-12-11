@@ -101,6 +101,13 @@ impl Workspace {
         self.0.as_ref().map_err(Clone::clone)
     }
 
+    pub fn focus_managed(&self, app: &AppHandle, chat: &str) -> Result<(), String> {
+        let store = self.store()?;
+        let entry = store.chat(chat)?;
+        store.select_room(&entry.room)?;
+        crate::standalone_windows::focus_workspace_chat(app, chat, &entry.room)
+    }
+
     pub fn annotate_receipts(&self, rows: &mut [Value]) {
         let Ok(tasks) = self.store().and_then(Store::transport_tasks) else { return };
         for row in rows {

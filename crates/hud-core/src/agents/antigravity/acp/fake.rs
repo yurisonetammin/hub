@@ -10,7 +10,7 @@ use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
 /// The scenarios it can be told to play, by `HUD_FAKE_AGY`.
-pub const SCENARIOS: [&str; 7] = [
+pub const SCENARIOS: [&str; 8] = [
     "ok",
     "silent_new",
     "silent",
@@ -18,6 +18,7 @@ pub const SCENARIOS: [&str; 7] = [
     "no_session",
     "busy",
     "noisy",
+    "stream",
 ];
 
 /// Runs the server until its input ends, then exits. Never returns.
@@ -100,19 +101,24 @@ pub fn run() -> ! {
                     turn = Some((id, session));
                     continue;
                 }
+                let said = params["prompt"].as_array().and_then(|items| items.first()).and_then(|item| item["text"].as_str()).unwrap_or("working on it");
+                if scenario == "stream" {
+                    for (kind, text) in [
+                        ("agent_message_chunk", "alpha-message"),
+                        ("agent_thought_chunk", "thinking-bit"),
+                        ("agent_message_chunk", "omega-message"),
+                    ] {
+                        write(&mut out, &chunk(&session, kind, text));
+                    }
+                    write(&mut out, &json!({
+                        "jsonrpc": "2.0", "method": "session/update",
+                        "params": { "sessionId": session, "update": { "sessionUpdate": "tool_call", "toolCallId": "tool-1", "title": "run tests" } }
+                    }));
+                    write(&mut out, &reply(&id, json!({ "stopReason": "end_turn" })));
+                    continue;
+                }
                 // The turn shows itself: the agent took the prompt.
-                let update = json!({
-                    "jsonrpc": "2.0",
-                    "method": "session/update",
-                    "params": {
-                        "sessionId": session,
-                        "update": {
-                            "sessionUpdate": "agent_message_chunk",
-                            "content": { "type": "text", "text": "working on it" },
-                        },
-                    },
-                });
-                write(&mut out, &update);
+                write(&mut out, &chunk(&session, "agent_message_chunk", said));
                 if scenario == "busy" {
                     server_id += 1;
                     let ask = json!({
@@ -155,6 +161,17 @@ pub fn run() -> ! {
     }
     let _ = out.flush();
     std::process::exit(0)
+}
+
+fn chunk(session: &str, kind: &str, text: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+            "sessionId": session,
+            "update": { "sessionUpdate": kind, "content": { "type": "text", "text": text } },
+        },
+    })
 }
 
 fn initialize(version: &str) -> Value {

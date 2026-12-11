@@ -1254,7 +1254,15 @@
   "workspace.quota_warning": "枠の警告",
   "workspace.quota_exhausted": "枠を使い切り",
   "workspace.checkpoint": "チェックポイント",
-  "workspace.checkpoint_chat": "会話 id",
+  "workspace.checkpoint_chat": "会話",
   "workspace.checkpoint_seq": "番号",
-  "workspace.checkpoint_restore": "チェックポイントへ戻す"
+  "workspace.checkpoint_restore": "チェックポイントへ戻す",
+  "workspace.checkpoint_pick": "チェックポイントを選ぶ",
+  "workspace.pr_body": "プルリクエスト本文",
+  "workspace.worktree_pick": "ワークツリー",
+  "workspace.worktree_root": "プロジェクトのルート",
+  "workspace.scope_turn": "このターン",
+  "workspace.scope_session": "このセッション",
+  "workspace.grid_focus": "フォーカス",
+  "workspace.grid_send": "返信"
 }

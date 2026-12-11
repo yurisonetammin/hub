@@ -6,7 +6,7 @@ use hud_platform_win::{
     jump_back::jump_to_session,
     process::wake_codex_thread,
 };
-use tauri::State;
+use tauri::{AppHandle, State};
 
 /// Whether `id` is a token-shaped identifier a client's deep link accepts:
 /// `bc-…` cloud agent ids, DeepSeek session ids, and the like. Long or
@@ -65,7 +65,9 @@ fn session_deep_link(
 
 #[tauri::command]
 pub fn jump_to_session_cmd(
+    app: AppHandle,
     state: State<'_, AppSharedState>,
+    workspace: State<'_, crate::workspace::Workspace>,
     session_id: String,
     agent: Option<AgentKind>,
     cwd: Option<String>,
@@ -93,6 +95,10 @@ pub fn jump_to_session_cmd(
         .or_else(|| meta.as_ref().and_then(|(_, _, surf)| surf.clone()));
     let pid = live.as_ref().and_then(|s| s.pid);
 
+    if let Some(chat) = session_id.strip_prefix("workspace-managed:") {
+        workspace.focus_managed(&app, chat)?;
+        return Ok(resolved_title);
+    }
     if let Some(url) = session_deep_link(
         resolved_agent,
         &session_id,

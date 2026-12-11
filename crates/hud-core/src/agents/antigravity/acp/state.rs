@@ -80,6 +80,16 @@ pub struct StopReport {
     pub lock_released: bool,
 }
 
+/// One piece of a turn the workbench can store without the driver's cap.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnPiece {
+    pub session: String,
+    pub role: String,
+    pub kind: String,
+    pub key: String,
+    pub text: String,
+}
+
 /// A turn Agent HUD sent that has not ended, in one session.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Turn {

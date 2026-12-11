@@ -13,12 +13,14 @@ impl Store {
         self.emit(WorkspaceEvent::RoomChanged { seq: 0, room: room.to_owned() });
     }
 
-    pub(super) fn chat_delta(&self, chat: &str, key: &str, delta: &str) {
+    pub(super) fn chat_delta(&self, chat: &str, key: &str, delta: &str, role: &str, kind: &str) {
         self.emit(WorkspaceEvent::ChatDelta {
             seq: 0,
             chat: chat.to_owned(),
             key: key.to_owned(),
             delta: delta.to_owned(),
+            role: Some(role.to_owned()),
+            kind: Some(kind.to_owned()),
         });
     }
 

@@ -211,7 +211,7 @@ impl Store {
             |row| Ok((row.get(0)?, row.get(1)?)),
         ).map_err(error)?;
         if append {
-            self.chat_delta(chat, key, text);
+            self.chat_delta(chat, key, text, role, "text");
         } else {
             self.chat_item(chat, json!({"id": seq, "key": key, "role": role, "text": stored}));
         }

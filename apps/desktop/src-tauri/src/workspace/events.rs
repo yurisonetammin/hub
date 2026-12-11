@@ -12,7 +12,7 @@ const CAPACITY: usize = 500;
 #[derive(Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WorkspaceEvent {
-    ChatDelta { seq: u64, chat: String, key: String, delta: String },
+    ChatDelta { seq: u64, chat: String, key: String, delta: String, #[serde(default, skip_serializing_if = "Option::is_none")] role: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] kind: Option<String> },
     ChatItem { seq: u64, chat: String, item: Value },
     ChatState { seq: u64, chat: String, status: String, detail: Option<String>, approval: Option<Value> },
     RoomChanged { seq: u64, room: String },

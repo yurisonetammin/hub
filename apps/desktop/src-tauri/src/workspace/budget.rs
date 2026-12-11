@@ -93,20 +93,51 @@ fn attach_quota(manager: &HudStateManager, value: &mut Value) {
 
 fn apply_costs(manager: &HudStateManager, store: &Store, room: &str, value: &mut Value) {
     let Ok(rows) = store.ledger_tasks(room) else { return };
-    for (task, engine, native) in rows {
-        let Some(agent) = kind_of(&engine) else { continue };
-        let Some(detail) = manager.ledger_session_detail(agent, &native) else { continue };
+    for (task, cost, input, output, cache) in unique_costs(&rows, |engine, native| {
+        let agent = kind_of(engine)?;
+        let detail = manager.ledger_session_detail(agent, native)?;
         let input = i64::try_from(detail.totals.tokens.input).unwrap_or(i64::MAX);
         let output = i64::try_from(detail.totals.tokens.output).unwrap_or(i64::MAX);
         let cache = i64::try_from(detail.totals.tokens.cache_read).unwrap_or(i64::MAX);
-        let _ = store.note_cost(&task, detail.totals.cost_usd, input, output, cache);
-        if let Some(item) = value.get_mut("items").and_then(|items| items.as_array_mut()).and_then(|items| items.iter_mut().find(|item| item["id"] == task)) {
-            item["costUsd"] = json!(detail.totals.cost_usd);
-            item["tokensIn"] = json!(input);
-            item["tokensOut"] = json!(output);
-            item["tokensCache"] = json!(cache);
-            item["costKnown"] = json!(true);
+        Some((detail.totals.cost_usd, input, output, cache))
+    }) {
+        let _ = store.note_cost(&task, cost, input, output, cache);
+        paint_cost(value, &task, cost, input, output, cache);
+    }
+}
+
+/// One native session total is stored on a single task. Later rows of the same session are zero.
+fn unique_costs(rows: &[(String, String, String)], mut cost_of: impl FnMut(&str, &str) -> Option<(f64, i64, i64, i64)>) -> Vec<(String, f64, i64, i64, i64)> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut priced = Vec::new();
+    for (task, engine, native) in rows {
+        let key = format!("{engine}\0{native}");
+        if seen.contains(&key) {
+            priced.push((task.clone(), 0.0, 0, 0, 0));
+            continue;
         }
+        if let Some((cost, input, output, cache)) = cost_of(engine, native) {
+            seen.insert(key);
+            priced.push((task.clone(), cost, input, output, cache));
+        }
+    }
+    priced
+}
+
+fn paint_cost(value: &mut Value, task: &str, cost: f64, input: i64, output: i64, cache: i64) {
+    if let Some(item) = value.get_mut("items").and_then(|items| items.as_array_mut()).and_then(|items| items.iter_mut().find(|item| item["id"] == task)) {
+        item["costUsd"] = json!(cost);
+        item["tokensIn"] = json!(input);
+        item["tokensOut"] = json!(output);
+        item["tokensCache"] = json!(cache);
+        item["costKnown"] = json!(true);
+    }
+}
+
+#[cfg(test)]
+fn attribute_once(store: &Store, rows: &[(String, String, String)], cost: f64) {
+    for (task, amount, input, output, cache) in unique_costs(rows, |_, _| Some((cost, 0, 0, 0))) {
+        let _ = store.note_cost(&task, amount, input, output, cache);
     }
 }
 
@@ -145,5 +176,55 @@ mod tests {
         assert_eq!(value["quotaKnown"], false);
         assert_eq!(value["quotaStatus"], "unknown");
         assert!(value.get("usedPct").is_none());
+    }
+
+    fn tasks(store: &Store, room: &str, chat_name: &str) -> (String, Vec<(String, String, String)>) {
+        let dir = store.0.parent().unwrap();
+        let chat = store.create_chat(room, chat_name, dir.to_str().unwrap(), "codex").unwrap();
+        store.bind_chat(&chat, "native-1").unwrap();
+        let bot = store.snapshot(Some(room)).unwrap()["members"][0]["id"].as_str().unwrap().to_owned();
+        for (id, prompt) in [("t1", "one"), ("t2", "two"), ("t3", "three")] {
+            store.assign(room, &bot, prompt, id).unwrap();
+        }
+        (chat, store.ledger_tasks(room).unwrap())
+    }
+
+    fn paused(store: &Store, room: &str) -> bool {
+        store.snapshot(Some(room)).unwrap()["policy"]["paused"].as_bool().unwrap_or(false)
+    }
+
+    fn spent(store: &Store, room: &str) -> f64 {
+        store.snapshot(Some(room)).unwrap()["items"].as_array().unwrap().iter().map(|item| item["costUsd"].as_f64().unwrap_or(0.0)).sum()
+    }
+
+    #[test]
+    fn one_session_cost_is_not_multiplied_across_tasks() {
+        let dir = crate::test_support::TempDir::new().unwrap();
+        let store = Store::initialize(dir.path().join("ws.sqlite")).unwrap();
+        let room = store.open_project(dir.path(), "Main").unwrap();
+        let (_chat, rows) = tasks(&store, &room, "Codex");
+        assert_eq!(rows.len(), 3);
+        store.set_budgets(&room, Some(5.0), None).unwrap();
+        attribute_once(&store, &rows, 2.0);
+        assert!((spent(&store, &room) - 2.0).abs() < 1e-9);
+        assert!(store.claim().unwrap().is_some());
+        assert!(!paused(&store, &room));
+        let rows = store.ledger_tasks(&room).unwrap();
+        attribute_once(&store, &rows, 5.0);
+        assert!((spent(&store, &room) - 5.0).abs() < 1e-9);
+        assert!(store.claim().unwrap().is_none());
+        assert!(paused(&store, &room));
+    }
+
+    #[test]
+    fn task_budget_still_pauses_on_the_real_session_total() {
+        let dir = crate::test_support::TempDir::new().unwrap();
+        let store = Store::initialize(dir.path().join("ws.sqlite")).unwrap();
+        let room = store.open_project(dir.path(), "Main").unwrap();
+        let (_chat, rows) = tasks(&store, &room, "Codex");
+        store.set_budgets(&room, Some(100.0), Some(2.0)).unwrap();
+        attribute_once(&store, &rows, 2.0);
+        assert!(store.claim().unwrap().is_none());
+        assert!(paused(&store, &room));
     }
 }

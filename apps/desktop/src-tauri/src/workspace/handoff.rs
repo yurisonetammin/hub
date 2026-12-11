@@ -57,4 +57,25 @@ mod tests {
         assert!(text.contains("Parser kept"), "{text}");
         assert!(text.contains("Session messages"), "{text}");
     }
+
+    #[test]
+    fn transcript_keeps_the_latest_messages_in_order_and_handoff_saves_the_model() {
+        let dir = crate::test_support::TempDir::new().unwrap();
+        let store = crate::workspace::store::Store::initialize(dir.path().join("ws.sqlite")).unwrap();
+        let room = store.open_project(dir.path(), "Main").unwrap();
+        let chat = store.create_chat(&room, "Codex", dir.path().to_str().unwrap(), "codex").unwrap();
+        for index in 0..45 {
+            store.chat_message(&chat, &format!("m{index}"), "user", &format!("message-{index}"), false).unwrap();
+        }
+        let messages = store.transcript(&chat).unwrap();
+        assert_eq!(messages.len(), 40);
+        assert!(messages[0].contains("message-5"), "{messages:?}");
+        assert!(messages.last().unwrap().contains("message-44"), "{messages:?}");
+        let created = store.create_chat(&room, "handoff-pi", dir.path().to_str().unwrap(), "pi").unwrap();
+        store.save_chat_prefs(&created, Some("pi-model"), None, "workspace-write", "on-request").unwrap();
+        store.set_handoff_from(&created, &chat).unwrap();
+        let entry = store.chat(&created).unwrap();
+        assert_eq!(entry.model.as_deref(), Some("pi-model"));
+        assert_eq!(store.handoff_from(&created).unwrap().as_deref(), Some(chat.as_str()));
+    }
 }

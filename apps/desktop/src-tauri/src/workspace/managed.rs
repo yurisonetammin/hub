@@ -98,6 +98,7 @@ pub(crate) enum Action {
     DecidePlan { chat: String, token: String, accept: bool, #[serde(default)] feedback: Option<String> },
     AnswerElicitation { chat: String, token: String, action: String, #[serde(default)] content: Option<Value> },
     GrantPermissions { chat: String, token: String, permissions: Value, scope: String },
+    UpdatePrefs { chat: String, #[serde(default)] model: Option<String>, #[serde(default)] reasoning: Option<String>, #[serde(default)] sandbox: Option<String>, #[serde(default)] approval: Option<String> },
 }
 
 impl Service {
@@ -189,6 +190,15 @@ impl Service {
             Action::DecidePlan { chat, token, accept, feedback } => return self.reply(store, chat, token, accept, json!({"kind":"plan","feedback":feedback})),
             Action::AnswerElicitation { chat, token, action, content } => return self.reply(store, chat, token, action != "decline", json!({"kind":"elicitation","action":action,"content":content})),
             Action::GrantPermissions { chat, token, permissions, scope } => return self.reply(store, chat, token, true, json!({"kind":"permissions","permissions":permissions,"scope":scope})),
+            Action::UpdatePrefs { chat, model, reasoning, sandbox, approval } => {
+                let cur = store.chat(&chat)?;
+                let m = match model { Some(ref v) => driver::safe_token(Some(v)), None => cur.model.as_deref() }.map(str::to_owned);
+                let r = match reasoning { Some(ref v) => driver::safe_token(Some(v)), None => cur.reasoning.as_deref() }.map(str::to_owned);
+                let s = preference(sandbox.as_deref(), &["read-only", "workspace-write", "danger-full-access"], &cur.sandbox).to_owned();
+                let a = preference(approval.as_deref(), &["untrusted", "on-failure", "on-request", "never"], &cur.approval).to_owned();
+                store.save_chat_prefs(&chat, m.as_deref(), r.as_deref(), &s, &a)?;
+                chat
+            }
         };
         store.chat_snapshot(&chat)
     }

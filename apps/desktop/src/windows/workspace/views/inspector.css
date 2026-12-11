@@ -1,0 +1,28 @@
+.wb-inspector{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--wb-side);border-left:1px solid var(--wb-line)}
+.wb-insp-head{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-bottom:1px solid var(--wb-line);gap:6px}
+.wb-insp-tabs{display:flex;align-items:center;gap:2px}
+.workbench .wb-insp-tabs button{padding:5px 9px;border-radius:7px;border:none;background:transparent;color:var(--wb-muted);font-size:12.5px}
+.workbench .wb-insp-tabs button[aria-pressed="true"]{background:var(--wb-card);color:var(--wb-text);font-weight:600}
+.wb-insp-body{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column}
+
+.wb-tl-filters{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid var(--wb-line);font-size:12px}
+.workbench .wb-tl-filters button{padding:2px 0;border:none;background:transparent;color:var(--wb-muted);font-size:12px}
+.workbench .wb-tl-filters button[aria-pressed="true"]{color:var(--wb-text);font-weight:650}
+.wb-tl-list{position:relative;display:flex;flex-direction:column;padding:10px 12px 18px;gap:2px}
+.wb-tl-row{display:grid;grid-template-columns:86px minmax(0,1fr);gap:8px;align-items:stretch;min-height:56px}
+.wb-tl-rail{width:86px;height:100%;overflow:visible;display:block}
+.wb-tl-card{display:grid;gap:2px;padding:6px 4px 10px;min-width:0;align-content:start}
+.wb-tl-head{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12.5px}
+.wb-tl-head strong{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-tl-head time{font-size:11px;color:var(--wb-muted);font-variant-numeric:tabular-nums;flex:none}
+.wb-tl-summary{font-size:12px;color:var(--wb-muted);line-height:1.4;overflow-wrap:anywhere}
+.workbench .wb-tl-jump{justify-content:flex-start;padding:1px 0;border:none;background:transparent;color:var(--wb-muted);font-size:11.5px;justify-self:start}
+.workbench .wb-tl-jump:hover:not(:disabled){background:transparent;color:var(--wb-text)}
+.wb-tl-state{font-size:11.5px;font-weight:500}
+.wb-tl-state[data-tone="done"]{color:var(--wb-green)}
+.wb-tl-state[data-tone="wait"]{color:#3ea8ff}
+.wb-tl-state[data-tone="error"]{color:var(--wb-red)}
+
+.wb-insp-tasks{display:flex;flex-direction:column;gap:8px;padding:10px 12px}
+.wb-insp-task{display:grid;gap:4px;padding:9px 10px;border-radius:9px;background:var(--wb-elev);border:1px solid var(--wb-line);font-size:12px;text-align:left}
+.wb-insp-details summary{cursor:pointer;padding:8px 12px;font-size:12px;font-weight:600;color:var(--wb-muted);border-bottom:1px solid var(--wb-line)}

@@ -1,7 +1,7 @@
 //! Workbench commands. New areas hang off their own action enums so the
 //! room match does not become a second copy of every feature.
 
-use super::{board, checkpoint, diff, files, git, git_ops, handoff, managed, media, memory, paths, remote, skills, store::Store, terminal, triggers, workflow, McpHost};
+use super::{board, checkpoint, diff, files, git, git_ops, handoff, managed, media, memory, paths, remote, skills, store::Store, terminal, timeline, triggers, workflow, McpHost};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -45,6 +45,7 @@ pub(crate) enum Action {
     #[serde(rename = "github")]
     GitHub { action: super::github::Action },
     Engines,
+    Timeline { room: Option<String>, chat: Option<String> },
 }
 
 pub(super) fn execute(store: &Store, host: &McpHost, managed_service: &managed::Service, action: Action) -> Result<Value, String> {
@@ -124,6 +125,7 @@ pub(super) fn execute(store: &Store, host: &McpHost, managed_service: &managed::
         Action::Handoff { room, chat, target_engine, target_model } => return handoff_room(store, managed_service, &room, &chat, &target_engine, target_model.as_deref()),
         Action::GitHub { action } => return super::github::command(store, action),
         Action::Engines => return Ok(json!({ "engines": engine_rows(), "fallback": managed::fallback_prompt("pi", "summary").is_some() })),
+        Action::Timeline { room, chat } => return timeline::build(store, room.as_deref(), chat.as_deref()),
     };
     let _ = canonical_room(&room);
     snapshot(store, host, Some(&room))
@@ -186,6 +188,7 @@ pub(super) fn snapshot(store: &Store, host: &McpHost, room: Option<&str>) -> Res
     if let Ok(extra) = store.inbox_extra() { attention.extend(extra); }
     result["attention"] = json!(attention);
     result["eventSeq"] = json!(store.event_seq());
+    result["sidebar"] = store.sidebar_projects()?;
     store.tag_quota(&mut result);
     Ok(result)
 }

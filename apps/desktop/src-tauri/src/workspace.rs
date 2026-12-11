@@ -22,6 +22,7 @@ mod runtime;
 mod skills;
 mod store;
 mod terminal;
+mod timeline;
 mod toolset;
 mod tools_ext;
 mod triggers;
@@ -124,10 +125,11 @@ pub(crate) async fn workspace_action(window: WebviewWindow, workspace: State<'_,
     workspace_only(&window)?;
     let (workspace, host, manager) = (workspace.inner().clone(), host.inner().clone(), shared.manager.clone());
     let workspace_for_cost = workspace.clone();
+    let manager_for_remote = manager.clone();
     let mut value = tauri::async_runtime::spawn_blocking(move || match action {
         Action::Managed { action } => workspace.1.command(workspace.store()?, action),
         Action::Media { action } => media::command(workspace.store()?, action),
-        Action::Remote { action } => remote::command(workspace.store()?, &workspace.1, &workspace.2, action),
+        Action::Remote { action } => remote::command(workspace.store()?, &workspace.1, &workspace.2, Some(&manager_for_remote), action),
         action => actions::execute(workspace.store()?, &host, &workspace.1, action),
     }).await.map_err(|err| err.to_string())??;
     if let Ok(store) = workspace_for_cost.store() {

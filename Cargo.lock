@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "agent-hud"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -1697,7 +1697,7 @@ checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
 name = "hud-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1723,7 +1723,7 @@ dependencies = [
 
 [[package]]
 name = "hud-hook"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hud-core",
  "hud-platform-win",
@@ -1734,14 +1734,14 @@ dependencies = [
 
 [[package]]
 name = "hud-l10n"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "hud-platform-win"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hud-core",
  "portable-pty",

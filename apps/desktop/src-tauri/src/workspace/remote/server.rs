@@ -25,6 +25,7 @@ pub(super) type Transport = rustls::StreamOwned<rustls::ServerConnection, TcpStr
 pub(super) struct Context {
     pub store: Store,
     pub service: Service,
+    pub hud: Option<hud_core::HudStateManager>,
     pub bus: Arc<Bus>,
     pub changes: broadcast::Sender<()>,
     pub gate: Arc<Gate>,
@@ -43,7 +44,7 @@ pub(super) struct Running {
     listener: Option<JoinHandle<()>>,
 }
 
-pub(super) fn start(store: &Store, service: &Service, ip: Ipv4Addr, port: u16) -> Result<Running, String> {
+pub(super) fn start(store: &Store, service: &Service, hud: Option<hud_core::HudStateManager>, ip: Ipv4Addr, port: u16) -> Result<Running, String> {
     let hooks = store.1.get().ok_or("The workbench runtime is unavailable.")?;
     let bus = Arc::clone(&hooks.bus);
     let listener = TcpListener::bind(SocketAddrV4::new(ip, port)).map_err(|error| error.to_string())?;
@@ -67,6 +68,7 @@ pub(super) fn start(store: &Store, service: &Service, ip: Ipv4Addr, port: u16) -
     let context = Arc::new(Context {
         store: store.clone(),
         service: service.clone(),
+        hud,
         bus,
         changes,
         gate: Arc::new(Gate::load(store, identity.fingerprint)?),

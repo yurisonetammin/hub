@@ -9,6 +9,7 @@ mod server;
 #[cfg(test)]
 mod server_tests;
 mod ssh;
+mod views;
 mod websocket;
 
 use std::{net::Ipv4Addr, sync::Mutex};
@@ -73,10 +74,11 @@ pub(super) fn command(
     store: &Store,
     service: &Service,
     manager: &Manager,
+    hud: Option<&hud_core::HudStateManager>,
     action: Action,
 ) -> Result<Value, String> {
     match action {
-        Action::Start { lan, address, port } => manager.start(store, service, lan, address, port),
+        Action::Start { lan, address, port } => manager.start(store, service, hud.cloned(), lan, address, port),
         Action::Stop => manager.stop(store),
         Action::Status => manager.status(store),
         Action::Risk { allow } => {
@@ -131,6 +133,7 @@ impl Manager {
         &self,
         store: &Store,
         service: &Service,
+        hud: Option<hud_core::HudStateManager>,
         lan: bool,
         ip: Option<Ipv4Addr>,
         port: Option<u16>,
@@ -140,7 +143,7 @@ impl Manager {
         if guard.is_some() {
             return Err("Stop the gateway before changing its listener.".into());
         }
-        let running = server::start(store, service, ip, port.unwrap_or(0))?;
+        let running = server::start(store, service, hud, ip, port.unwrap_or(0))?;
         let result = running.status()?;
         *guard = Some(running);
         Ok(result)

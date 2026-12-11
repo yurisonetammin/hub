@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#142327">
+  <meta name="theme-color" content="#141518">
   <title>Agent HUD</title>
   <link rel="icon" href="/icon.svg">
   <link rel="manifest" href="/manifest.webmanifest">
@@ -11,42 +11,110 @@
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <header><a href="/">Agent HUD</a><span id="connection" role="status"></span></header>
-  <main id="main">
-    <p id="message" role="alert" hidden></p>
-    <section id="pairing" hidden>
+  <p id="message" class="toast" role="alert" hidden></p>
+
+  <section id="pairing" class="pair-screen" hidden>
+    <div class="pair-card">
+      <div class="pair-brand"><span class="brand-pill"></span><strong>Agent HUD</strong></div>
       <h1 data-label="remote_pair_title"></h1>
-      <p data-label="remote_trust"></p>
-      <form id="pair">
+      <p class="muted" data-label="remote_trust"></p>
+      <form id="pair" class="pair-form">
         <label><span data-label="remote_pair_name"></span><input name="name" maxlength="80" required></label>
         <label><span data-label="remote_pair_code"></span><input name="code" required maxlength="80" autocomplete="off" spellcheck="false"></label>
         <label><span data-label="remote_fingerprint"></span><input name="fingerprint" required minlength="64" maxlength="95" autocomplete="off" spellcheck="false"></label>
-        <button data-label="remote_pair"></button>
+        <button class="btn-blue" data-label="remote_pair"></button>
       </form>
-    </section>
-    <section id="console" hidden>
-      <nav>
-        <button type="button" id="show-inbox"><span data-label="inbox"></span> <span id="attention-count"></span></button>
-        <button type="button" id="show-chat" data-label="remote_chat"></button>
-        <button type="button" id="show-diff" data-label="remote_diff"></button>
-      </nav>
-      <section id="inbox" aria-live="polite"></section>
-      <section id="chat-view" hidden>
-        <label><span data-label="remote_room"></span><select id="room"></select></label>
-        <label><span data-label="remote_chat"></span><select id="chat"></select></label>
-        <button type="button" id="stop" data-label="remote_stop"></button>
-        <div id="messages" role="log"></div>
-        <form id="send">
-          <label><span data-label="remote_followup"></span><textarea name="text" rows="3" maxlength="24000" required></textarea></label>
-          <button type="button" id="dictate" data-label="remote_voice" hidden></button>
-          <button data-label="remote_send"></button>
-        </form>
+    </div>
+  </section>
+
+  <main id="console" class="web-shell" data-sidebar="open" data-inspector="open" hidden>
+    <aside class="rail">
+      <div class="rail-top">
+        <div class="brand-pill" title="Agent HUD"></div>
+        <button type="button" id="rail-inbox" class="rail-btn" data-title="inbox"><span class="badge-dot" id="inbox-dot" hidden></span>◈</button>
+        <button type="button" id="rail-chat" class="rail-btn" aria-pressed="true" data-title="remote_chat">💬</button>
+      </div>
+      <div class="rail-bottom">
+        <div id="quota-rings" class="quota-stack"></div>
+        <button type="button" id="theme-toggle" class="rail-btn" data-title="toggle_theme">◐</button>
+      </div>
+    </aside>
+
+    <aside class="sidebar">
+      <div class="side-head">
+        <button type="button" id="toggle-side" class="icon-btn">◧</button>
+        <strong id="host-title" class="host-title">Agent HUD</strong>
+        <span id="connection" class="conn-dot" role="status"></span>
+      </div>
+      <div id="engine-filters" class="filter-bar"></div>
+      <div id="project-tree" class="tree"></div>
+      <div class="side-foot">
+        <button type="button" id="forget-browser" class="subtle-btn" data-label="remote_forget_browser"></button>
+      </div>
+    </aside>
+
+    <section class="center">
+      <header class="stage-head">
+        <div class="head-left">
+          <button type="button" id="open-side" class="icon-btn mobile-only">☰</button>
+          <span id="chat-badge" class="eng-dot"></span>
+          <div class="head-titles">
+            <h1 id="stage-title">Agent HUD</h1>
+            <small id="stage-sub" class="muted"></small>
+          </div>
+        </div>
+        <div class="head-right">
+          <span id="stage-status" class="status-pill" hidden></span>
+          <button type="button" id="toggle-insp" class="icon-btn">◨</button>
+        </div>
+      </header>
+
+      <section id="inbox-view" class="feed" aria-live="polite" hidden></section>
+
+      <section id="chat-view" class="chat-stage">
+        <div id="messages" class="feed" role="log"></div>
+        <div id="inline-approval" class="inline-approval" hidden></div>
+        <div class="composer-dock">
+          <form id="send" class="composer-card">
+            <textarea name="text" rows="2" maxlength="24000" required></textarea>
+            <div class="composer-bar">
+              <div class="composer-left">
+                <select id="pref-model" class="mini-select" data-label="model"></select>
+                <select id="pref-effort" class="mini-select" data-label="reasoning"></select>
+                <select id="pref-sandbox" class="mini-select" data-label="sandbox"></select>
+              </div>
+              <div class="composer-right">
+                <button type="button" id="dictate" class="icon-btn" hidden>🎙</button>
+                <button type="button" id="stop" class="btn-stop" hidden data-label="remote_stop"></button>
+                <button id="send-btn" class="send-circle" data-label="remote_send">↑</button>
+              </div>
+            </div>
+          </form>
+        </div>
       </section>
-      <section id="diff" hidden>
-        <button type="button" id="refresh-diff" data-label="refresh"></button>
-        <pre id="diff-summary"></pre>
-      </section>
     </section>
+
+    <aside class="inspector">
+      <div class="insp-head">
+        <nav class="insp-tabs">
+          <button type="button" id="tab-timeline" aria-pressed="true" data-label="inspector_timeline"></button>
+          <button type="button" id="tab-tasks" data-label="inspector_tasks"></button>
+          <button type="button" id="tab-diff" data-label="inspector_diff"></button>
+          <button type="button" id="tab-files" data-label="files"></button>
+        </nav>
+        <button type="button" id="close-insp" class="icon-btn">✕</button>
+      </div>
+      <div id="pane-timeline" class="insp-body">
+        <div id="tl-filters" class="tl-filters"></div>
+        <div id="tl-list" class="tl-list"></div>
+      </div>
+      <div id="pane-tasks" class="insp-body" hidden></div>
+      <div id="pane-diff" class="insp-body" hidden>
+        <div class="insp-bar"><button type="button" id="refresh-diff" class="mini-btn" data-label="refresh"></button></div>
+        <pre id="diff-summary" class="code-pre"></pre>
+      </div>
+      <div id="pane-files" class="insp-body" hidden></div>
+    </aside>
   </main>
 </body>
 </html>

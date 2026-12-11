@@ -89,6 +89,44 @@ fn attach_quota(manager: &HudStateManager, value: &mut Value) {
             value["quotaStatus"] = json!("unknown");
         }
     }
+    value["quotaRings"] = quota_rings_from(&snap.accounts);
+}
+
+pub(super) fn quota_rings(manager: &HudStateManager) -> Value {
+    quota_rings_from(&manager.snapshot().accounts)
+}
+
+fn quota_rings_from(accounts: &[hud_core::agents::types::AccountQuotaView]) -> Value {
+    let mut picked: Vec<(u8, Value)> = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for account in accounts {
+        let key = format!("{:?}", account.agent);
+        if seen.contains(&key) { continue; }
+        let rem_pct = account.windows.iter()
+            .filter_map(|w| w.remaining_pct.filter(|v| v.is_finite()).or_else(|| w.used_pct.filter(|v| v.is_finite()).map(|u| (100.0 - u).clamp(0.0, 100.0))))
+            .reduce(f64::min);
+        let item = if let Some(pct) = rem_pct {
+            let rounded = pct.round().clamp(0.0, 100.0);
+            json!({ "agent": account.agent, "label": account.provider, "kind": "pct", "value": rounded, "display": format!("{}%", rounded as u64) })
+        } else if let Some(bal) = account.balance.filter(|v| v.is_finite()) {
+            let pct = (bal.clamp(0.0, 100.0)).round();
+            json!({ "agent": account.agent, "label": account.provider, "kind": "balance", "value": pct, "display": format!("{bal:.1}") })
+        } else {
+            continue;
+        };
+        seen.insert(key);
+        let rank = match account.agent {
+            AgentKind::ClaudeCode => 0,
+            AgentKind::Codex => 1,
+            AgentKind::Antigravity => 2,
+            AgentKind::DeepSeek => 3,
+            AgentKind::GeminiCli => 4,
+            _ => 5,
+        };
+        picked.push((rank, item));
+    }
+    picked.sort_by_key(|(rank, _)| *rank);
+    json!(picked.into_iter().take(4).map(|(_, item)| item).collect::<Vec<_>>())
 }
 
 fn apply_costs(manager: &HudStateManager, store: &Store, room: &str, value: &mut Value) {

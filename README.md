@@ -54,7 +54,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1 -Installer
 
 构建产物输出位置：
 - 绿色可执行目录：`bin/agent-hud.exe`、`bin/agent-hud-hook.exe`、`bin/WebView2Loader.dll`
-- Windows 安装包：`target/release/bundle/nsis/Agent HUD_0.1.0_x64-setup.exe`
+- Windows 安装包：`target/release/bundle/nsis/Agent HUD_0.1.1_x64-setup.exe`
 
 ### 隔离数据目录验证
 

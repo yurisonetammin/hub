@@ -3,7 +3,7 @@ use std::{path::Path, sync::atomic::Ordering};
 use hud_core::lan::auth::{AuthContext, Scope};
 use serde_json::{json, Value};
 
-use super::{http::Request, server::Context};
+use super::{http::Request, server::Context, views};
 use crate::workspace::{canonical_id, git, managed, media, memory::truncate_utf8, workflow, Store};
 
 pub(super) struct Failure {
@@ -47,8 +47,10 @@ pub(super) fn get(context: &Context, session: &AuthContext, request: &Request) -
             if chat.is_some() {
                 require(session, Scope::Timeline)?;
             }
-            snapshot(context, room.as_deref(), chat.as_deref()).map_err(Into::into)
+            views::snapshot(context, room.as_deref(), chat.as_deref()).map_err(Into::into)
         }
+        "/timeline" => views::get_timeline(context, session, request),
+        "/files" => views::get_files(context, session, request),
         "/attention" => {
             require(session, Scope::Answer)?;
             let allow = context.risk.load(Ordering::Acquire);
@@ -141,47 +143,14 @@ pub(super) fn post(
                 .command(&context.store, managed::Action::Stop { chat })?;
         }
         "/resolve" => resolve(context, session, &value)?,
+        "/chat/prefs" => {
+            let chat = id(&value, "chat")?;
+            assert_active(&context.store, &chat)?;
+            views::update_prefs(context, session, chat, &value)?;
+        }
         _ => return Err(Failure::new(404, "not_found")),
     }
     Ok(json!({"accepted":true}))
-}
-
-fn snapshot(context: &Context, room: Option<&str>, chat: Option<&str>) -> Result<Value, String> {
-    let sequence = context.bus.current();
-    let room = room.map(canonical_id).transpose()?;
-    let snapshot = context.store.snapshot(room.as_deref())?;
-    let projects = snapshot["projects"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|project| json!({"id":project["id"],"name":project["name"],"rooms":project["rooms"]}))
-        .collect::<Vec<_>>();
-    let selected = snapshot["room"].as_str();
-    let chats = selected
-        .map(|room| context.store.chats(room))
-        .transpose()?
-        .unwrap_or_default();
-    let chats = chats.into_iter().map(|chat| json!({"id":chat["id"],"name":chat["name"],"engine":chat["engine"],"status":chat["status"]})).collect::<Vec<_>>();
-    let mut result =
-        json!({"projects":projects,"room":selected,"chats":chats,"seq":sequence,"epoch":context.epoch});
-    if let Some(chat) = chat {
-        let chat = canonical_id(chat)?;
-        if !chats.iter().any(|entry| entry["id"] == chat) {
-            return Err("Select an active chat in the selected room.".into());
-        }
-        let row = context.store.chat_snapshot(&chat)?;
-        let rows = row["messages"].as_array().map(Vec::as_slice).unwrap_or(&[]);
-        let messages = rows
-            .iter()
-            .skip(rows.len().saturating_sub(100))
-            .map(|message| {
-                json!({"key":message["key"],"role":message["role"],"kind":message["kind"],
-                "text":truncate_utf8(message["text"].as_str().unwrap_or(""),24000)})
-            })
-            .collect::<Vec<_>>();
-        result["chat"] = json!({"id":chat,"status":row["status"],"messages":messages});
-    }
-    Ok(result)
 }
 
 fn assert_active(store: &Store, chat: &str) -> Result<(), Failure> {

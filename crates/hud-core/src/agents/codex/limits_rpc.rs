@@ -38,7 +38,7 @@ pub fn query_app_server_home(
     let init = json!({
         "id": 1,
         "method": "initialize",
-        "params": { "clientInfo": { "name": "agent_hud", "title": "Agent HUD", "version": "0.1.0" } }
+        "params": { "clientInfo": { "name": "agent_hud", "title": "Agent HUD", "version": env!("CARGO_PKG_VERSION") } }
     });
     if write_json_line(&mut stdin, &init).is_err() {
         let _ = child.kill();

@@ -17,6 +17,7 @@ pub(crate) mod rich;
 mod delivery;
 mod inbox;
 mod publish;
+mod sidebar;
 pub(super) use chats::Chat;
 pub(super) use media::MediaJob;
 pub(super) use coordination::Notice;

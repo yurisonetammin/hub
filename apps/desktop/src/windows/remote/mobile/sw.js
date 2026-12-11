@@ -1,5 +1,5 @@
-const cacheName = "agent-hud-remote-v1";
-const shell = ["/", "/index.html", "/app.js", "/view.js", "/styles.css", "/icon.svg", "/manifest.webmanifest",
+const cacheName = "agent-hud-remote-v2";
+const shell = ["/", "/index.html", "/app.js", "/view.js", "/timeline.js", "/styles.css", "/icon.svg", "/manifest.webmanifest",
   "/locales/en.json", "/locales/zh-CN.json", "/locales/ja.json"];
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(shell)));

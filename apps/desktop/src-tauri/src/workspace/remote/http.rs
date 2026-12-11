@@ -254,6 +254,10 @@ fn resource(path: &str) -> Option<(&'static str, &'static [u8])> {
             script,
             include_bytes!("../../../../src/windows/remote/mobile/view.js"),
         ),
+        "/timeline.js" => (
+            script,
+            include_bytes!("../../../../src/windows/remote/mobile/timeline.js"),
+        ),
         "/styles.css" => (
             "text/css; charset=utf-8",
             include_bytes!("../../../../src/windows/remote/mobile/styles.css"),

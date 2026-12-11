@@ -32,7 +32,7 @@ impl Fixture {
         let store = Store::initialize(directory.path().join("workspace.sqlite")).unwrap();
         let runtime = Handle::new();
         assert!(store.1.set(Arc::clone(&runtime.0)).is_ok());
-        let running = server::start(&store, &Service::default(), Ipv4Addr::LOCALHOST, 0).unwrap();
+        let running = server::start(&store, &Service::default(), None, Ipv4Addr::LOCALHOST, 0).unwrap();
         let status = running.status().unwrap();
         let address = status["bind"].as_str().unwrap().to_owned();
         let pin = status["fingerprint"].as_str().unwrap().to_owned();
@@ -186,7 +186,9 @@ fn denied(result: Result<impl Sized, Box<tungstenite::Error>>) {
 async fn live_gateway_replays_events_and_revocation_closes_tls_sockets_and_returns_401() {
     let fixture = Fixture::new();
     assert_eq!(fixture.http("GET", "/snapshot", None, None).await.0, 401);
+    assert_eq!(fixture.http("GET", "/timeline", None, None).await.0, 401);
     assert_eq!(fixture.http("GET", "/app.js", None, None).await.0, 200);
+    assert_eq!(fixture.http("GET", "/timeline.js", None, None).await.0, 200);
     let phone = fixture.pair("Phone").await;
     let tablet = fixture.pair("Tablet").await;
     let bearer = phone["bearer"].as_str().unwrap();
@@ -213,6 +215,32 @@ async fn live_gateway_replays_events_and_revocation_closes_tls_sockets_and_retur
             .await
             .0,
         403
+    );
+    let (status, tl_body) = fixture
+        .http("GET", &format!("/timeline?room={room}&chat={chat}"), None, Some(bearer))
+        .await;
+    assert_eq!(status, 200);
+    assert!(serde_json::from_str::<Value>(&tl_body).unwrap()["lanes"].is_array());
+    assert_eq!(
+        fixture
+            .http("GET", &format!("/files?room={room}"), None, Some(bearer))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        fixture
+            .http("POST", "/chat/prefs", Some(json!({"chat":chat,"sandbox":"danger-full-access"})), Some(bearer))
+            .await
+            .0,
+        403
+    );
+    assert_eq!(
+        fixture
+            .http("POST", "/chat/prefs", Some(json!({"chat":chat,"reasoning":"high","sandbox":"read-only"})), Some(bearer))
+            .await
+            .0,
+        200
     );
     let other = tablet["bearer"].as_str().unwrap();
     let (status, body) = fixture.http("GET", "/snapshot", None, Some(bearer)).await;

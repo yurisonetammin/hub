@@ -14,6 +14,7 @@ const STEPS: &[(&str, fn(&Connection) -> Result<(), String>)] = &[
     ("d8_hud_synergy_v1", d8),
     ("d9_remote_v1", d9),
     ("d10_media_pipeline_v1", d10),
+    ("wave4_gateway_v1", gateway),
     ("wave3_fanout_v1", fanout),
     ("wave3_trigger_v1", |db| add_column(db, "task", "read_only", "INTEGER NOT NULL DEFAULT 0")),
 ];
@@ -134,6 +135,13 @@ fn d8(db: &Connection) -> Result<(), String> {
 fn d9(db: &Connection) -> Result<(), String> {
     add_column(db, "project", "host_id", "TEXT NOT NULL DEFAULT 'local'")?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS remote_host(id TEXT PRIMARY KEY, name TEXT NOT NULL, ssh_target TEXT NOT NULL, port INTEGER NOT NULL DEFAULT 22, auth_mode TEXT NOT NULL, status TEXT NOT NULL, last_seen_at INTEGER);")
+        .map_err(super::error)
+}
+
+fn gateway(db: &Connection) -> Result<(), String> {
+    add_column(db, "project", "remote_path", "TEXT")?;
+    db.execute_batch("CREATE TABLE IF NOT EXISTS remote_pairing(singleton INTEGER PRIMARY KEY CHECK(singleton=1), devices_json TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS remote_relay(singleton INTEGER PRIMARY KEY CHECK(singleton=1), endpoint TEXT NOT NULL);")
         .map_err(super::error)
 }
 

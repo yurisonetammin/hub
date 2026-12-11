@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#142327">
+  <title>Agent HUD</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header><a href="/">Agent HUD</a><span id="connection" role="status"></span></header>
+  <main id="main">
+    <p id="message" role="alert" hidden></p>
+    <section id="pairing" hidden>
+      <h1 data-label="remote_pair_title"></h1>
+      <p data-label="remote_trust"></p>
+      <form id="pair">
+        <label><span data-label="remote_pair_name"></span><input name="name" maxlength="80" required></label>
+        <label><span data-label="remote_pair_code"></span><input name="code" required maxlength="80" autocomplete="off" spellcheck="false"></label>
+        <label><span data-label="remote_fingerprint"></span><input name="fingerprint" required minlength="64" maxlength="95" autocomplete="off" spellcheck="false"></label>
+        <button data-label="remote_pair"></button>
+      </form>
+    </section>
+    <section id="console" hidden>
+      <nav>
+        <button type="button" id="show-inbox"><span data-label="inbox"></span> <span id="attention-count"></span></button>
+        <button type="button" id="show-chat" data-label="remote_chat"></button>
+        <button type="button" id="show-diff" data-label="remote_diff"></button>
+      </nav>
+      <section id="inbox" aria-live="polite"></section>
+      <section id="chat-view" hidden>
+        <label><span data-label="remote_room"></span><select id="room"></select></label>
+        <label><span data-label="remote_chat"></span><select id="chat"></select></label>
+        <button type="button" id="stop" data-label="remote_stop"></button>
+        <div id="messages" role="log"></div>
+        <form id="send">
+          <label><span data-label="remote_followup"></span><textarea name="text" rows="3" maxlength="24000" required></textarea></label>
+          <button type="button" id="dictate" data-label="remote_voice" hidden></button>
+          <button data-label="remote_send"></button>
+        </form>
+      </section>
+      <section id="diff" hidden>
+        <button type="button" id="refresh-diff" data-label="refresh"></button>
+        <pre id="diff-summary"></pre>
+      </section>
+    </section>
+  </main>
+</body>
+</html>

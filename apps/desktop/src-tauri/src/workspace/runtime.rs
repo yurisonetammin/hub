@@ -17,10 +17,6 @@ impl Handle {
         Self(Arc::new(Hooks { notify: Arc::new(Notify::new()), bus: Arc::new(Bus::default()) }))
     }
 
-    #[allow(dead_code)]
-    pub fn wake(&self) {
-        self.0.notify.notify_one();
-    }
 }
 
 pub type HookSlot = Arc<OnceLock<Arc<Hooks>>>;

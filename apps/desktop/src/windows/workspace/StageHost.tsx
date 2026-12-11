@@ -37,6 +37,6 @@ export function StageHost<T extends Snapshot>({ stage, room, data, busy, highlig
   if (stage === "files") return <FilesDrawer room={room} busy={busy} run={run} onInsert={path => insertDraft(room, chat, path)} />;
   if (stage === "flow") return <WorkflowView key={room} room={room} busy={busy} run={run} jump={jump} />;
   if (stage === "tools") return <ToolsDrawer room={room} members={data.members} busy={busy} run={run} />;
-  if (stage === "remote") return <RemoteConsole embedded />;
+  if (stage === "remote") return <RemoteConsole embedded room={room} />;
   return <GroupStage data={data} busy={busy} highlight={highlight} run={run} setData={setData} jump={jump} openSession={openSession} />;
 }

@@ -1,5 +1,14 @@
-.remote-console { min-height: 100%; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
-.remote-console[data-embedded="false"] { max-width: 480px; margin: 0 auto; }
-.remote-console article, .remote-console button { font-size: 16px; }
-.remote-console article { border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 12px; padding: 12px; }
-.remote-console button { min-height: 44px; }
+.remote-console { min-height: 100%; padding: 16px; display: flex; flex-direction: column; gap: 12px; overflow: auto; }
+.remote-console[data-embedded="false"] { max-width: 640px; margin: 0 auto; }
+.remote-console h1, .remote-console h2, .remote-console p { margin: 0; }
+.remote-console section, .remote-console form { display: grid; gap: 10px; }
+.remote-console label:not(.remote-checkbox) { display: grid; gap: 4px; }
+.remote-console article { border: 1px solid rgba(128,128,128,.35); border-radius: 8px; padding: 12px; display: grid; gap: 8px; }
+.remote-console button { min-height: 36px; width: fit-content; }
+.remote-console input:not([type=checkbox]), .remote-console textarea, .remote-console select { max-width: 36rem; padding: 6px; }
+.remote-console :is(pre,code,.remote-value) { white-space: pre-wrap; overflow-wrap: anywhere; }
+.remote-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.remote-checkbox { display: flex; align-items: center; gap: 8px; }
+.remote-console .remote-invite { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.remote-invite svg { width: 176px; height: 176px; }
+.remote-invite div { display: grid; gap: 6px; }

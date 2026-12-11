@@ -31,6 +31,11 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 ring.workspace = true
+rustls = { version = "=0.23.46", default-features = false, features = ["std", "ring", "tls12"] }
+rustls-pki-types = "=1.16.0"
+rustls-native-certs = "=0.8.5"
+tungstenite.workspace = true
+httparse = "=1.10.1"
 tokio.workspace = true
 chrono.workspace = true
 zstd.workspace = true
@@ -45,6 +50,9 @@ windows-sys = { workspace = true, features = ["Win32_System_DataExchange"] }
 webview2-com = "0.39"
 windows = { version = "0.62", default-features = false, features = ["Win32_System_Com", "Win32_UI_Shell"] }
 tauri-plugin-updater = { version = "=2.10.1", default-features = false, features = ["rustls-tls"] }
+
+[dev-dependencies]
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
 
 [lints]
 workspace = true

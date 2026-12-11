@@ -1,0 +1,11 @@
+{
+  "name": "Agent HUD",
+  "short_name": "Agent HUD",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#142327",
+  "background_color": "#10191c",
+  "icons": [{"src":"/icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]
+}

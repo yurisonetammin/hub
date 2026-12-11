@@ -1,9 +1,9 @@
 //! In-memory workspace event log. The desktop sink forwards each event to
-//! the workbench window; a later remote gateway can attach its own sink.
+//! the workbench window and an enabled gateway can subscribe independently.
 
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -35,7 +35,6 @@ impl WorkspaceEvent {
         *slot = seq;
     }
 
-    #[allow(dead_code)]
     pub fn seq(&self) -> u64 {
         match self {
             Self::ChatDelta { seq, .. }
@@ -53,36 +52,50 @@ type Sink = Arc<dyn Fn(&WorkspaceEvent) + Send + Sync>;
 
 #[derive(Default)]
 pub struct Bus {
-    next: AtomicU64,
+    next_sink: AtomicU64,
     log: Mutex<VecDeque<WorkspaceEvent>>,
-    sink: Mutex<Option<Sink>>,
+    sinks: Mutex<BTreeMap<u64, Sink>>,
 }
 
 impl Bus {
     pub fn set_sink(&self, sink: Sink) {
-        *self.sink.lock().expect("event sink") = Some(sink);
+        self.sinks.lock().expect("event sinks").insert(0, sink);
+    }
+
+    pub fn subscribe(self: &Arc<Self>, sink: Sink) -> Subscription {
+        let id = self.next_sink.fetch_add(1, Ordering::Relaxed) + 1;
+        self.sinks.lock().expect("event sinks").insert(id, sink);
+        Subscription { bus: Arc::clone(self), id }
     }
 
     pub fn current(&self) -> u64 {
-        self.next.load(Ordering::Relaxed)
+        self.log.lock().ok().and_then(|log| log.back().map(WorkspaceEvent::seq)).unwrap_or(0)
     }
 
     pub fn emit(&self, mut event: WorkspaceEvent) {
-        let seq = self.next.fetch_add(1, Ordering::Relaxed) + 1;
-        event.stamp(seq);
         if let Ok(mut log) = self.log.lock() {
-            if log.len() == CAPACITY {
-                log.pop_front();
-            }
+            let seq = log.back().map(WorkspaceEvent::seq).unwrap_or(0) + 1;
+            event.stamp(seq);
+            if log.len() == CAPACITY { log.pop_front(); }
             log.push_back(event.clone());
         }
-        if let Some(sink) = self.sink.lock().ok().and_then(|guard| guard.clone()) {
-            sink(&event);
-        }
+        let sinks: Vec<_> = self.sinks.lock().map(|sinks| sinks.values().cloned().collect()).unwrap_or_default();
+        for sink in sinks { sink(&event); }
     }
 
-    #[allow(dead_code)]
     pub fn since(&self, seq: u64) -> Vec<WorkspaceEvent> {
         self.log.lock().map(|log| log.iter().filter(|event| event.seq() > seq).cloned().collect()).unwrap_or_default()
+    }
+}
+
+
+pub struct Subscription {
+    bus: Arc<Bus>,
+    id: u64,
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        if let Ok(mut sinks) = self.bus.sinks.lock() { sinks.remove(&self.id); }
     }
 }

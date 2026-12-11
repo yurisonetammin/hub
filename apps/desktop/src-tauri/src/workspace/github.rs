@@ -15,7 +15,7 @@ use super::{
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Action {
     List { room: String },
-    StartIssue { room: String, number: u32 },
+    StartIssue { room: String, number: u32, engine: Option<String> },
 }
 
 fn gh(root: &Path, args: &[&str]) -> Result<Value, String> {
@@ -64,11 +64,14 @@ pub(super) fn command(store: &Store, action: Action) -> Result<Value, String> {
             )?;
             Ok(json!({"issues":issues,"pulls":pulls}))
         }
-        Action::StartIssue { room, number } => start(store, &room, number),
+        Action::StartIssue { room, number, engine } => start(store, &room, number, engine.as_deref().unwrap_or("codex")),
     }
 }
 
-fn start(store: &Store, room: &str, number: u32) -> Result<Value, String> {
+fn start(store: &Store, room: &str, number: u32, engine: &str) -> Result<Value, String> {
+    if !super::managed::engines().iter().any(|item| item.id == engine) {
+        return Err("Choose a supported engine.".into());
+    }
     let path = store.root(room)?;
     let root = Path::new(&path);
     let issue = gh(
@@ -109,8 +112,8 @@ fn start(store: &Store, room: &str, number: u32) -> Result<Value, String> {
         let name = format!("Issue #{number} · {}", &chat[..8]);
         let cwd = worktree.path.to_str().ok_or("Invalid issue worktree path.")?;
         tx.execute(
-            "INSERT INTO managed_chat(id,room,name,cwd,engine) VALUES(?1,?2,?3,?4,'codex')",
-            params![chat, room, name, cwd],
+            "INSERT INTO managed_chat(id,room,name,cwd,engine) VALUES(?1,?2,?3,?4,?5)",
+            params![chat, room, name, cwd, engine],
         )
         .map_err(error)?;
         tx.execute(

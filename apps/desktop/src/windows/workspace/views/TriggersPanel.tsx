@@ -27,7 +27,7 @@ export function TriggersPanel({room, busy, run}: {room: string; busy: boolean; r
     {data.rules.map(item => <article className="wb-entry" key={item.id}>
       <strong>{item.name}</strong> <code>{item.spec.cron}</code>
       {Boolean(item.enabled) && item.next && <time>{new Date(item.next * 1000).toLocaleString()}</time>}
-      <button type="button" disabled={busy} onClick={() => setRule(item)}>{t("workspace.trigger_edit")}</button>
+      <button type="button" disabled={busy} onClick={() => setRule({...item, spec: {...blank.spec, ...item.spec}})}>{t("workspace.trigger_edit")}</button>
       <button type="button" disabled={busy} onClick={() => run(async () => {
         setData(await call("delete", {id: item.id}));
         if (rule.id === item.id) setRule(blank);

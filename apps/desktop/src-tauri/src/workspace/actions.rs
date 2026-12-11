@@ -118,7 +118,7 @@ pub(super) fn execute(store: &Store, host: &McpHost, managed_service: &managed::
         Action::Memory { action } => return memory::command(store, action),
         Action::Skills { action } => return skills::command(store, action),
         Action::Trigger { action } => return triggers::command(store, action),
-        Action::Remote { action } => return remote::command(store, managed_service, action),
+        Action::Remote { .. } => return Err("Remote settings are only available in the desktop workbench.".into()),
         Action::Workflow { action } => return workflow::command(store, managed_service, action),
         Action::Board { action } => return board::command(store, managed_service, action),
         Action::Handoff { room, chat, target_engine, target_model } => return handoff_room(store, managed_service, &room, &chat, &target_engine, target_model.as_deref()),

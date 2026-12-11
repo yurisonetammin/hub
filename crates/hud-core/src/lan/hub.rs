@@ -40,7 +40,7 @@ pub struct Record {
     pub sequence: u64,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct HubState {
     pub invitation: Option<StoredInvite>,
     pub devices: Vec<Device>,
@@ -91,12 +91,6 @@ pub struct Hub {
     state: HubState,
 }
 
-impl Default for HubState {
-    fn default() -> Self {
-        Self { invitation: None, devices: Vec::new(), records: Vec::new(), sequence: 0 }
-    }
-}
-
 impl Hub {
     pub fn invite(&mut self, now_ms: i64, token: impl Into<String>, fingerprint: impl Into<String>) -> Invitation {
         let token = token.into();
@@ -124,7 +118,7 @@ impl Hub {
         scopes: Vec<Scope>,
     ) -> Result<Paired, PairError> {
         let invite = self.state.invitation.as_mut().ok_or(PairError::Gone)?;
-        if invite.used || invite.expires_at_ms <= now_ms || invite.token_hash != hash_token(token) {
+        if invite.used || invite.expires_at_ms <= now_ms || !super::auth::ct_eq(&invite.token_hash, &hash_token(token)) {
             return Err(PairError::Gone);
         }
         if client_id.trim().is_empty() || client_id.len() > 120 {

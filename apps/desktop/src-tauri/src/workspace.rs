@@ -42,7 +42,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 const LABEL: &str = "hud-workspace";
 
 #[derive(Clone)]
-pub(crate) struct Workspace(Result<Store, String>, managed::Service);
+pub(crate) struct Workspace(Result<Store, String>, managed::Service, Arc<remote::Manager>);
 
 impl Workspace {
     pub fn start(app: &AppHandle, directory: &Path, host: McpHost) -> Self {
@@ -92,7 +92,7 @@ impl Workspace {
                 }
             });
         }
-        let workspace = Self(store, managed);
+        let workspace = Self(store, managed, Arc::new(remote::Manager::default()));
         let _ = handle;
         app.manage(workspace.clone());
         workspace
@@ -127,6 +127,7 @@ pub(crate) async fn workspace_action(window: WebviewWindow, workspace: State<'_,
     let mut value = tauri::async_runtime::spawn_blocking(move || match action {
         Action::Managed { action } => workspace.1.command(workspace.store()?, action),
         Action::Media { action } => media::command(workspace.store()?, action),
+        Action::Remote { action } => remote::command(workspace.store()?, &workspace.1, &workspace.2, action),
         action => actions::execute(workspace.store()?, &host, &workspace.1, action),
     }).await.map_err(|err| err.to_string())??;
     if let Ok(store) = workspace_for_cost.store() {

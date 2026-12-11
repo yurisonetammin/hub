@@ -6,6 +6,54 @@
 
 ---
 
+## 0.0 `feat/ws-10d-upgrade` 分支验收记录与波次推进状态（2026-12-11 Wave 4 终版验收完成）
+
+**验收对象**　`E:/agentgongztai/Agent-HUD-ws10d`（分支 `feat/ws-10d-upgrade`，基线 `fbaa65c`，Wave 4 提交 `a8e2550`，已合入 `main`）。
+
+### 1) 波次验收总览与最新门禁实测
+
+| 波次 / 提交 | 范围与主要进展 | 门禁实测结果 | 验收判定 |
+| :--- | :--- | :--- | :---: |
+| 初版骨架审查（2026-12-09，未提交） | D1–D10 骨架与单测初版，存在 B1–B5 阻断 | `438 passed`，`47 clippy warnings` | **退回** |
+| **Wave 1（`c9da681`）** | 清零 B1–B5（事件总线增量推送、Claude 常驻 `bound`/MCP、ConPTY UTF-8 截断、全表外键删除、删冗余/黑框） | `446 passed / 0 failed`、`0 clippy warnings`、`npm run check` PASS | **已通过** |
+| **Wave 2（`251b462`）** | 落地 D2/D3/D4/D8 闭环初版，代码复核查出 ACP 二轮复放、审批风暴、`symlinkDirs`/`.cmd`、Codex/Claude 协议与成本 N 倍累加等 6 项 P0 缺陷 | `453 passed / 0 failed`、`0 clippy warnings` | **退回返修** |
+| **Wave 2.5（`19b2c44`）** | 修复上述全部 6 项 P0 与主要 P1/P2 缺陷，并新增 12 个回归单测 | `npm run check` PASS（1266 i18n 键、≤333 行、platform 0 违规）；`cargo test --workspace --locked` **465 passed / 0 failed / 4 ignored**（`agent-hud` 183 / `hud-core` 230 / `hud-hook` 7 / `hud-l10n` 2 / `hud-platform-win` 43）；`clippy` **0 warnings**；`git diff --check` 0 | **已通过（留 2 处小遗留随 Wave 3 顺手收口）** |
+| **Wave 3（`267e494`）** | 收口 Wave 2.5 2 项遗留；完整落地 D5（Workflow 持久化/门控、Fan-out 对比采纳清理、成员/角色治理）、D6（权限记忆全引擎接线、只读定时触发器、GitHub Issue/PR 面板）、D7（项目记忆注入/检索、全局+项目 Skills 开关与蒸馏）、D10（本地参考图/多参数/OpenAI-compatible/Range 视频流/导出通知编码成员） | `npm run check` PASS（1313 i18n 键、≤333 行、platform 0 违规、vite build 4.13s 无 chunk 告警）；`cargo test --workspace --locked` **474 passed / 0 failed / 4 ignored**（`agent-hud` 192 / `hud-core` 230 / `hud-hook` 7 / `hud-l10n` 2 / `hud-platform-win` 43）；`clippy` **0 warnings**；D5/D6/D7 临时 `allow(dead_code)` 全清；`git diff --check` 0 | **已通过（留 2 处微调随 Wave 4 顺手收口）** |
+| **Wave 4（`a8e2550`）** | 收口 Wave 3 2 处微调（`triggers/scheduler.rs` savepoint 隔离、`github.rs`+`GitHubPanel.tsx` 可选引擎）；完整落地 D9（默认关闭 HTTPS+WSS 安全网关与多 Sink 事件流、编译期白名单移动 PWA + 零依赖 QR、SSH `remote_host` 持久化与只读 Git 巡检、X25519+HKDF+AES-256-GCM E2EE 中继信封与 HTTPS/WSS 传输层） | `npm run check` PASS（**1375** i18n 键、≤333 行、platform 0 违规、`vite build` 4.21s）；`cargo test --workspace --locked` **481 passed / 0 failed / 4 ignored**（`agent-hud` 199 / `hud-core` 230 / `hud-hook` 7 / `hud-l10n` 2 / `hud-platform-win` 43）；`clippy` **0 warnings**；`workspace/` 全目录 `allow(dead_code)` **0 残留**；`git diff --check` 0 | **已通过（D1–D10 全部闭环）** |
+
+### 2) 历史阻断项归档（已全部清零）
+
+- **Wave 1 已清零（`c9da681`）**：B1（全量 `WorkspaceEvent` 发射与增量订阅）、B2（`claude::Session.bound`、常驻 `Control::Turn` 携带 `task` 与 MCP 合并清理）、B3（ConPTY UTF-8 边界截断与删 worktree 关闭终端）、B4（`delete_project()` 全子表外键清理）、B5（移除 `managed/pool.rs` 与杂物 `a.txt`、统一 `creation_flags`、47 条 Clippy 清零）。
+- **Wave 2 6 项 P0 已清零（`19b2c44`）**：`Driver::prompt()` 清除旧 `ended` 防二轮复放、`acp_session` 审批去重+无截断流式+MCP 注入、`git_setup` `mklink /J` 与 `.cmd`/`.bat`/`pnpm`/`npm`/`npx` 无黑框执行、`codex.rs` 空对象权限回退 `requested`+`turn/session` 范围、`claude.rs` 捕获 `type=="user"` 的 `tool_result`+`AskUserQuestion` 保留原 schema、`attachments.rs` PNG/JPEG/WebP 魔数+Codex 图片输入+7 天清理、`budget.rs` 按原生会话去重记账防 N 倍累加误停房间、`inspector.rs`+`WorkspaceWindow` 自动拉起与回跳。
+- **Wave 3 已收口（`267e494`）**：Wave 2.5 两项小遗留全部闭环（`checkpoint.rs` 手动 `Command::Create` 补调用 `remember(store, &chat, seq, &commit)?`；`WorkspaceWindow.tsx` 冷启动 `pendingCapture` ref 缓冲待 `data.room` 就绪回放）；D5/D6/D7/D10 完整落地并清除对应模块全部临时 `#[allow(dead_code)]`。
+- **Wave 4 已收口（`a8e2550`）**：Wave 3 两处微调全部闭环（`triggers/scheduler.rs` `tick()` 采用单规则 `savepoint` 异常隔离并写回归单测；`github.rs` + `GitHubPanel.tsx` 为 `StartIssue` 补全可选 `engine` 参数，默认回退 `codex`）；D9 完整落地并清零 `workspace/` 下全部剩余 `#[allow(dead_code)]`。
+
+### 3) D1–D10 逐维度验收矩阵
+
+| 维度 | 验收判定 | 已实装部分 | 当前缺口 / 遗留项（源码核验） |
+| :--- | :---: | :--- | :--- |
+| **D1 运行时** | **已通过（Wave 1）** | `events.rs`、`runtime.rs`、`resident.rs`、`process_job.rs`、`chat_queue`、全量增量事件流与多轮复用已闭环 | — |
+| **D2 多引擎** | **已通过（Wave 2.5）** | `acp.rs`+`acp_session.rs` 接通 `hud_core` `Driver`（二轮防复放、无截断流式 `TurnPiece`、审批去重与问答透传、MCP token 注入）、真实 CLI 探测、`handoff` 取最新 40 条并持久化 `model`/`handoff_from` | — |
+| **D3 交付闭环** | **已通过（Wave 3 收口）** | ConPTY UTF-8 安全截断、`git_setup` 目录 Junction（`mklink /J`）+`.cmd` 无黑框执行、自动与手动 `checkpoint::Command::Create` 均落库 `chat_checkpoint`、`diff.rs` staged+untracked+Commit（保留用户身份）/Push/PR（`CREATE_NO_WINDOW`）/批注发回、`FilesDrawer` 路径修复与插入草稿 | — |
+| **D4 交互重构** | **已通过（Wave 2.5）** | Claude `AskUserQuestion`/`ExitPlanMode`/`thinking`/`tool_result`（含 `type == "user"` 与对象序列化）、Codex `permissions`（空对象回退 `requested`+turn/session 范围）/`elicitation`/`outputDelta`、`ChatDelta` 带 `role`/`kind`、PNG/JPEG/WebP 魔数校验+Codex 图片输入+7 天清理、`ComposerAssist` 计数复位+`/` 命令、`ManagedGrid` 聚焦/格内发送/审批 | — |
+| **D5 多 Agent 编排** | **已通过（Wave 3）** | `workflow.rs`+`runs.rs` 持久化 `workflow_template`/`workflow_run`、`agent_task`/`media_draft` 派发与 `human_gate` 接入 Inbox、`board/fanout.rs` 隔离 worktree 竞速对比/采纳合并/清理、`store/members.rs`+`RoleList.tsx` 改名/归档/内置 5 角色绑定/自定义 `commander_prompt`、`parallel` 1..=16 | 非阻塞可选润色：自定义角色 CRUD、Workflow 面板改事件推送（当前 2.5s 轮询） |
+| **D6 治理与自动化** | **已通过（Wave 4 收口）** | `permissions::review/record` 接入 `codex.rs`/`claude.rs`/`acp_session.rs` + `InteractionCard`/Inbox 作用域记住与拒绝原因、`triggers/scheduler.rs` CRUD/后台调度/强制只读+`Cooldown`/`daily_max`+`savepoint` 隔离、`github.rs`+`GitHubPanel.tsx` Issue/PR 列表与可选引擎隔离 worktree 启动 | 可选延后：外部 IM 桥接 |
+| **D7 记忆与技能** | **已通过（Wave 3）** | `memory::context` 接入托管首轮与群组派活、`project_memory_pref` `auto_inject`+共享/私有切换+symlink 校验+原子写、`tools_ext.rs` 真实检索 `core.md`+`topics/*.md`、`skills.rs` 全局+项目扫描+`project_skill_pref` 开关+`/skill` 完整注入+任务蒸馏落盘 | 非阻塞可选润色：`MemoryPanel` 增加 `topics/*.md` 浏览器 |
+| **D8 自有资产打通** | **已通过（Wave 3 收口）** | `HudStateManager` 接入 `Workspace`、按原生会话去重归因防止 N 倍重复计数、无数据严守 `unknown`、预算 UI（带 `key={room.id}`）、浏览器扩展冷启动缓冲与自动拉起工作台、HUD 镜像与点击 `workspace-managed:` 回跳工作台 | — |
+| **D9 跨端远程** | **已通过（Wave 4）** | `cert.rs`+`auth.rs`+`server.rs`+`http.rs`+`websocket.rs`+`api.rs`+`events.rs` 默认关闭 HTTPS+WSS 安全网关与高危远程拦截；`RemoteConsole.tsx`+`qr.ts`+`windows/remote/mobile/*` 编译期白名单移动 PWA 控制台；`ssh.rs`+`RemoteHosts.tsx`+`migrations.rs` SSH 持久化与只读 Git 巡检；`relay.rs`+`relay/transport.rs`+`RelaySettings.tsx` E2EE 密文信封与传输 | — |
+| **D10 多模态闭环** | **已通过（Wave 3）** | `media/provider.rs` 真实读取发送 `source_path` 本地参考图+可配 `model`/`resolution`/`duration`/1..=4 张原子配额、OpenAI-compatible 图片供应商+Credential Manager 加密存储、`media/stream.rs` loopback HTTP Range `206` 视频流式播放、`media/transfer.rs`+`dimensions.rs` 尺寸解析防越界导出并通知编码成员 | — |
+
+### 4) 接下来怎么做：分波次执行指南
+
+`feat/ws-10d-upgrade` 已严格按 **Wave 1 → Wave 4** 顺序完成全部 10 个维度开发与验收并合入 `main`：
+
+- **Wave 1 · 立即止血 `[已完成并通过验收：c9da681]`**：清零 B1–B5 全部 5 项 P0 阻断缺陷，446 单测与 0 Clippy 警告通过。
+- **Wave 2 + Wave 2.5 · 核心产品闭环 `[已完成并通过验收：251b462, 19b2c44]`**：打通 D2（ACP Driver/流式/交接）、D3（Worktree Junction/自动 Checkpoint/Diff+PR/Files）、D4（Claude+Codex 协议交互卡/思考/工具结果/多图输入/分屏互动）、D8（Ledger 去重归因/配额预算/扩展直通工作台/HUD 双向跳转），465 单测与 0 Clippy 警告通过。
+- **Wave 3 · P2 编排与资产护城河 `[已完成并通过验收：267e494]`**：收口 Wave 2.5 2 项遗留，完整落地 D5（Workflow 持久化/门控、Fan-out 对比采纳清理、成员/角色治理）、D6（权限记忆全引擎接线、只读定时触发器、GitHub Issue/PR 面板）、D7（项目记忆注入/检索、全局+项目 Skills 开关与蒸馏）与 D10（本地参考图/多参数/OpenAI-compatible/Range 视频流/导出通知编码成员），474 单测、1313 i18n 键与 0 Clippy 警告通过。
+- **Wave 4 · P3 独立远控阶段 `[已完成并通过验收：a8e2550，已合入 main]`**：收口 Wave 3 2 项微调，完整落地 D9（默认关闭且默认绑定 `127.0.0.1` 的 HTTPS+WSS 安全网关、多 Sink 事件订阅与断线补发、编译期白名单移动 PWA 与零依赖 QR、SSH `remote_host` 持久化与只读 Git 巡检、X25519+HKDF+AES-256-GCM E2EE 中继信封与 HTTPS/WSS 传输层），481 单测、1375 i18n 键与 0 Clippy 警告通过，`workspace/` 全目录 0 处 `allow(dead_code)` 残留。
+
+---
+
 ## 0. 全局执行公约（所有执行 Agent 开工前必读）
 
 ### 0.1 当前工作台源码地图
@@ -17,7 +65,7 @@
 | 后端命令与调度 | [workspace.rs](../apps/desktop/src-tauri/src/workspace.rs)、[worker.rs](../apps/desktop/src-tauri/src/workspace/worker.rs)、[toolset.rs](../apps/desktop/src-tauri/src/workspace/toolset.rs)、[git.rs](../apps/desktop/src-tauri/src/workspace/git.rs)、[picker.rs](../apps/desktop/src-tauri/src/workspace/picker.rs) |
 | 托管会话运行时 | [managed.rs](../apps/desktop/src-tauri/src/workspace/managed.rs)、[codex.rs](../apps/desktop/src-tauri/src/workspace/managed/codex.rs)、[claude.rs](../apps/desktop/src-tauri/src/workspace/managed/claude.rs)、[rpc.rs](../apps/desktop/src-tauri/src/workspace/managed/rpc.rs) |
 | 持久化 SQLite | [store.rs](../apps/desktop/src-tauri/src/workspace/store.rs)、[coordination.rs](../apps/desktop/src-tauri/src/workspace/store/coordination.rs)、[chats.rs](../apps/desktop/src-tauri/src/workspace/store/chats.rs)、[media.rs](../apps/desktop/src-tauri/src/workspace/store/media.rs)、[projects.rs](../apps/desktop/src-tauri/src/workspace/store/projects.rs) |
-| 多模态生成引擎 | [media.rs](../apps/desktop/src-tauri/src/workspace/media.rs)、[key.rs](../apps/desktop/src-tauri/src/workspace/media/key.rs)、[provider.rs](../apps/desktop/src-tauri/src/workspace/media/provider.rs) |
+| 多模态生成引擎 | [media.rs](../apps/desktop/src-tauri/src/workspace/media.rs)、[key_windows.rs](../apps/desktop/src-tauri/src/workspace/media/key_windows.rs)、[provider.rs](../apps/desktop/src-tauri/src/workspace/media/provider.rs) |
 | 主程序可复用资产 | [listing.rs](../apps/desktop/src-tauri/src/mcp/listing.rs)、[messages.rs](../apps/desktop/src-tauri/src/mcp/messages.rs)、[acp.rs](../apps/desktop/src-tauri/src/mcp/clients/acp.rs)、[inspector.rs](../apps/desktop/src-tauri/src/inspector.rs)、[ledger.rs](../apps/desktop/src-tauri/src/commands/ledger.rs)、[lan/mod.rs](../crates/hud-core/src/lan/mod.rs)、[jump_back.rs](../crates/hud-platform-win/src/jump_back.rs) |
 
 ### 0.2 仓库 5 条硬性红线（每次提交前必须全部通过）
@@ -32,7 +80,7 @@
    - `locales/zh-CN.json`、`locales/en.json`、`locales/ja.json` 的键集合与 `{{placeholder}}` 占位符必须 100% 一致，且不允许空字符串值。任何前端 UI 新增文案或后端 `hud_l10n::tr` 键必须同步补全三语。
 4. **SQLite 增量迁移与安全底线**  
    - 所有 `workspace.sqlite` 表结构升级必须支持**幂等前向迁移**（先检查 `PRAGMA user_version` 或 `pragma_table_info`，不可破坏现有用户的项目/房间/任务/聊天历史）。  
-   - 敏感凭据（API Key、Webhook Secret、IM Bot Token、Git PAT）只能存 Windows Credential Manager（复用 `hud_core::agents::crypto` 与 [key.rs](../apps/desktop/src-tauri/src/workspace/media/key.rs) 模式），禁止明文落入 `workspace.sqlite` 或日志。  
+   - 敏感凭据（API Key、Webhook Secret、IM Bot Token、Git PAT）只能存 Windows Credential Manager（复用 `hud_core::agents::crypto` 与 [key_windows.rs](../apps/desktop/src-tauri/src/workspace/media/key_windows.rs) 模式），禁止明文落入 `workspace.sqlite` 或日志。
    - 一切文件系统读写/执行工作目录必须通过 `git::contains` + `canonicalize` 校验边界；私有目录和附件文件必须调用 `hud_platform_win::acl::{private_directory, private_file}`。
 5. **标准验收命令清单**  
    - **前端与结构检查**：`npm --prefix apps/desktop run check`（依次跑 `check:platform`、`check:i18n`、`check:size`、`tsc --noEmit && vite build`）  
@@ -623,7 +671,7 @@ flowchart TD
    - 让“生图/视频专员”与“前端编码 Agent”在同一个群里由指挥官编排：`前端 Agent 提议所需图标/插画(workspace_draft_media) → 人在画廊挑图确认并定稿 → 导出到项目路径 → 前端 Agent 自动引用进组件并用 D8 浏览器扩展截图自验`。
 
 #### 【参考项目源码指南】
-- **本仓库已有优秀基底**：[workspace/media.rs](../apps/desktop/src-tauri/src/workspace/media.rs)（状态机：`draft -> queued -> submitting -> remote -> completed/uncertain/failed`、魔数校验、原子 `NamedTempFile` 替换）与 [workspace/media/key.rs](../apps/desktop/src-tauri/src/workspace/media/key.rs)（Credential Manager 安全存取）。
+- **本仓库已有优秀基底**：[workspace/media.rs](../apps/desktop/src-tauri/src/workspace/media.rs)（状态机：`draft -> queued -> submitting -> remote -> completed/uncertain/failed`、魔数校验、原子 `NamedTempFile` 替换）与 [workspace/media/key_windows.rs](../apps/desktop/src-tauri/src/workspace/media/key_windows.rs)（Credential Manager 安全存取）。
 - **`alma.now`**：参考其富媒体资产卡片在对话流中的内嵌呈现与点击即打开体验。
 - **`EKKOLearnAI/ekko-studio`**：参考其对图片/视频/文档等多模态工作区产物的统一画廊式预览与在 Agent 对话间流转的方式。
 
@@ -639,6 +687,8 @@ flowchart TD
 ---
 
 ## 3. 分阶段集成排期建议
+
+> **当前执行提示（针对 `feat/ws-10d-upgrade` 分支）**：**Wave 1（`c9da681`）**、**Wave 2 + Wave 2.5（`251b462`, `19b2c44`）**、**Wave 3（`267e494`）** 与 **Wave 4（`a8e2550`）** 已全部通过验收并合入 `main`，10 个升级维度（D1–D10）全部完成闭环。
 
 | 阶段 | 包含工作包 | 交付里程碑 |
 | :--- | :--- | :--- |

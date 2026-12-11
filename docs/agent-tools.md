@@ -2,31 +2,28 @@
 
 ## 项目工作台
 
-启动 Agent HUD 后打开项目文件夹。在 **群聊** 右侧可邀请项目目录或关联 Git 工作树里的现有 Codex 对话。每个对话可以使用自己的群内名称。输入框可以发群消息，也可以选择成员并派活。派活需要在 **Agent 工具 → 功能开关** 开启 Agent 互发消息。
+启动 Agent HUD 后打开项目文件夹。在 **群聊** 右侧可邀请项目目录或关联 Git 工作树里的已有会话，或新建托管会话。每个成员可使用自己的群内名称；输入框支持 `@` 引用与 `/` 命令，选定成员即可派活（需在 **Agent 工具 → 功能开关** 开启 Agent 互发消息）。
 
-接收会话用 `workspace_report_result` 回传，参数为 `task_id`、`status` 和 `summary`。状态支持 `completed`、`failed`、`needs_input`。已打开的会话如果只能看到原 `send_message` 工具，可以用任务提示里提供的 `ws-…` 回复标记提交结果。选择成员旁的按钮可打开原 Codex 对话。关闭一张已经送达的任务卡会结束工作台的追踪。原对话里的停止操作由 Codex 处理。
+接收会话用 `workspace_report_result` 回传，参数为 `task_id`、`status` 和 `summary`（支持 `completed`、`failed`、`needs_input`）。已有会话若仅保留旧工具，可用任务提示中的 `ws-…` 标记提交结果。关闭已送达的任务卡会结束工作台追踪。
 
-### Agent 互派与指挥官
+### Agent 互派、指挥官与编排
 
-在群成员区选择指挥官、并发上限或暂停派活。把目标派给指挥官后，它可以和其他正在执行任务的成员一样，调用 `workspace_list_bots(task_id)` 查看可调用成员，再调用 `workspace_assign_task(task_id, member_id, prompt, request_id)`。每个子任务使用新的 UUID，同一请求重试时沿用原 UUID。发完子任务后结束当前回合，工作台会把已完成、失败或取消的子任务结果送回父会话。`workspace_get_task(task_id)` 可以查询子任务状态和已保存结果。旧会话如果还没加载这三个工具，请重新打开 MCP 会话。
+在群成员区可配置指挥官、自定义指挥官提示词、并发上限（1–16）、暂停派活、成员改名/归档与内置角色绑定。指挥官或成员在执行群任务时可调用 `workspace_list_bots`、`workspace_assign_task`、`workspace_get_task`、`workspace_write_note`、`workspace_read_note`、`workspace_memory_search` 等工具；支持多候选隔离 Worktree **Fan-out 竞速**对比 Diff/成本并一键采纳合并，以及带人工审批闸门（Human Gate）的持久化 **DAG Workflow**。
 
-「待你处理」集中显示问题、原对话审批、离线、失败和送达不确定。点「打开任务」跳回任务卡，点「打开原对话」可以处理审批或停止。离线且尚未发出的任务可以重试。取消父任务会一并取消其中尚未发出的子任务。已送达的任务可以结束工作台追踪，Codex 回合继续由原客户端控制。
+**待你处理（Inbox）** 集中展示原对话权限审批（支持按会话/项目记住非高危放行与填写拒绝原因）、问答、计划确认、Workflow 闸门与生图确认。**触发器** 支持仅针对只读 Codex 会话配置 Cron 定时巡检与冷却配额；**GitHub** 面板支持通过 `gh` CLI 浏览 Issue/PR 并一键选择引擎在独立 Worktree 启动排查。
 
-打开 Git 仓库的根目录，在工作台右上角点 **Git 工作区 → 新建 worktree**。工作台从当前提交建独立分支，显示路径。复制路径到 Codex 打开，从原项目群邀请该工作区中的会话，任务会沿用该会话的实际工作目录。
+### 托管会话、交付与跨端远控
 
-### 托管会话
-
-1. 在项目中选择 **托管会话 → 新建托管会话**，输入会话名，选择 **Codex** 或 **Claude Code**，再选项目目录或已有 Git 工作树。两种引擎沿用各自 CLI 的本机登录。使用 Claude Code 前，先在 Claude Code 中确认所选目录的项目信任。
-2. 在会话里发送指令即可查看流式回复和工具活动。遇到审批时可选择 **仅本次允许** 或 **拒绝**。点击 **停止** 会中断当前回合。重新启动 Agent HUD 后，从同一项目选择原会话可继续。
-3. 托管会话会自动加入当前群聊。从群聊输入框选择成员即可派活。托管会话执行群任务时可调用工作台 MCP 工具，子任务结果会续接到负责的原会话。 [Codex App Server](https://developers.openai.com/codex/app-server/) · [Claude Code CLI](https://code.claude.com/docs/en/cli-reference)
+1. 在项目中选择 **托管会话 → 新建托管会话**，选择 **Codex**、**Claude Code** 或 **Antigravity ACP**（支持切换模型与跨引擎上下文交接），指定项目目录或新建 Git Worktree（自动执行 `.cmd` 无黑框依赖初始化并支持内嵌 ConPTY 终端）。
+2. 会话支持运行中 **Steer**（实时引导）与排队、多图输入、多会话分屏网格（`ManagedGrid`）与看板（`KanbanView`）；每轮前后自动生成与支持手动创建 **Checkpoint** 时光机回滚点，**Diff** 面板支持行内批注回流与一键 Commit/Push/PR。
+3. **记忆与 Skills**：支持项目记忆自动注入（团队共享 `.agent-hud/memory/` 或个人私有目录）与 `topics/*.md` 检索；支持全局与项目级 `.agents/skills`/`.claude/skills` 开关与已完结任务一键蒸馏保存为 `SKILL.md`。
+4. **远程控制台（默认关闭）**：工作台 **Remote** 页签提供默认仅绑 `127.0.0.1` 的 HTTPS+WSS 安全网关（扫码配对移动 Web/PWA、高危审批默认拦截、即时吊销设备）、SSH 只读 Git 巡检与可选零知识 E2EE 中继信封。
 
 ### 生图与生视频
 
-1. 打开项目的 **生图与生视频 → 生成设置**，保存 Gemini API 密钥。界面保存的密钥进入 Windows 凭据管理器，也可通过启动环境中的 `GEMINI_API_KEY` 提供。工作台默认每天最多确认 20 个生图任务和 4 个视频任务，可在生成设置里调整。
-2. 选择图片或视频，填提示词与画面比例，点击 **创建草稿**。需要从群聊派活时，先点击 **将生成专员加入群聊**，然后选择生图专员或视频专员。处理群任务的智能体也可调用 `workspace_draft_media` 提议生成，或调用 `workspace_list_media` 查询当前项目的草稿和产物。
-3. 在草稿上点击 **开始生成 · 可能计费**，查看排队、生成和落盘状态。生成的图片可在工作台预览或作为本项目视频的首帧参考，MP4 通过 Windows 默认播放器打开。结果显示「结果未确认」时，先核对厂商侧状态再新建草稿。
-
-图片使用 Gemini Nano Banana 3，视频使用 Gemini Omni 1.2 Flash，当前工作台视频固定为 720p、5 秒。生成文件保存在 Agent HUD 数据目录下的 `workspace-media`。 [Gemini 生图](https://aistudio.google.com/docs/image-generation) · [Gemini 视频](https://aistudio.google.com/docs/omni)
+1. 打开 **生图与生视频 → 生成设置**，配置 Gemini 或 OpenAI-compatible 供应商密钥（存入 Windows 凭据管理器）与每日配额上限。
+2. 支持从本地文件/剪贴板上传参考图（PNG/JPEG/WebP），配置模型、分辨率、时长与批量出图（1–4 张）；确认计费后执行排队生成。
+3. 画廊支持通过本地受鉴权 HTTP Range 流原位播放 `<video controls>`，并支持将产物安全导出至项目目录，同时自动向指定编码成员派发附带相对路径与宽高信息的通知任务。
 
 ### 移除项目
 

@@ -1,6 +1,6 @@
 # Agent HUD Windows 智能体互发消息与自学习说明书
 
-> 适用版本：Agent HUD v0.1.0（Windows 5 路线全量版）
+> 适用版本：Agent HUD v0.1.1+（Windows 5 路线全量版）
 > 相关文档：[Agent MCP 安装指南](agent-mcp-install-guide.zh-CN.md) · [Agent Tools 说明](agent-tools.md)
 
 ---

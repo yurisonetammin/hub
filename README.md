@@ -16,6 +16,11 @@ Windows 原生多 AI 编程助手悬浮 HUD、用量账本、MCP 消息总线与
 - **官方额度与中转站监控**：追踪 5 小时与周维度窗口消耗、燃烧速率与账户余额，所有第三方 API Key 均隔离保存于 Windows 凭据管理器。
 
 ### 3. 多 Agent 项目工作台（D1–D10）
+- **四区工作台布局与跨智能体时间线（v0.1.1）**：
+  - **最左窄轨（`52px`）**：提供 `+` 快速创建、5 模式图标切换（会话 / 协作编排 / 媒体 / 工具 / 远程与交接）、底部多 Agent 实时配额圆环（最多 4 路）、三语切换与主题/设置入口。
+  - **可折叠项目分组侧栏**：展示主机名、引擎过滤胶囊、按项目折叠的托管会话与缩进子委派（`children`）列表，以及 `pendingCount` 待批准角标。
+  - **聚焦对话舞台**：右对齐蓝色用户气泡、可折叠工具调用摘要、内嵌暗色圆角批准/拒绝卡片，以及支持实时切换模型/推理深度/沙箱等级与多图附件的底部统一输入框。
+  - **右侧 4 Tab 检查器**：提供跨智能体 SVG 泳道时间线（含全部/互发/出错筛选、耗时胶囊与跳转原消息）、任务与策略、Diff 改动及文件浏览。
 - **常驻运行池与增量事件流（D1）**：进程复用、`WorkspaceEvent` 增量订阅与断线重连补发，支持运行中 `Steer`（引导）与消息队列。
 - **多引擎接入与跨 Harness 交接（D2）**：原生托管 Codex App Server、Claude Code CLI 与 Antigravity ACP，支持模型/推理深度切换与跨引擎上下文交接（Handoff）。
 - **代码交付闭环（D3）**：Git Worktree 隔离（含 Junction `.cmd` 无黑框环境初始化）、每轮自动/手动 Git Checkpoint 回滚、Diff 行内批注回流与一键 Commit/Push/PR，以及内嵌 ConPTY 终端。
@@ -24,7 +29,7 @@ Windows 原生多 AI 编程助手悬浮 HUD、用量账本、MCP 消息总线与
 - **权限治理、收件箱与自动化（D6）**：按 `(engine, cwd)` 粒度记忆放行规则（高危命令永久禁用自动放行）、统一待处理收件箱（Inbox）、仅限只读会话的 Cron 定时触发器（带 `Cooldown` 与 `daily_max`），以及基于 `gh` CLI 的 GitHub Issue/PR 启动入口。
 - **分层项目记忆与 Skills 中心（D7）**：支持团队共享（`.agent-hud/memory/`）或个人私有项目记忆自动注入与全文检索（`core.md` + `topics/*.md`），以及全局/项目 `.agents/skills`、`.claude/skills` 发现、开关与任务蒸馏落盘。
 - **自有资产打通与成本控制（D8）**：项目/任务预算阈值自动保护、原生会话去重归因、HUD 悬浮条与工作台双向跳转，以及浏览器拾取冷启动缓冲直达。
-- **默认关闭的安全跨端远控（D9）**：基于 `ring` + `rustls` + `tungstenite` 的本地 HTTPS + WSS 网关（默认关闭且默认绑定 `127.0.0.1`）、5 分钟一次性配对码与二维码、单设备/全量即时吊销、编译期嵌入白名单静态资源的移动优先 Web/PWA 控制台、SSH 只读远端仓库巡检，以及可选 X25519 + HKDF-SHA256 + AES-256-GCM 零知识 E2EE 中继协议。
+- **默认关闭的安全跨端远控（D9）**：基于 `ring` + `rustls` + `tungstenite` 的本地 HTTPS + WSS 网关（默认关闭且默认绑定 `127.0.0.1`）、5 分钟一次性配对码与二维码、单设备/全量即时吊销；同步桌面端暗色四区自适应 Web/PWA 控制台（`≥900px` 四栏桌面布局与窄屏抽屉，Strict CSP 零内联脚本/样式，新增 `/timeline`、`/files`、`/chat/prefs` 且默认拦截远程切换 `danger-full-access`）、SSH 只读远端仓库巡检，以及可选 X25519 + HKDF-SHA256 + AES-256-GCM 零知识 E2EE 中继协议。
 - **多模态创作与工程入库（D10）**：支持 Gemini 与 OpenAI-compatible 供应商、本地参考图上传、可配分辨率/时长与批量出图（1–4 张，日配额确认后扣减）、受 Token 鉴权的本地 HTTP Range 视频流原位播放，以及资产校验导出进项目并自动通知编码成员。
 
 ---
@@ -54,7 +59,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1 -Installer
 
 构建产物输出位置：
 - 绿色可执行目录：`bin/agent-hud.exe`、`bin/agent-hud-hook.exe`、`bin/WebView2Loader.dll`
-- Windows 安装包：`target/release/bundle/nsis/Agent HUD_0.1.1_x64-setup.exe`
+- Windows 安装包：`target/release/bundle/nsis/Agent HUD_0.1.1_x64-setup.exe`（并同步归档至 `bin/installers/Agent HUD_0.1.1_x64-setup.exe`）
 
 ### 隔离数据目录验证
 

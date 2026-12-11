@@ -1,3 +1,4 @@
+use crate::workspace::permissions;
 use super::{
     resident::{self, Deferred},
     rpc::Rpc,
@@ -130,6 +131,7 @@ pub(super) fn turn(
                     if let Some(index) = approvals.iter().position(|item| item.token == token && (!accept || item.allow)) {
                         let item = approvals.remove(index).expect("approval exists");
                         answer(pipe, &item.request, claude_reply(accept, body.as_ref(), &item.request))?;
+                        permissions::record(store, chat, &token, shell_command(&item.request), &item.description, accept, body.as_ref())?;
                         publish(store, chat, &approvals, stopping)?;
                     }
                 }
@@ -158,7 +160,13 @@ pub(super) fn turn(
                 let kind = tool_kind(tool);
                 let allow = tool_allow(kind, *bound, input.len());
                 let description = format!("{tool}\n{}", input.chars().take(10000).collect::<String>());
-                approvals.push_back(Approval { request: message, token: Uuid::new_v4().to_string(), description, allow, kind });
+                let token = Uuid::new_v4().to_string();
+                if stopping.is_none() && allow && permissions::auto(store, chat, shell_command(&message), &description) {
+                    answer(pipe, &message, claude_reply(true, None, &message))?;
+                    permissions::record(store, chat, &token, None, &description, true, Some(&json!({"remember":"auto"})))?;
+                    continue;
+                }
+                approvals.push_back(Approval { request: message, token, description, allow, kind });
                 publish(store, chat, &approvals, stopping)?;
             }
             Some("control_request") => pipe.write(json!({"type":"control_response","response":{"subtype":"error",
@@ -295,12 +303,20 @@ fn answer(pipe: &mut Rpc, request: &Value, result: Value) -> Result<(), String> 
     pipe.write(json!({"type":"control_response","response":{"subtype":"success","request_id":request["request_id"],"response":result}}))
 }
 
+fn shell_command(message: &Value) -> Option<&str> {
+    let request = &message["request"];
+    (request["tool_name"] == "Bash" && request["input"]["cwd"].is_null()
+        && request["input"]["dangerouslyDisableSandbox"] != true)
+        .then(|| request["input"]["command"].as_str()).flatten()
+}
+
 fn publish(store: &Store, chat: &str, approvals: &VecDeque<Approval>, stopping: Option<Instant>) -> Result<(), String> {
     if stopping.is_some() { return store.chat_state(chat, "stopping", None, None); }
     if let Some(item) = approvals.front() {
         return store.chat_state(chat, "approval", None, Some(&json!({
             "token": item.token, "description": item.description, "allow": item.allow, "kind": item.kind,
-            "high_risk": crate::workspace::permissions::high_risk(&item.description),
+            "high_risk": permissions::high_risk(&item.description),
+            "remember": item.allow && permissions::scope_allowed(shell_command(&item.request), &item.description),
         })));
     }
     store.chat_state(chat, "running", None, None)

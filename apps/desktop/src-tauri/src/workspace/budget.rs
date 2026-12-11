@@ -132,6 +132,12 @@ fn paint_cost(value: &mut Value, task: &str, cost: f64, input: i64, output: i64,
         item["tokensCache"] = json!(cache);
         item["costKnown"] = json!(true);
     }
+    if let Some(item) = value.get_mut("groups").and_then(Value::as_array_mut).into_iter().flatten()
+        .filter_map(|group| group["items"].as_array_mut()).flatten().find(|item| item["id"] == task)
+    {
+        item["cost"] = json!(cost);
+        item["tokens"] = json!(input.saturating_add(output));
+    }
 }
 
 #[cfg(test)]

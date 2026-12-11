@@ -9,6 +9,7 @@ mod files;
 mod git;
 mod git_ops;
 mod git_setup;
+mod github;
 mod handoff;
 mod managed;
 mod media;

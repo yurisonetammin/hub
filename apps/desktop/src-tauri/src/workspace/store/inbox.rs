@@ -13,6 +13,10 @@ impl Store {
         rows.extend(values(&db, "SELECT json_object('kind','media_draft','id',j.id,'room',j.room,'roomName',r.name,'project',p.name,
             'text',j.prompt,'status','draft','bot','media')
             FROM media_job j JOIN room r ON r.id=j.room JOIN project p ON p.id=r.project WHERE j.state='draft' LIMIT 40", [])?);
+        rows.extend(values(&db, "SELECT json_object('kind','workflow_gate','id',w.id,'gate',s.key,'room',w.room,
+            'roomName',r.name,'project',p.name,'text',COALESCE(json_extract(s.value,'$.prompt'),s.key),'status','waiting_gate')
+            FROM workflow_run w JOIN room r ON r.id=w.room JOIN project p ON p.id=r.project,
+            json_each(w.state_json,'$.nodes') s WHERE w.status='waiting_gate' AND json_extract(s.value,'$.status')='waiting_gate' LIMIT 40", [])?);
         Ok(rows)
     }
 

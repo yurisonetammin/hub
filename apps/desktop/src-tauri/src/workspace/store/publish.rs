@@ -9,7 +9,7 @@ impl Store {
         self.1.get().map(|hooks| hooks.bus.current()).unwrap_or(0)
     }
 
-    pub(super) fn touch_room(&self, room: &str) {
+    pub(in super::super) fn touch_room(&self, room: &str) {
         self.emit(WorkspaceEvent::RoomChanged { seq: 0, room: room.to_owned() });
     }
 

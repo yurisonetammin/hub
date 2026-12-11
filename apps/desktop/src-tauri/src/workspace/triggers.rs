@@ -1,5 +1,7 @@
-#![allow(dead_code)]
 //! Five-field cron and a per-rule cooldown. Automation cannot re-enter itself.
+
+mod scheduler;
+pub(super) use scheduler::tick;
 
 use chrono::{DateTime, Datelike, Duration, Timelike, Utc};
 use serde::Deserialize;
@@ -90,7 +92,7 @@ fn weekday(spec: &str, value: u32) -> Result<bool, String> {
     Ok(field(spec, value)? || field(spec, normalized)?)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 pub struct TriggerSpec {
     pub cron: Option<String>,
     #[serde(default)]
@@ -105,10 +107,17 @@ fn default_cap() -> u32 { 24 }
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Command {
     Next { expr: String },
+    List { room: String },
+    Save { room: String, id: Option<String>, name: String, bot: String, prompt: String, spec: TriggerSpec, enabled: bool },
+    Delete { room: String, id: String },
 }
 
-pub(crate) fn command(_store: &super::store::Store, action: Command) -> Result<Value, String> {
+pub(crate) fn command(store: &super::store::Store, action: Command) -> Result<Value, String> {
     match action {
+        Command::List { room } => scheduler::list(store, &room),
+        Command::Save { room, id, name, bot, prompt, spec, enabled } =>
+            scheduler::save(store, &room, id.as_deref(), scheduler::RuleInput { name, bot, prompt, spec, enabled }),
+        Command::Delete { room, id } => scheduler::delete(store, &room, &id),
         Command::Next { expr } => {
             let next = next_cron(&expr, Utc::now())?;
             Ok(json!({ "next": next.to_rfc3339(), "sandbox": safe_prompt("{{event}}", "manual").get("sandbox").cloned() }))

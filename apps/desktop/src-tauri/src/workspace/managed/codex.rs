@@ -1,3 +1,4 @@
+use crate::workspace::permissions;
 use super::{
     resident::{self, Deferred},
     rpc::{self, Rpc},
@@ -19,6 +20,7 @@ struct Approval {
     allow: bool,
     kind: String,
     requested: Value,
+    command: Option<String>,
 }
 
 pub(super) struct Session {
@@ -87,6 +89,7 @@ pub(super) fn turn(
                         let approval = approvals.remove(index).expect("index came from approval list");
                         let result = codex_result(&approval.kind, accept, body.as_ref(), &approval.requested);
                         server.write(json!({"id":approval.id,"result":result}))?;
+                        permissions::record(store, chat, &token, approval.command.as_deref(), &approval.description, accept, body.as_ref())?;
                         publish_approval(store, chat, &approvals, stop)?;
                     }
                 }
@@ -135,7 +138,13 @@ pub(super) fn turn(
                         continue;
                     }
                     if turn_id.is_none() { turn_id = params["turnId"].as_str().map(str::to_owned); }
-                    approvals.push_back(approval(&message, method));
+                    let item = approval(store, chat, &message, method);
+                    if !stop && item.allow && permissions::auto(store, chat, item.command.as_deref(), &item.description) {
+                        server.write(json!({"id":item.id,"result":{"decision":"accept"}}))?;
+                        permissions::record(store, chat, &item.token, None, &item.description, true, Some(&json!({"remember":"auto"})))?;
+                        continue;
+                    }
+                    approvals.push_back(item);
                     publish_approval(store, chat, &approvals, stop)?;
                 }
                 "item/permissions/requestApproval" => {
@@ -210,20 +219,24 @@ fn publish_approval(store: &Store, chat: &str, queue: &VecDeque<Approval>, stopp
     if let Some(next) = queue.front() {
         return store.chat_state(chat, "approval", None, Some(&json!({
             "token": next.token, "description": next.description, "allow": next.allow, "kind": next.kind,
-            "high_risk": crate::workspace::permissions::high_risk(&next.description),
+            "high_risk": permissions::high_risk(&next.description),
+            "remember": next.allow && permissions::scope_allowed(next.command.as_deref(), &next.description),
             "permissions": next.requested,
         })));
     }
     store.chat_state(chat, "running", None, None)
 }
 
-fn approval(message: &Value, method: &str) -> Approval {
+fn approval(store: &Store, chat: &str, message: &Value, method: &str) -> Approval {
     let params = &message["params"];
     let details = [params["command"].as_str(), params["networkApprovalContext"]["host"].as_str(), params["grantRoot"].as_str(), params["reason"].as_str()]
         .into_iter().flatten().collect::<Vec<_>>().join("\n");
     let allow = params["availableDecisions"].as_array().is_none_or(|decisions| decisions.iter().any(|decision| decision == "accept"));
     let kind = if method.contains("fileChange") { "file_change" } else { "command" };
-    Approval { id: message["id"].clone(), token: Uuid::new_v4().to_string(), description: format!("{kind}\n{details}"), allow, kind: kind.into(), requested: Value::Null }
+    let command = (kind == "command" && params["networkApprovalContext"].is_null() && params["additionalPermissions"].is_null()
+        && permissions::same_cwd(store, chat, params["cwd"].as_str()))
+        .then(|| params["command"].as_str()).flatten().map(str::to_owned);
+    Approval { id: message["id"].clone(), token: Uuid::new_v4().to_string(), description: format!("{kind}\n{details}"), allow, kind: kind.into(), requested: Value::Null, command }
 }
 
 fn card(message: &Value, kind: &str) -> Approval {
@@ -236,6 +249,7 @@ fn card(message: &Value, kind: &str) -> Approval {
         allow: true,
         kind: kind.to_owned(),
         requested: params["permissions"].clone(),
+        command: None,
     }
 }
 

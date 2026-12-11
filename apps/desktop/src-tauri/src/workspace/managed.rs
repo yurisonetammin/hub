@@ -93,11 +93,7 @@ pub(crate) enum Action {
         chat: String,
         id: String,
     },
-    Approval {
-        chat: String,
-        token: String,
-        accept: bool,
-    },
+    Approval { chat: String, token: String, accept: bool, remember: Option<String>, reason: Option<String> },
     AnswerQuestion { chat: String, token: String, answers: Value },
     DecidePlan { chat: String, token: String, accept: bool, #[serde(default)] feedback: Option<String> },
     AnswerElicitation { chat: String, token: String, action: String, #[serde(default)] content: Option<Value> },
@@ -178,9 +174,16 @@ impl Service {
                 store.cancel_queued(&chat, &id)?;
                 return store.chat_snapshot(&chat);
             }
-            Action::Approval { chat, token, accept } => {
-                self.control(&chat, Control::Decide { token, accept, body: None })?;
-                chat
+            Action::Approval { chat, token, accept, remember, reason } => {
+                let card = store.chat_snapshot(&chat)?["approval"].clone();
+                if card["token"].as_str() != Some(&token) || (accept && card["allow"] != true) {
+                    return Err("This approval is no longer pending.".into());
+                }
+                if remember.is_some() && (!accept || card["remember"] != true || !matches!(remember.as_deref(), Some("chat" | "project"))) {
+                    return Err("This approval cannot be remembered.".into());
+                }
+                let reason = reason.map(|reason| reason.chars().take(1000).collect::<String>());
+                return self.reply(store, chat, token, accept, json!({"remember":remember,"feedback":reason}));
             }
             Action::AnswerQuestion { chat, token, answers } => return self.reply(store, chat, token, true, json!({"kind":"question","answers":answers})),
             Action::DecidePlan { chat, token, accept, feedback } => return self.reply(store, chat, token, accept, json!({"kind":"plan","feedback":feedback})),
@@ -201,6 +204,16 @@ impl Service {
         sender
             .send(control)
             .map_err(|_| "The turn has already ended.".into())
+    }
+
+    pub(super) fn stop_task(&self, store: &Store, chat: &str, task: &str) -> Result<(), String> {
+        let active: bool = store.connect()?.query_row(
+            "SELECT EXISTS(SELECT 1 FROM managed_chat c WHERE c.id=?1 AND c.status IN ('running','approval')
+            AND ?2=(SELECT key FROM chat_message WHERE chat=c.id AND role='user' ORDER BY seq DESC LIMIT 1))",
+            [chat,task], |row| row.get(0),
+        ).map_err(super::store::error)?;
+        if active { self.control(chat, Control::Stop)?; }
+        Ok(())
     }
 
     pub fn evict(&self, chat: &str) {
@@ -230,8 +243,13 @@ impl Service {
         if !engines().iter().any(|item| item.id == entry.engine) {
             return Err("Choose a supported engine.".into());
         }
+        let read_only = task.map(|id| store.task_read_only(id)).transpose()?.unwrap_or(false);
+        if read_only && (entry.engine != "codex" || entry.sandbox != "read-only" || entry.approval != "never") {
+            return Err("Scheduled work requires a read-only Codex session with no approval escalation.".into());
+        }
+        let context = if task.is_none() { super::memory::context(store, &entry.room)? } else { String::new() };
         let mut jobs = self.0.lock().map_err(|err| err.to_string())?;
-        if jobs.get(chat).is_some_and(|job| resident::needs_token_rebuild(job.token.is_some(), task)) {
+        if jobs.get(chat).is_some_and(|job| resident::needs_token_rebuild(job.token.is_some(), task.filter(|_| !read_only)) || (read_only && job.token.is_some())) {
             if let Some(job) = jobs.remove(chat) {
                 drop(jobs);
                 let _ = job.sender.send(Control::Evict);
@@ -262,7 +280,7 @@ impl Service {
             return Ok(());
         }
         let (sender, receiver) = mpsc::channel();
-        let token = task.map(|_| Uuid::new_v4().to_string());
+        let token = task.filter(|_| !read_only).map(|_| Uuid::new_v4().to_string());
         let generation = Uuid::new_v4().to_string();
         let pid = Arc::new(AtomicU32::new(0));
         let done = Arc::new(AtomicBool::new(false));
@@ -270,6 +288,7 @@ impl Service {
         jobs.insert(chat.to_owned(), Running { sender, token: token.clone(), pid: Arc::clone(&pid), generation: generation.clone(), done });
         drop(jobs);
         let (service, store, chat_id, request, prompt) = (self.clone(), store.clone(), chat.to_owned(), request.to_owned(), prompt.to_owned());
+        let prompt = if context.is_empty() { prompt } else { format!("{context}\n{prompt}") };
         let task = task.map(str::to_owned);
         std::thread::spawn(move || {
             let _mark = resident::MarkDone(thread_done);

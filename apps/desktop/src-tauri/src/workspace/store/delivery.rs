@@ -56,19 +56,6 @@ impl Store {
             FROM role_preset ORDER BY name", [])
     }
 
-    pub fn open_fanout(&self, room: &str, prompt: &str) -> Result<String, String> {
-        let group = id();
-        self.connect()?.execute("INSERT INTO fanout_group(id,room,prompt,created_at) VALUES(?1,?2,?3,?4)",
-            params![group, room, prompt, time()]).map_err(error)?;
-        Ok(group)
-    }
-
-    pub fn link_fanout(&self, group: &str, task: &str, worktree: Option<&str>) -> Result<(), String> {
-        self.connect()?.execute("INSERT INTO fanout_item(group_id,task_id,worktree_path) VALUES(?1,?2,?3)",
-            params![group, task, worktree]).map_err(error)?;
-        Ok(())
-    }
-
     pub fn propose_memory(&self, project: &str, file: &str, title: &str, content: &str, author: Option<&str>) -> Result<String, String> {
         let proposal = id();
         self.connect()?.execute(
@@ -93,13 +80,15 @@ impl Store {
         Ok(true)
     }
 
-    pub fn decide_memory(&self, proposal: &str, accept: bool) -> Result<(String, String, String), String> {
-        let db = self.connect()?;
-        let (project, file, content): (String, String, String) = db.query_row(
+    pub fn decide_memory(&self, proposal: &str, accept: bool, save: impl FnOnce(&str, &str, &str) -> Result<(), String>) -> Result<(), String> {
+        let mut db = self.connect()?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(error)?;
+        let (project, file, content): (String, String, String) = tx.query_row(
             "SELECT project,target_file,diff_or_content FROM memory_proposal WHERE id=?1 AND status='pending'",
             [proposal], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         ).map_err(error)?;
-        db.execute("UPDATE memory_proposal SET status=?2 WHERE id=?1", params![proposal, if accept { "accepted" } else { "rejected" }]).map_err(error)?;
-        Ok((project, file, content))
+        if accept { save(&project, &file, &content)?; }
+        tx.execute("UPDATE memory_proposal SET status=?2 WHERE id=?1", params![proposal, if accept { "accepted" } else { "rejected" }]).map_err(error)?;
+        tx.commit().map_err(error)
     }
 }

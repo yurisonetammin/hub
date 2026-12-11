@@ -88,7 +88,9 @@ pub(crate) fn command(store: &super::store::Store, action: Command) -> Result<se
         restore(root, &reference(&chat, seq))?;
         Ok(serde_json::json!(true))
     } else {
-        Ok(serde_json::json!({ "commit": snapshot(root, &chat, seq)? }))
+        let commit = snapshot(root, &chat, seq)?;
+        remember(store, &chat, seq, &commit)?;
+        Ok(serde_json::json!({ "commit": commit }))
     }
 }
 

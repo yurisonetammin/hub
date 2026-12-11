@@ -35,8 +35,8 @@ export function ComposerAssist({ room, value, disabled, label, images, storageKe
   useEffect(() => {
     if (!slash || !room) return;
     let live = true;
-    void workbenchAction<{ id: string; name: string; description?: string }[]>({ kind: "skills", action: { kind: "list", room } })
-      .then(rows => { if (live) setSkills(rows ?? []); })
+    void workbenchAction<{ id: string; name: string; description?: string; enabled: boolean }[]>({ kind: "skills", action: { kind: "list", room } })
+      .then(rows => { if (live) setSkills(rows.filter(row => row.enabled)); })
       .catch(() => { if (live) setSkills([]); });
     return () => { live = false; };
   }, [room, Boolean(slash)]);
@@ -103,7 +103,13 @@ export function ComposerAssist({ room, value, disabled, label, images, storageKe
       {commands.map(command => <button type="button" key={command.id} onClick={() => {
         const skill = skills.find(item => item.name === command.id);
         if (command.id === "clear") { onChange(""); images.current = []; setCount(0); clearStashedImages(storageKey); }
-        else if (skill) replaceToken(`/${slash[1]}`, `\n${skill.name}: ${skill.description ?? ""}\n`);
+        else if (skill) {
+          const token = "/" + slash[1];
+          void workbenchAction<{markdown: string}>({ kind: "skills", action: { kind: "read", room, id: skill.id } })
+            .then(result => replaceToken(token, "\n" + result.markdown + "\n"))
+            .catch(() => replaceToken(token, "\n" + skill.name + ": " + (skill.description ?? "") + "\n"));
+          return;
+        }
         else replaceToken(`/${slash[1]}`, "");
         window.dispatchEvent(new CustomEvent("agent-hud-slash", { detail: command.id }));
         onCommand?.(command.id);

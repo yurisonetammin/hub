@@ -57,6 +57,10 @@ pub(super) fn list(root: &Path) -> Result<Vec<Worktree>, String> {
 }
 
 pub(super) fn create(root: &Path, workspace_path: &Path) -> Result<Worktree, String> {
+    create_at(root, workspace_path, "HEAD")
+}
+
+pub(super) fn create_at(root: &Path, workspace_path: &Path, base: &str) -> Result<Worktree, String> {
     require_checkout_root(root)?;
     let directory = workspace_path
         .parent()
@@ -64,6 +68,7 @@ pub(super) fn create(root: &Path, workspace_path: &Path) -> Result<Worktree, Str
         .join("worktrees");
     hud_platform_win::acl::private_directory(&directory)?;
     let id = Uuid::new_v4().simple().to_string();
+    let directory = crate::mcp::directory_exists(&directory).ok_or("Could not resolve the worktree directory.")?;
     let path = directory.join(&id);
     let branch = format!("codex/agent-hud-{}", &id[..12]);
     let target = path.to_str().ok_or("This worktree path cannot be used by Git.")?;
@@ -77,7 +82,7 @@ pub(super) fn create(root: &Path, workspace_path: &Path) -> Result<Worktree, Str
             "-b",
             &branch,
             target,
-            "HEAD",
+            base,
         ],
     )?;
     Ok(Worktree {

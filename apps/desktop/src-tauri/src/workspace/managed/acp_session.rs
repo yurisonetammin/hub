@@ -1,7 +1,7 @@
 //! Keeps one ACP `Driver` for a managed chat and forwards permission asks.
 
 use super::{acp, resident::{self, Deferred}, Control};
-use crate::workspace::store::Store;
+use crate::workspace::{permissions, store::Store};
 use hud_core::agents::antigravity::acp::Driver;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -55,7 +55,10 @@ pub(super) fn turn(live: &mut Live, store: &Store, chat: &str, request: &str, te
                 Control::Evict => return Err(super::EVICTED.into()),
                 Control::Stop => { live.driver.cancel(&session); }
                 Control::Decide { token, accept, body } => {
+                    let ask = live.driver.asks().iter().find(|ask| ask.id.to_string() == token && ask.session == session).cloned();
+                    let Some(ask) = ask else { continue };
                     decide(live, &token, accept, body.as_ref())?;
+                    permissions::record(store, chat, &token, shell_command(&ask), &format!("{}\n{}", ask.title, ask.input), accept, body.as_ref())?;
                     if published.as_deref() == Some(token.as_str()) { published = None; }
                     store.chat_state(chat, "running", None, None)?;
                 }
@@ -67,7 +70,15 @@ pub(super) fn turn(live: &mut Live, store: &Store, chat: &str, request: &str, te
             let token = ask.id.to_string();
             let description = format!("{}\n{}", ask.title, ask.input);
             let question = ask.question;
-            publish_approval(store, chat, &mut published, &token, &description, question)?;
+            let command = shell_command(ask);
+            let remember = permissions::scope_allowed(command, &description);
+            if published.as_deref() != Some(token.as_str()) && permissions::auto(store, chat, command, &description) {
+                let option = ask.options.iter().find(|(_, kind)| kind == "allow_once").map(|(id, _)| id.clone());
+                live.driver.answer_with(ask.id, option.as_deref(), None).map_err(|error| error.words().to_owned())?;
+                permissions::record(store, chat, &token, None, &description, true, Some(&json!({"remember":"auto"})))?;
+            } else {
+                publish_approval(store, chat, &mut published, &token, &description, question, remember)?;
+            }
         } else if published.take().is_some() {
             store.chat_state(chat, "running", None, None)?;
         }
@@ -103,17 +114,23 @@ fn stream_updates(live: &mut Live, store: &Store, chat: &str, request: &str, ses
     Ok(any)
 }
 
-pub(super) fn publish_approval(store: &Store, chat: &str, published: &mut Option<String>, token: &str, description: &str, question: bool) -> Result<bool, String> {
+pub(super) fn publish_approval(store: &Store, chat: &str, published: &mut Option<String>, token: &str, description: &str, question: bool, remember: bool) -> Result<bool, String> {
     if published.as_deref() == Some(token) { return Ok(false); }
     *published = Some(token.to_owned());
     store.chat_state(chat, "approval", None, Some(&json!({
         "token": token,
         "description": description,
         "allow": true,
-        "kind": if question { "question" } else { "permissions" },
-        "high_risk": crate::workspace::permissions::high_risk(description),
+        "kind": if question { "question" } else { "command" },
+        "high_risk": permissions::high_risk(description),
+        "remember": remember,
     })))?;
     Ok(true)
+}
+
+fn shell_command(ask: &hud_core::agents::antigravity::acp::Ask) -> Option<&str> {
+    (!ask.question && ask.kind.as_deref() == Some("execute") && ask.input["cwd"].is_null() && ask.options.iter().any(|(_, kind)| kind == "allow_once"))
+        .then(|| ask.input["command"].as_str()).flatten()
 }
 
 fn fresh(live: &mut Live, store: &Store, chat: &str, prompt: &str) -> Result<String, String> {
@@ -138,8 +155,8 @@ fn decide(live: &mut Live, token: &str, accept: bool, body: Option<&Value>) -> R
 fn preferred_option(ask: &hud_core::agents::antigravity::acp::Ask, body: Option<&Value>) -> Option<String> {
     let text = body.and_then(|body| body["answers"]["text"].as_str()).unwrap_or("");
     ask.options.iter().find(|(option, kind)| !text.is_empty() && (option == text || kind == text))
-        .or_else(|| ask.options.iter().find(|(_, kind)| kind.contains("allow")))
-        .or_else(|| ask.options.first())
+        .or_else(|| ask.options.iter().find(|(_, kind)| kind == "allow_once" || kind == "allow"))
+        .or_else(|| ask.question.then(|| ask.options.first()).flatten())
         .map(|(option, _)| option.clone())
 }
 
@@ -165,8 +182,8 @@ mod tests {
         let chat = store.create_chat(&room, "Pi", dir.path().to_str().unwrap(), "pi").unwrap();
         store.chat_state(&chat, "running", None, None).unwrap();
         let mut published = None;
-        assert!(publish_approval(&store, &chat, &mut published, "7", "run tests", true).unwrap());
-        assert!(!publish_approval(&store, &chat, &mut published, "7", "run tests", true).unwrap());
+        assert!(publish_approval(&store, &chat, &mut published, "7", "run tests", true, false).unwrap());
+        assert!(!publish_approval(&store, &chat, &mut published, "7", "run tests", true, false).unwrap());
         assert_eq!(store.chat_snapshot(&chat).unwrap()["status"], "approval");
         store.chat_state(&chat, "running", None, None).unwrap();
         assert_eq!(store.chat_snapshot(&chat).unwrap()["status"], "running");

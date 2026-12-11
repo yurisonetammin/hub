@@ -15,7 +15,7 @@ pub(super) const SCHEMA: &str = "
 
 fn member_exists(db: &Connection, room: &str, member: &str) -> Result<bool, String> {
     db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM bot WHERE id=?1 AND room=?2)",
+        "SELECT EXISTS(SELECT 1 FROM bot WHERE id=?1 AND room=?2 AND archived=0)",
         [member, room],
         |row| row.get(0),
     )
@@ -79,7 +79,7 @@ impl Store {
         let db = self.connect()?;
         let room = authorized_task(&db, task, actor)?;
         let members = values(&db,"SELECT json_object('id',id,'name',name,'commander',id IS
-            (SELECT commander FROM room_policy WHERE room=?1)) FROM bot WHERE room=?1 AND session<>?2 ORDER BY name",[&room,actor])?;
+            (SELECT commander FROM room_policy WHERE room=?1)) FROM bot WHERE room=?1 AND session<>?2 AND archived=0 ORDER BY name",[&room,actor])?;
         Ok(json!({"taskId":task,"roomId":room,"members":members}))
     }
 
@@ -131,7 +131,7 @@ impl Store {
         let room = authorized_task(&tx, parent, actor)?;
         let destination: String = tx
             .query_row(
-                "SELECT session FROM bot WHERE id=?1 AND room=?2",
+                "SELECT session FROM bot WHERE id=?1 AND room=?2 AND archived=0",
                 [member, &room],
                 |row| row.get(0),
             )

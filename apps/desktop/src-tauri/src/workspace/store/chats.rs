@@ -68,7 +68,7 @@ impl Store {
 
     pub fn chats(&self, room: &str) -> Result<Vec<Value>, String> {
         values(&self.connect()?,"SELECT json_object('id',id,'name',name,'native',native,'cwd',cwd,'status',status,'engine',engine)
-            FROM managed_chat WHERE room=?1 ORDER BY rowid DESC",[room])
+            FROM managed_chat WHERE room=?1 AND NOT EXISTS(SELECT 1 FROM bot WHERE session='managed:' || managed_chat.id AND archived=1) ORDER BY rowid DESC",[room])
     }
 
     pub fn chat(&self, chat: &str) -> Result<Chat, String> {

@@ -6,9 +6,11 @@ pub(super) fn step(store: &Store, host: &McpHost, managed: &Service) -> Result<(
             record(store, &task, &receipt)?;
         }
     }
+    super::workflow::tick(store)?;
     if !host.preferences().enabled {
         return Ok(());
     }
+    super::triggers::tick(store)?;
     if let Some(job) = store.claim()? {
         if let Some(kind) = job
             .session
@@ -40,11 +42,17 @@ pub(super) fn step(store: &Store, host: &McpHost, managed: &Service) -> Result<(
             );
         }
         let role = if job.commander {
-            "You are the group's commander. Split this objective if useful, assign distinct deliverables, and summarize the returned results."
+            job.commander_prompt.as_deref().unwrap_or("You are the group's commander. Split this objective if useful, assign distinct deliverables, and summarize the returned results.")
         } else {
             "You are the assignee. Complete the work yourself or delegate a scoped child task to a teammate if useful."
         };
         let prompt = format!("Agent HUD workbench task {id}\n\n{prompt}\n\n{role}\nUse workspace_list_bots with the task id to find permitted teammates and workspace_assign_task to delegate. End your current turn if waiting for child tasks. Use workspace_get_task to inspect the assignment and child results. To propose an image or a video, use workspace_draft_media. The project owner confirms each generation.\nReport with workspace_report_result and task_id {id}. Use completed, failed, or needs_input and a useful summary. If this chat lacks the workbench tools, submit a completed result via send_message with reply_to ws-{id}, omitting to.",id=job.id,prompt=job.prompt);
+        let prompt = match &job.role_prompt { Some(role) => format!("{role}\n\n{prompt}"), None => prompt };
+        let context = super::memory::context(store, &job.room).unwrap_or_default();
+        let prompt = if context.is_empty() { prompt } else { format!("{context}\n{prompt}") };
+        let prompt = if job.read_only {
+            format!("Run a read-only scheduled review. Summarize your findings without modifying files or contacting other agents.\n\n{}", job.prompt)
+        } else { prompt };
         if let Some(chat) = local {
             if let Err(error) = managed.launch(store, chat, &job.id, &prompt, Some(&job.id)) {
                 let status = if error == "This conversation already has an active turn." {

@@ -6,8 +6,10 @@ use uuid::Uuid;
 mod coordination;
 mod chats;
 mod media;
+pub(super) mod media_options;
 mod projects;
 mod migrations;
+mod members;
 mod rules;
 mod queue;
 pub(crate) mod budget_gate;
@@ -28,6 +30,10 @@ pub(super) struct Dispatch {
     pub root: String,
     pub prompt: String,
     pub commander: bool,
+    pub room: String,
+    pub role_prompt: Option<String>,
+    pub commander_prompt: Option<String>,
+    pub read_only: bool,
 }
 
 const SCHEMA: &str = "
@@ -73,7 +79,7 @@ impl Store {
         Ok(store)
     }
 
-    fn connect(&self) -> Result<Connection, String> {
+    pub(super) fn connect(&self) -> Result<Connection, String> {
         let db = Connection::open(&self.0).map_err(error)?;
         db.busy_timeout(Duration::from_secs(3)).map_err(error)?;
         db.pragma_update(None, "foreign_keys", true).map_err(error)?;
@@ -103,8 +109,8 @@ impl Store {
             (SELECT json_group_array(json_object('id',r.id,'name',r.name)) FROM room r WHERE r.project=p.id))
             FROM project p ORDER BY p.name COLLATE NOCASE", [])?;
         let (members, items) = if let Some(room) = selected.as_deref() {
-            (values(&db, "SELECT json_object('id',b.id,'session',b.session,'name',b.name,'engine',c.engine) FROM bot b
-                LEFT JOIN managed_chat c ON b.session='managed:' || c.id WHERE b.room=?1 ORDER BY b.name COLLATE NOCASE", [room])?,
+            (values(&db, "SELECT json_object('id',b.id,'session',b.session,'name',b.name,'engine',c.engine,'roleId',b.role_id) FROM bot b
+                LEFT JOIN managed_chat c ON b.session='managed:' || c.id WHERE b.room=?1 AND b.archived=0 ORDER BY b.name COLLATE NOCASE", [room])?,
             values(&db, "SELECT entry FROM (SELECT at, id, json_object('kind','message','id',id,'text',text,'at',at) entry FROM message WHERE room=?1
                 UNION ALL SELECT t.at,t.id,json_object('kind','task','id',t.id,'text',t.prompt,'at',t.at,'bot',b.name,'botId',b.id,
                     'status',t.status,'detail',t.detail,'result',t.result,'costUsd',t.cost_usd,'tokensIn',t.tokens_in,
@@ -168,14 +174,14 @@ impl Store {
     }
 
     pub fn invite(&self, room: &str, session: &str, name: &str) -> Result<(), String> {
-        self.connect()?.execute("INSERT INTO bot(id,room,session,name) VALUES(?1,?2,?3,?4) ON CONFLICT(room,session) DO UPDATE SET name=excluded.name",
+        self.connect()?.execute("INSERT INTO bot(id,room,session,name) VALUES(?1,?2,?3,?4) ON CONFLICT(room,session) DO UPDATE SET name=excluded.name,archived=0",
             params![id(),room,session,name]).map_err(error)?;
         self.touch_room(room);
         Ok(())
     }
 
     pub fn member_session(&self, room: &str, bot: &str) -> Result<String, String> {
-        self.connect()?.query_row("SELECT session FROM bot WHERE room=?1 AND id=?2", [room,bot], |row| row.get(0)).map_err(error)
+        self.connect()?.query_row("SELECT session FROM bot WHERE room=?1 AND id=?2 AND archived=0", [room,bot], |row| row.get(0)).map_err(error)
     }
 
     pub fn post(&self, room: &str, text: &str) -> Result<(), String> {
@@ -187,13 +193,17 @@ impl Store {
     pub fn assign(&self, room: &str, bot: &str, prompt: &str, request: &str) -> Result<(), String> {
         let db = self.connect()?;
         db.execute("INSERT INTO task(id,room,bot,session,prompt,status,at)
-            SELECT ?1,room,id,session,?4,'queued',?5 FROM bot WHERE id=?2 AND room=?3
+            SELECT ?1,room,id,session,?4,'queued',?5 FROM bot WHERE id=?2 AND room=?3 AND archived=0
             ON CONFLICT(id) DO NOTHING", params![request,bot,room,prompt,time()]).map_err(error)?;
         let matches: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM task WHERE id=?1 AND room=?2 AND bot=?3 AND prompt=?4)",
             params![request,room,bot,prompt], |r| r.get(0)).map_err(error)?;
         if !matches { return Err("The selected member or request could not be used.".into()); }
         self.task_event(request);
         Ok(())
+    }
+
+    pub fn task_read_only(&self, task: &str) -> Result<bool, String> {
+        self.connect()?.query_row("SELECT read_only FROM task WHERE id=?1", [task], |row| row.get(0)).map_err(error)
     }
 
     pub fn claim(&self) -> Result<Option<Dispatch>, String> {
@@ -211,8 +221,10 @@ impl Store {
                     AND c.status NOT IN ('completed','failed','cancelled','closed'))) < COALESCE(rp.parallel,2)
             ORDER BY q.at,q.rowid LIMIT 1)
             RETURNING id,session,(SELECT p.root FROM room r JOIN project p ON p.id=r.project WHERE r.id=task.room),prompt,
-                EXISTS(SELECT 1 FROM room_policy rp WHERE rp.room=task.room AND rp.commander=task.bot)",
-            [], |r| Ok(Dispatch{id:r.get(0)?,session:r.get(1)?,root:r.get(2)?,prompt:r.get(3)?,commander:r.get(4)?})).optional().map_err(error)?;
+                EXISTS(SELECT 1 FROM room_policy rp WHERE rp.room=task.room AND rp.commander=task.bot),room,
+                (SELECT p.system_prompt FROM bot b JOIN role_preset p ON p.id=b.role_id WHERE b.id=task.bot),
+                (SELECT commander_prompt FROM room_policy rp WHERE rp.room=task.room),read_only",
+            [], |r| Ok(Dispatch{id:r.get(0)?,session:r.get(1)?,root:r.get(2)?,prompt:r.get(3)?,commander:r.get(4)?,room:r.get(5)?,role_prompt:r.get(6)?,commander_prompt:r.get(7)?,read_only:r.get(8)?})).optional().map_err(error)?;
         if let Some(job) = &claimed {
             self.task_event(&job.id);
         }
@@ -289,15 +301,15 @@ fn create_room(db: &Connection, project: &str, name: &str) -> Result<String, Str
     Ok(room)
 }
 
-fn values(db: &Connection, sql: &str, bindings: impl rusqlite::Params) -> Result<Vec<Value>, String> {
+pub(super) fn values(db: &Connection, sql: &str, bindings: impl rusqlite::Params) -> Result<Vec<Value>, String> {
     let mut statement = db.prepare(sql).map_err(error)?;
     let rows = statement.query_map(bindings, |r| r.get::<_,String>(0)).map_err(error)?;
     rows.map(|row| serde_json::from_str(&row.map_err(error)?).map_err(|err| err.to_string())).collect()
 }
 
-fn id() -> String { Uuid::new_v4().to_string() }
-fn time() -> i64 { chrono::Utc::now().timestamp_millis() }
-fn error(error: rusqlite::Error) -> String { format!("Workspace database: {error}") }
+pub(super) fn id() -> String { Uuid::new_v4().to_string() }
+pub(super) fn time() -> i64 { chrono::Utc::now().timestamp_millis() }
+pub(super) fn error(error: rusqlite::Error) -> String { format!("Workspace database: {error}") }
 
 #[cfg(test)]
 mod tests;

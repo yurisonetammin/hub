@@ -18,3 +18,7 @@
 .wb-palette button, .wb-gallery button, .wb-kanban button { text-align: left; }
 .wb-stage-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
 @media (max-width: 900px) { .wb-kanban, .wb-split { grid-template-columns: 1fr; } }
+
+.wb-fanout-compare { display: flex; gap: 0.75rem; overflow-x: auto; }
+.wb-fanout-compare > article { flex: 1 0 15rem; min-width: 0; }
+.wb-fanout-compare pre { overflow: auto; max-height: 17rem; }

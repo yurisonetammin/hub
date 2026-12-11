@@ -14,6 +14,8 @@ const STEPS: &[(&str, fn(&Connection) -> Result<(), String>)] = &[
     ("d8_hud_synergy_v1", d8),
     ("d9_remote_v1", d9),
     ("d10_media_pipeline_v1", d10),
+    ("wave3_fanout_v1", fanout),
+    ("wave3_trigger_v1", |db| add_column(db, "task", "read_only", "INTEGER NOT NULL DEFAULT 0")),
 ];
 
 pub(super) fn apply(db: &Connection) -> Result<(), String> {
@@ -95,6 +97,12 @@ fn d5(db: &Connection) -> Result<(), String> {
             .map_err(super::error)?;
     }
     Ok(())
+}
+
+fn fanout(db: &Connection) -> Result<(), String> {
+    add_column(db, "fanout_group", "base_ref", "TEXT")?;
+    add_column(db, "fanout_group", "target_branch", "TEXT")?;
+    add_column(db, "fanout_item", "branch", "TEXT")
 }
 
 fn d6(db: &Connection) -> Result<(), String> {

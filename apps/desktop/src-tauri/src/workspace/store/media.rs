@@ -18,6 +18,10 @@ pub(crate) struct MediaJob {
     pub aspect: String,
     pub source: Option<String>,
     pub remote: Option<String>,
+    pub provider: String,
+    pub model: Option<String>,
+    pub params: crate::workspace::media::options::Parameters,
+    pub source_path: Option<String>,
 }
 
 impl Store {
@@ -69,7 +73,7 @@ impl Store {
 
     pub fn media_list(&self, room: &str) -> Result<Vec<Value>, String> {
         let mut jobs=values(&self.connect()?,"SELECT json_object('id',j.id,'kind',j.kind,'prompt',j.prompt,'aspect',j.aspect,'source',j.source,'origin',j.origin,
-            'state',j.state,'mime',j.mime,'file',j.file,'detail',j.detail) FROM media_job j JOIN room r ON r.id=j.room
+            'state',j.state,'mime',j.mime,'file',j.file,'detail',j.detail,'provider',j.provider,'model',j.model,'batch',j.batch_id,'exportedPath',j.exported_path) FROM media_job j JOIN room r ON r.id=j.room
             WHERE r.project=(SELECT project FROM room WHERE id=?1) ORDER BY j.rowid DESC LIMIT 100",[room])?;
         for job in &mut jobs {
             if job["state"] == "completed" {
@@ -156,18 +160,23 @@ impl Store {
             .unwrap_or(0);
         let limit:u32=tx.query_row("SELECT CASE WHEN ?1='image' THEN images ELSE videos END FROM media_limit WHERE singleton=1",[&kind],|r|r.get(0))
             .optional().map_err(error)?.unwrap_or(if kind=="image"{20}else{4});
-        if count >= limit {
+        let batch: Option<String> = tx.query_row("SELECT batch_id FROM media_job WHERE id=?1", [job], |row| row.get(0)).map_err(error)?;
+        let ids = super::values(&tx, "SELECT json_quote(id) FROM media_job WHERE state='draft' AND (id=?1 OR batch_id=?2)",
+            params![job,batch])?;
+        let quantity = ids.len() as u32;
+        if count.saturating_add(quantity) > limit {
             return Err("The daily generation count has been reached.".into());
         }
         tx.execute(
-            "UPDATE media_job SET state='queued',day=?2 WHERE id=?1",
-            [job, &day],
+            "UPDATE media_job SET state='queued',day=?2 WHERE state='draft' AND (id=?1 OR batch_id=?3)",
+            params![job,day,batch],
         )
         .map_err(error)?;
         update_specialist(&tx, job, "sent", None)?;
-        tx.execute("INSERT INTO media_usage VALUES(?1,?2,1) ON CONFLICT(day,kind) DO UPDATE SET count=count+1",[&day,&kind]).map_err(error)?;
+        tx.execute("INSERT INTO media_usage VALUES(?1,?2,?3) ON CONFLICT(day,kind) DO UPDATE SET count=count+excluded.count",
+            params![day,kind,quantity]).map_err(error)?;
         tx.commit().map_err(error)?;
-        self.media_event(job);
+        for id in ids.iter().filter_map(Value::as_str) { self.media_event(id); }
         Ok(())
     }
 
@@ -186,9 +195,10 @@ impl Store {
         Ok(())
     }
 
-    pub fn media_claim(&self) -> Result<Option<MediaJob>, String> {
-        let job = self.connect()?.query_row("UPDATE media_job SET state='submitting' WHERE id=(SELECT id FROM media_job WHERE state='queued' ORDER BY rowid LIMIT 1)
-            RETURNING id,kind,prompt,aspect,source,remote",[],read_job).optional().map_err(error)?;
+    pub fn media_claim(&self, gemini: bool, openai: bool) -> Result<Option<MediaJob>, String> {
+        let job = self.connect()?.query_row("UPDATE media_job SET state='submitting' WHERE id=(SELECT id FROM media_job WHERE state='queued'
+            AND ((provider='gemini' AND ?1) OR (provider='openai' AND ?2)) ORDER BY rowid LIMIT 1)
+            RETURNING id,kind,prompt,aspect,source,remote,provider,model,params_json,source_path",params![gemini,openai],read_job).optional().map_err(error)?;
         if let Some(job) = &job {
             self.media_event(&job.id);
         }
@@ -197,7 +207,7 @@ impl Store {
 
     pub fn media_pending(&self) -> Result<Vec<MediaJob>, String> {
         let db = self.connect()?;
-        let mut st=db.prepare("SELECT id,kind,prompt,aspect,source,remote FROM media_job WHERE state='remote' ORDER BY rowid LIMIT 15").map_err(error)?;
+        let mut st=db.prepare("SELECT id,kind,prompt,aspect,source,remote,provider,model,params_json,source_path FROM media_job WHERE state='remote' AND provider='gemini' ORDER BY rowid LIMIT 15").map_err(error)?;
         let rows = st.query_map([], read_job).map_err(error)?;
         rows.collect::<rusqlite::Result<_>>().map_err(error)
     }
@@ -250,13 +260,9 @@ impl Store {
         if file != format!("{id}.{extension}") {
             return Err("Invalid media file record.".into());
         }
-        Ok((self.media_directory()?.join(file), mime))
-    }
-
-    pub fn note_export(&self, job: &str, relative: &str) -> Result<(), String> {
-        self.connect()?.execute("UPDATE media_job SET exported_path=?2 WHERE id=?1", params![job, relative]).map_err(error)?;
-        self.media_event(job);
-        Ok(())
+        let root = self.media_directory()?.canonicalize().map_err(|error| error.to_string())?;
+        let path = super::super::memory::checked_path(&root,&root.join(file))?;
+        Ok((path,mime))
     }
 
     pub fn media_directory(&self) -> Result<PathBuf, String> {
@@ -287,5 +293,9 @@ fn read_job(row: &rusqlite::Row<'_>) -> rusqlite::Result<MediaJob> {
         aspect: row.get(3)?,
         source: row.get(4)?,
         remote: row.get(5)?,
+        provider: row.get(6)?,
+        model: row.get(7)?,
+        params: row.get::<_, Option<String>>(8)?.and_then(|value| serde_json::from_str(&value).ok()).unwrap_or_default(),
+        source_path: row.get(9)?,
     })
 }

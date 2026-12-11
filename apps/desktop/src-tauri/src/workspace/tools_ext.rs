@@ -15,7 +15,7 @@ pub fn definitions() -> Vec<Value> {
     vec![
         tool(READ, "Read the room blackboard, recent messages, and finished task summaries.", task.clone()),
         tool(NOTE, "Create or update a shared room note. Pass expected_updated_at to avoid overwriting a teammate.", json!({"type":"object","additionalProperties":false,"required":["task_id","key","title","content"],"properties":{"task_id":{"type":"string"},"key":{"type":"string"},"title":{"type":"string"},"content":{"type":"string"},"expected_updated_at":{"type":"integer"}}})),
-        tool(SEARCH, "Search project memory titles.", task.clone()),
+        tool(SEARCH, "Search project memory titles and text.", json!({"type":"object","additionalProperties":false,"required":["task_id","query"],"properties":{"task_id":{"type":"string"},"query":{"type":"string"}}})),
         tool(READ_FILE, "Read one project memory file.", json!({"type":"object","additionalProperties":false,"required":["task_id","path"],"properties":{"task_id":{"type":"string"},"path":{"type":"string"}}})),
         tool(PROPOSE, "Propose a memory update. A person approves it before it is saved.", json!({"type":"object","additionalProperties":false,"required":["task_id","file","title","content"],"properties":{"task_id":{"type":"string"},"file":{"type":"string"},"title":{"type":"string"},"content":{"type":"string"}}})),
         tool(EXPORT, "Copy a completed media file into the project. The path must stay inside the checkout.", json!({"type":"object","additionalProperties":false,"required":["task_id","job_id","relative_path"],"properties":{"task_id":{"type":"string"},"job_id":{"type":"string"},"relative_path":{"type":"string"}}})),
@@ -45,18 +45,16 @@ fn room_of(store: &Store, actor: &str, task: &str) -> Result<String, String> {
 
 fn memory_call(store: &Store, room: &str, actor: &str, name: &str, args: Value) -> Result<Value, String> {
     let project = store.project_of_room(room)?;
-    let root = std::path::PathBuf::from(store.root(room)?);
     match name {
-        SEARCH => Ok(json!({ "files": ["core.md", "topics"] })),
+        SEARCH => Ok(json!({ "matches": memory::search(store, &project, args["query"].as_str().unwrap_or(""))? })),
         READ_FILE => {
             let path = args["path"].as_str().unwrap_or("core.md");
-            let file = memory::memory_file(&root, path)?;
-            let text = std::fs::read_to_string(&file).unwrap_or_default();
+            let text = memory::read(store, &project, path)?;
             Ok(json!({ "path": path, "text": memory::truncate_utf8(&text, 8000) }))
         }
         PROPOSE => {
             let file = args["file"].as_str().unwrap_or("topics/note.md");
-            memory::memory_file(&root, file)?;
+            memory::memory_file(std::path::Path::new(""), file)?;
             let id = store.propose_memory(&project, file, args["title"].as_str().unwrap_or("Memory"), args["content"].as_str().unwrap_or(""), Some(actor))?;
             Ok(json!({ "proposal": id, "status": "pending" }))
         }
@@ -67,14 +65,7 @@ fn memory_call(store: &Store, room: &str, actor: &str, name: &str, args: Value) 
 fn export_media(store: &Store, room: &str, args: Value) -> Result<Value, String> {
     let job = args["job_id"].as_str().ok_or("Choose a completed media job.")?;
     let relative = args["relative_path"].as_str().ok_or("Choose a project path.")?;
-    let root = std::path::PathBuf::from(store.root(room)?);
-    let target = super::media::local_ref::export_target(&root, relative)?;
-    let (source, _) = store.media_asset(job)?;
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-    std::fs::copy(&source, &target).map_err(|error| error.to_string())?;
-    Ok(json!({ "path": relative, "copied": true }))
+    super::media::transfer::export_job(store,room,&super::canonical_id(job)?,relative,None)
 }
 
 #[derive(Deserialize)]

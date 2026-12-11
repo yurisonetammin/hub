@@ -1,27 +1,23 @@
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
 import { applyMedia, useEventCursor, type WorkspaceEvent } from "./workspaceEvents";
-import { ImageIcon, Video } from "lucide-react";
+import { MediaCompose, type MediaJob } from "./media/MediaCompose";
 import { useI18n } from "../../i18n";
 import { MediaGallery } from "./media/MediaGallery";
 import { stageAction } from "./workspaceApi";
 
-type Media = "image" | "video";
-interface Job { id: string; kind: Media; prompt: string; aspect: string; state: string; detail?: string; origin?: string }
-interface Snapshot { jobs: Job[]; keyReady: boolean; limits: {images: number; videos: number}; eventSeq?: number }
+interface Snapshot { jobs: MediaJob[]; keyReady: boolean; openaiReady: boolean; limits: {images: number; videos: number}; eventSeq?: number }
 
-export function MediaPanel({room, hasSpecialists, invite}: {room: string; hasSpecialists:boolean; invite:()=>void}) {
+export function MediaPanel({room, hasSpecialists, invite, members}: {room: string; hasSpecialists:boolean; invite:()=>void; members: {id:string; name:string; session:string}[]}) {
   const {t} = useI18n();
   const [data, setData] = useState<Snapshot>();
   const [configure, setConfigure] = useState(false);
   const [key, setKey] = useState("");
   const [images, setImages] = useState("20");
   const [videos, setVideos] = useState("4");
-  const [kind, setKind] = useState<Media>("image");
-  const [prompt, setPrompt] = useState("");
-  const [aspect, setAspect] = useState("16:9");
-  const [source, setSource] = useState("");
-  const [preview, setPreview] = useState<{id: string; src: string}>();
+  const [credentialProvider, setCredentialProvider] = useState("gemini");
+  const [endpoint, setEndpoint] = useState("");
+  const [reuse, setReuse] = useState<{job: MediaJob; source: boolean; seq: number}>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const revision = useRef(0);
@@ -82,10 +78,11 @@ export function MediaPanel({room, hasSpecialists, invite}: {room: string; hasSpe
     finally { revision.current += 1; setBusy(false); }
   }
 
-  const sources = data?.jobs.filter(job => job.kind === "image" && job.state === "completed") ?? [];
+  const credentialReady = credentialProvider === "openai" ? data?.openaiReady : data?.keyReady;
   return <div className="wb-stage">
     <div className="wb-stage-bar wb-stage-details">
-      <div><strong>Gemini API</strong><small>{t(data?.keyReady ? "workspace.media_connected" : "workspace.media_disconnected")}</small></div>
+      <div><strong>Gemini</strong><small>{t(data?.keyReady ? "workspace.media_connected" : "workspace.media_disconnected")}</small></div>
+      <div><strong>{t("workspace.media_openai_compatible")}</strong><small>{t(data?.openaiReady ? "workspace.media_connected" : "workspace.media_disconnected")}</small></div>
       {!hasSpecialists && <button type="button" disabled={busy} onClick={invite}>{t("workspace.media_invite")}</button>}
       <button type="button" disabled={busy} onClick={() => {
         if (data && !configure) { setImages(String(data.limits.images)); setVideos(String(data.limits.videos)); }
@@ -95,11 +92,15 @@ export function MediaPanel({room, hasSpecialists, invite}: {room: string; hasSpe
     {configure && <div className="wb-media-settings">
       <form className="wb-stage-form" onSubmit={event => {
         event.preventDefault();
-        void run(async () => { await stageAction("media", "set_key", {key}); setKey(""); });
+        void run(async () => { await stageAction("media", "set_key", {key, provider: credentialProvider, endpoint: endpoint.trim() || null}); setKey(""); });
       }}>
-        <input type="password" value={key} autoComplete="off" spellCheck={false} required placeholder="Gemini API Key" aria-label="Gemini API Key" onChange={event => setKey(event.target.value)} />
+        <select aria-label={t("workspace.media_provider")} value={credentialProvider} onChange={event => { setCredentialProvider(event.target.value); setKey(""); }}>
+          <option value="gemini">Gemini</option><option value="openai">{t("workspace.media_openai_compatible")}</option>
+        </select>
+        {credentialProvider === "openai" && <input type="url" aria-label={t("workspace.media_endpoint")} value={endpoint} placeholder="https://api.openai.com/v1" onChange={event => setEndpoint(event.target.value)} />}
+        <input type="password" value={key} autoComplete="off" spellCheck={false} required placeholder={t("workspace.media_api_key")} aria-label={t("workspace.media_api_key")} onChange={event => setKey(event.target.value)} />
         <button disabled={busy || !key.trim()}>{t("workspace.media_save")}</button>
-        {data?.keyReady && <button type="button" disabled={busy} onClick={() => void run(() => stageAction("media", "clear_key"))}>{t("workspace.media_clear_key")}</button>}
+        {credentialReady && <button type="button" disabled={busy} onClick={() => void run(() => stageAction("media", "clear_key", {provider: credentialProvider}))}>{t("workspace.media_clear_key")}</button>}
       </form>
       <form className="wb-stage-form" onSubmit={event => {
         event.preventDefault();
@@ -112,53 +113,22 @@ export function MediaPanel({room, hasSpecialists, invite}: {room: string; hasSpe
     </div>}
     {error && <div className="wb-error" role="alert">{error}</div>}
     <div className="wb-feed">
-      <form className="wb-media-compose" onSubmit={event => {
-        event.preventDefault();
-        void run(async () => {
-          await stageAction("media", "draft", {room, media: kind, prompt, aspect, source: kind === "video" && source ? source : null});
-          setPrompt("");
-        });
-      }}>
-        <div className="wb-stage-form">
-          {(["image", "video"] as const).map(item => <button key={item} type="button" aria-pressed={kind === item}
-            onClick={() => {setKind(item); if (item === "video" && aspect === "1:1") setAspect("16:9");}}>
-            {item === "image" ? <ImageIcon size={16} /> : <Video size={16} />}{t(`workspace.media_${item}`)}
-          </button>)}
-          <select aria-label={t("workspace.media_aspect")} value={aspect} onChange={event => setAspect(event.target.value)}>
-            {(kind === "image" ? ["16:9", "9:16", "1:1"] : ["16:9", "9:16"]).map(ratio => <option key={ratio}>{ratio}</option>)}
-          </select>
-          {kind === "video" && <select aria-label={t("workspace.media_source")} value={source} onChange={event => setSource(event.target.value)}>
-            <option value="">{t("workspace.media_source")}</option>
-            {sources.map(job => <option key={job.id} value={job.id}>{job.prompt.slice(0, 80)}</option>)}
-          </select>}
-        </div>
-        <textarea aria-label={t("workspace.media_prompt")} placeholder={t("workspace.media_prompt")} rows={3} value={prompt} maxLength={10000}
-          onChange={event => setPrompt(event.target.value)} required />
-        <button className="wb-primary" disabled={busy || !prompt.trim()}>{t("workspace.media_create_draft")}</button>
-      </form>
-      {data && <MediaGallery room={room} jobs={data.jobs} busy={busy} run={job => run(job)} />}
-      {data?.jobs.map(job => <article className="wb-entry" key={job.id}>
+      <MediaCompose key={reuse?.seq ?? 0} room={room} jobs={data?.jobs ?? []} busy={busy} run={run} reuse={reuse} />
+      {data && <MediaGallery room={room} jobs={data.jobs.filter(job => job.state === "completed")} members={members.filter(member => !member.session.startsWith("media:"))}
+        busy={busy} run={run} reuse={(job, source) => {
+          setReuse(current => ({job,source,seq:(current?.seq ?? 0) + 1}));
+          document.querySelector(".wb-media-compose")?.scrollIntoView({block: "nearest"});
+        }} />}
+      {data?.jobs.filter(job => job.state !== "completed").map(job => <article className="wb-entry" key={job.id}>
         <div className="wb-entry-meta"><strong>{t(`workspace.media_${job.kind}`)} · {job.aspect}</strong>
           {job.origin && <small>{t("workspace.media_agent_draft")}</small>}
           <span className="wb-status" data-status={job.state}>{t(`workspace.media_state_${job.state}`)}</span>
         </div>
         <p>{job.prompt}</p>
         {job.detail && <small>{job.detail}</small>}
-        {preview?.id === job.id && <img className="wb-media-preview" src={preview.src} alt={job.prompt.slice(0, 150)} />}
         <div className="wb-stage-form wb-media-actions">
-          {job.state === "draft" && <button className="wb-primary" disabled={busy || !data.keyReady} onClick={() => void run(() => stageAction("media", "approve", {job: job.id}))}>{t("workspace.media_submit")}</button>}
+          {job.state === "draft" && <button className="wb-primary" disabled={busy || !(job.provider === "openai" ? data.openaiReady : data.keyReady)} onClick={() => void run(() => stageAction("media", "approve", {job: job.id}))}>{t("workspace.media_submit")}</button>}
           {["draft", "queued"].includes(job.state) && <button disabled={busy} onClick={() => void run(() => stageAction("media", "cancel", {job: job.id}))}>{t("workspace.cancel")}</button>}
-          {job.state === "completed" && <>
-            {job.kind === "image" && <button disabled={busy} onClick={() => void run(async () => {
-              if (preview?.id === job.id) setPreview(undefined);
-              else setPreview({id: job.id, src: await stageAction("media", "preview", {job: job.id})});
-            })}>{t(preview?.id === job.id ? "workspace.done" : "workspace.media_preview")}</button>}
-            <button disabled={busy} onClick={() => void run(() => stageAction("media", "open", {job: job.id}))}>{t("workspace.media_open")}</button>
-            {job.kind === "image" && <button disabled={busy} onClick={() => {
-              setKind("video"); setSource(job.id); if (aspect === "1:1") setAspect("16:9");
-              document.querySelector(".wb-media-compose")?.scrollIntoView({block: "nearest"});
-            }}>{t("workspace.media_use_source")}</button>}
-          </>}
         </div>
       </article>)}
     </div>

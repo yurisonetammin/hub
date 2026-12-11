@@ -6,6 +6,7 @@ export interface ApprovalCard {
   description: string;
   allow: boolean;
   high_risk?: boolean;
+  remember?: boolean;
   kind?: string;
   permissions?: Record<string, unknown>;
 }
@@ -47,7 +48,12 @@ export function InteractionCard({ approval, disabled, risk, allow, deny, onSubmi
       <button type="button" disabled={disabled} onClick={() => send("answer_elicitation", { action: "accept", content: text ? { text } : null })}>{allow}</button>
       <button type="button" disabled={disabled} onClick={() => send("answer_elicitation", { action: "decline", content: null })}>{deny}</button>
     </>}
-    {kind !== "question" && kind !== "plan" && kind !== "permissions" && kind !== "elicitation" && (approval.allow ? [false, true] : [false]).map(accept =>
-      <button key={String(accept)} type="button" disabled={disabled} onClick={() => send("approval", { accept })}>{accept ? allow : deny}</button>)}
+    {["command", "file_change"].includes(kind) && <>
+      <input aria-label={t("workspace.denial_reason")} placeholder={t("workspace.denial_reason")} maxLength={1000} value={text} onChange={event => setText(event.target.value)} />
+      <button type="button" disabled={disabled} onClick={() => send("approval", { accept: false, reason: text })}>{deny}</button>
+      {approval.allow && <button type="button" disabled={disabled} onClick={() => send("approval", { accept: true })}>{allow}</button>}
+      {approval.remember && !approval.high_risk && (["chat", "project"] as const).map(remember =>
+        <button key={remember} type="button" disabled={disabled} onClick={() => send("approval", { accept: true, remember })}>{t("workspace.allow_" + remember)}</button>)}
+    </>}
   </div>;
 }

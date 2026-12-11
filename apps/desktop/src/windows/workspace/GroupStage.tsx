@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowUp, MessageSquare } from "lucide-react";
 import { useI18n } from "../../i18n";
+import { DistillTask } from "./views/DistillTask";
 import { ComposerAssist } from "./chat/ComposerAssist";
 import { MarkdownContent } from "./chat/MarkdownContent";
 import { TaskRelations, type Child, type Policy } from "./Coordination";
@@ -79,6 +80,7 @@ export function GroupStage<T extends Snapshot>({ data, busy, highlight, run, set
         <TaskRelations parent={item.parent} children={item.children} notice={item.notice} jump={jump} />
         {item.status === "offline" && <button type="button" className="wb-subtle" disabled={busy} onClick={() => void run(async () => setData(await workbenchAction<T>({ kind: "retry_offline", room, task: item.id })))}>{t("workspace.retry")}</button>}
         {item.status && closable.includes(item.status) && <button className="wb-subtle" disabled={busy} onClick={() => void run(async () => setData(await workbenchAction<T>({ kind: "close_task", room, task: item.id })))}>{t(item.status === "queued" || item.status === "offline" ? "workspace.cancel" : "workspace.close_task")}</button>}
+        {item.status === "completed" && <DistillTask task={item.id} room={room} busy={busy} run={run} />}
         {item.botId && <button type="button" className="wb-subtle" disabled={busy} onClick={() => openSession(room, item.botId!)}>{t("workspace.open_original")}</button>}
       </article>)}
     </div>

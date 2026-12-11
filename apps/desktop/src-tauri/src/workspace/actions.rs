@@ -42,6 +42,8 @@ pub(crate) enum Action {
     Workflow { action: workflow::Command },
     Board { action: board::Action },
     Handoff { room: String, chat: String, target_engine: String, #[serde(default)] target_model: Option<String> },
+    #[serde(rename = "github")]
+    GitHub { action: super::github::Action },
     Engines,
 }
 
@@ -117,9 +119,10 @@ pub(super) fn execute(store: &Store, host: &McpHost, managed_service: &managed::
         Action::Skills { action } => return skills::command(store, action),
         Action::Trigger { action } => return triggers::command(store, action),
         Action::Remote { action } => return remote::command(store, managed_service, action),
-        Action::Workflow { action } => return workflow::command(store, action),
-        Action::Board { action } => return board::command(store, action),
+        Action::Workflow { action } => return workflow::command(store, managed_service, action),
+        Action::Board { action } => return board::command(store, managed_service, action),
         Action::Handoff { room, chat, target_engine, target_model } => return handoff_room(store, managed_service, &room, &chat, &target_engine, target_model.as_deref()),
+        Action::GitHub { action } => return super::github::command(store, action),
         Action::Engines => return Ok(json!({ "engines": engine_rows(), "fallback": managed::fallback_prompt("pi", "summary").is_some() })),
     };
     let _ = canonical_room(&room);

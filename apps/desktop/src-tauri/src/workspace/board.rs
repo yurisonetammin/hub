@@ -2,9 +2,9 @@
 
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::path::Path;
+mod fanout;
 
-use super::{bounded, git, store::Store};
+use super::{bounded, store::Store};
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -12,10 +12,16 @@ pub(crate) enum Action {
     Notes { room: String },
     SaveNote { room: String, key: String, title: String, content: String },
     Roles,
+    UpdateMember { room: String, bot: String, name: String, role: Option<String> },
+    ArchiveMember { room: String, bot: String },
+    CommanderPrompt { room: String, prompt: String },
+    Compare { room: String },
+    Adopt { room: String, group: String, task: String },
+    Cleanup { room: String, group: String },
     Fanout { room: String, prompt: String, members: Vec<String> },
 }
 
-pub(crate) fn command(store: &Store, action: Action) -> Result<Value, String> {
+pub(crate) fn command(store: &Store, service: &super::managed::Service, action: Action) -> Result<Value, String> {
     match action {
         Action::Notes { room } => Ok(json!(store.notes(&room)?)),
         Action::SaveNote { room, key, title, content } => {
@@ -23,40 +29,22 @@ pub(crate) fn command(store: &Store, action: Action) -> Result<Value, String> {
             store.poke();
             Ok(json!(store.notes(&room)?))
         }
+        Action::UpdateMember { room, bot, name, role } => {
+            store.update_member(&room, &bot, bounded(&name, 64)?, role.as_deref())?;
+            Ok(json!(true))
+        }
+        Action::ArchiveMember { room, bot } => {
+            store.archive_member(&room, &bot)?;
+            Ok(json!(true))
+        }
+        Action::CommanderPrompt { room, prompt } => {
+            store.commander_prompt(&room, super::memory::truncate_utf8(prompt.trim(), 8000))?;
+            Ok(json!(true))
+        }
         Action::Roles => Ok(json!(store.role_presets()?)),
-        Action::Fanout { room, prompt, members } => fanout(store, &room, bounded(&prompt, 8000)?, &members),
+        Action::Fanout { room, prompt, members } => fanout::start(store, &room, bounded(&prompt, 8000)?, &members),
+        Action::Compare { room } => fanout::compare(store, &room),
+        Action::Adopt { room, group, task } => fanout::adopt(store, &room, &group, &task),
+        Action::Cleanup { room, group } => fanout::cleanup(store, service, &room, &group),
     }
-}
-
-fn fanout(store: &Store, room: &str, prompt: &str, members: &[String]) -> Result<Value, String> {
-    if members.is_empty() || members.len() > 8 {
-        return Err("Choose between 1 and 8 members.".into());
-    }
-    let group = store.open_fanout(room, prompt)?;
-    let mut items = Vec::new();
-    for member in members {
-        let request = uuid::Uuid::new_v4().to_string();
-        let worktree = try_worktree(store, room);
-        let text = match &worktree {
-            Some(path) => format!("{prompt}\n\nWork only in this worktree:\n{path}"),
-            None => prompt.to_owned(),
-        };
-        store.assign(room, member, &text, &request)?;
-        store.link_fanout(&group, &request, worktree.as_deref())?;
-        items.push(json!({ "task": request, "member": member, "worktree": worktree }));
-    }
-    store.poke();
-    Ok(json!({ "group": group, "items": items }))
-}
-
-fn try_worktree(store: &Store, room: &str) -> Option<String> {
-    let root = store.root(room).ok()?;
-    let root = Path::new(&root);
-    let name = format!("hud/fan-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
-    let directory = store.0.parent()?.join("worktrees").join(name.replace('/', "-"));
-    let parent = directory.parent()?.to_path_buf();
-    hud_platform_win::acl::private_directory(&parent).ok()?;
-    let path = directory.to_str()?.to_owned();
-    git::git(root, &["-c", "core.hooksPath=NUL", "worktree", "add", "-b", &name, &path, "HEAD"]).ok()?;
-    Some(path)
 }

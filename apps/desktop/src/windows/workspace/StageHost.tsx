@@ -31,11 +31,11 @@ export function StageHost<T extends Snapshot>({ stage, room, data, busy, highlig
   inviteMedia: () => void;
 }) {
   if (stage === "managed") return <ManagedPanel key={room} room={room} selected={chat} select={setChat} />;
-  if (stage === "media") return <MediaPanel key={room} room={room} hasSpecialists={hasSpecialists} invite={inviteMedia} />;
+  if (stage === "media") return <MediaPanel key={room} room={room} members={data.members} hasSpecialists={hasSpecialists} invite={inviteMedia} />;
   if (stage === "board") return <KanbanView items={data.items} onOpen={jump} />;
   if (stage === "diff") return <DiffPanel room={room} busy={busy} run={run} />;
   if (stage === "files") return <FilesDrawer room={room} busy={busy} run={run} onInsert={path => insertDraft(room, chat, path)} />;
-  if (stage === "flow") return <WorkflowView busy={busy} run={run} />;
+  if (stage === "flow") return <WorkflowView key={room} room={room} busy={busy} run={run} jump={jump} />;
   if (stage === "tools") return <ToolsDrawer room={room} members={data.members} busy={busy} run={run} />;
   if (stage === "remote") return <RemoteConsole embedded />;
   return <GroupStage data={data} busy={busy} highlight={highlight} run={run} setData={setData} jump={jump} openSession={openSession} />;

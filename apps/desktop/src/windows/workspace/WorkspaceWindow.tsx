@@ -22,6 +22,7 @@ interface Entry { id: string; kind: "message" | "task"; text: string; at: number
 interface Snapshot { projects: Project[]; room: string | null; members: Member[]; items: Entry[]; policy?: Policy; attention?: Attention[]; quotaStatus?: string; eventSeq?: number }
 type Action = {kind: string; [key: string]: unknown};
 
+type Capture = { id?: string; text?: string; image?: string; target?: string };
 const clean: Snapshot = {projects: [], room: null, members: [], items: []};
 const action = <T,>(value: Action) => invoke<T>("workspace_action", {action: value});
 const stages: Stage[] = ["group", "managed", "media", "board", "diff", "files", "flow", "tools", "remote"];
@@ -52,6 +53,7 @@ export default function WorkspaceWindow({appearance}: {appearance: string}) {
   const [highlight, setHighlight] = useState(() => new URLSearchParams(window.location.search).get("task"));
   const revision = useRef(0);
   const cursor = useEventCursor();
+  const pendingCapture = useRef<Capture[]>([]);
   const dataRef = useRef(data);
   dataRef.current = data;
   const adopt = (next: Snapshot) => {
@@ -65,6 +67,13 @@ export default function WorkspaceWindow({appearance}: {appearance: string}) {
   const selected = invite?.find(candidate => candidate.id === choice);
   const policy = data.policy ?? DEFAULT_POLICY;
   const attention = data.attention ?? [];
+
+  useEffect(() => {
+    if (!data.room) return;
+    for (const capture of pendingCapture.current.splice(0)) {
+      stashDraft(`agent-hud-workspace-draft:${data.room}`, capture.text, capture.image);
+    }
+  }, [data.room]);
 
   useEffect(() => {
     let active = true;
@@ -92,17 +101,18 @@ export default function WorkspaceWindow({appearance}: {appearance: string}) {
       });
     });
     const seen = new Set<string>();
-    const applyCapture = (payload: { id?: string; text?: string; image?: string; target?: string } | null) => {
+    const applyCapture = (payload: Capture | null) => {
       if (!active || !payload || (payload.target && payload.target !== "workspace")) return;
       if (payload.id && seen.has(payload.id)) return;
       if (payload.id) seen.add(payload.id);
       const roomId = dataRef.current.room;
       const key = stageRef.current === "managed" && chatRef.current ? `agent-hud-workspace-draft:chat:${chatRef.current}` : roomId ? `agent-hud-workspace-draft:${roomId}` : "";
       if (key) stashDraft(key, payload.text, payload.image);
+      else pendingCapture.current.push(payload);
       void invoke("take_workspace_inspector_draft").catch(() => {});
     };
-    void invoke<{ id?: string; text?: string; image?: string; target?: string } | null>("take_workspace_inspector_draft").then(applyCapture).catch(() => {});
-    const drafts = listen<{ id?: string; text?: string; image?: string; target?: string }>("workspace://inspector-draft", event => applyCapture(event.payload));
+    void invoke<Capture | null>("take_workspace_inspector_draft").then(applyCapture).catch(() => {});
+    const drafts = listen<Capture>("workspace://inspector-draft", event => applyCapture(event.payload));
     const focusChat = listen<{ chat?: string; room?: string }>("workspace://focus-chat", event => {
       if (!active) return;
       const nextChat = event.payload.chat ?? "";
@@ -245,9 +255,10 @@ export default function WorkspaceWindow({appearance}: {appearance: string}) {
       {status && <div className="wb-info" role="status">{status}</div>}
       {inbox ? <AttentionPanel items={attention} disabled={busy} jump={jump} open={openSession} acknowledge={task => void run(async () => {
         adopt(await action({kind: "acknowledge_failure", task}));
-      })} resolve={(item, decision) => void run(async () => {
-        if (decision === "approve") await stageAction("media", "approve", {job: item.id});
-        else await stageAction("managed", "approval", {chat: item.id, token: item.approval?.token, accept: decision === "allow"});
+      })} resolve={(item, command, fields) => void run(async () => {
+        if (item.kind === "media_draft") await stageAction("media", "approve", {job: item.id});
+        else if (item.kind === "workflow_gate") await action({ kind: "workflow", action: { kind: command, room: item.room, run: item.id, gate: item.gate, ...fields } });
+        else await stageAction("managed", command, {chat: item.id, ...fields});
         adopt(await action({kind: "snapshot"}));
       })} /> : room ? <StageHost stage={stage} room={room.id} data={data} busy={busy} highlight={highlight} chat={chat}
         hasSpecialists={data.members.some(member => member.session.startsWith("media:"))} run={run} setData={adopt} setChat={setChat}
@@ -261,6 +272,9 @@ export default function WorkspaceWindow({appearance}: {appearance: string}) {
     <aside className="wb-members">
       {room && <PolicyControls key={room.id} policy={policy} members={data.members} disabled={busy} update={next => void run(async () => {
         adopt(await action({kind: "update_policy", room: room.id, commander: next.commander, paused: next.paused, parallel: next.parallel}));
+      })} savePrompt={prompt => void run(async () => {
+        await action({ kind: "board", action: { kind: "commander_prompt", room: room.id, prompt } });
+        adopt(await action({kind: "snapshot"}));
       })} saveBudget={(daily, task) => void run(async () => {
         adopt(await action({kind: "set_budget", room: room.id, daily, task}));
       })} />}

@@ -5,7 +5,7 @@ use hud_core::{HotkeyAction, HudStateManager};
 use hud_l10n::tr;
 use hud_platform_win::{hotkey::HotkeyManager, notify::show_windows_toast};
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 pub(crate) fn start(app: &AppHandle, manager: &HudStateManager) -> Arc<HotkeyManager> {
     let app_hk = app.clone();
@@ -15,7 +15,7 @@ pub(crate) fn start(app: &AppHandle, manager: &HudStateManager) -> Arc<HotkeyMan
         HotkeyAction::ToggleDrawer => {
             toggle_drawer(&app_hk, &mgr_hk);
         }
-        HotkeyAction::ApproveTop => match mgr_hk.resolve_top_approval_via_hotkey(true) {
+        HotkeyAction::ApproveTop => match crate::hud_attention::claim_hotkey(&mgr_hk, app_hk.try_state::<crate::workspace::Workspace>().as_deref(), true) {
             Ok(summary) => {
                 let _ = app_hk.emit("hud://toast", tr!("hotkey.approved", summary = summary));
             }
@@ -32,7 +32,7 @@ pub(crate) fn start(app: &AppHandle, manager: &HudStateManager) -> Arc<HotkeyMan
                 }
             }
         },
-        HotkeyAction::DenyTop => match mgr_hk.resolve_top_approval_via_hotkey(false) {
+        HotkeyAction::DenyTop => match crate::hud_attention::claim_hotkey(&mgr_hk, app_hk.try_state::<crate::workspace::Workspace>().as_deref(), false) {
             Ok(summary) => {
                 let _ = app_hk.emit("hud://toast", tr!("hotkey.denied", summary = summary));
             }

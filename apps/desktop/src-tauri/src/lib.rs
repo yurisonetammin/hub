@@ -9,6 +9,9 @@ mod hud_screens;
 mod inspector;
 mod local_services;
 mod snapshot_stream;
+mod hud_attention;
+mod notify_forward;
+mod presence_feed;
 pub mod mcp;
 mod recovery;
 mod standalone_windows;
@@ -23,7 +26,7 @@ mod test_support;
 use hud_core::{
     state::IpcAction,
     watchers::{start_watchers, WslHomesProbeFn},
-    AgentKind, ApprovalDecision, HotkeyAction, HudConfig, HudStateManager, IpcResponse, NotifyKind,
+    AgentKind, ApprovalDecision, HotkeyAction, HudConfig, HudStateManager, IpcResponse,
 };
 use hud_platform_win::{
     codex_ipc::start_codex_desktop_ipc,
@@ -32,7 +35,6 @@ use hud_platform_win::{
     ipc::{default_data_dir, default_ipc_pipe_name, start_pipe_server, PipeServerHandle},
     jump_back::detect_agent_processes,
     locale::system_language_tag,
-    notify::show_windows_toast,
     window::{apply_hud_window_style, is_fullscreen_busy},
     wsl::discover_running_wsl_homes,
 };
@@ -211,29 +213,8 @@ pub fn run() {
             let rx = manager.subscribe();
             snapshot_stream::spawn_forwarder(app_handle, mgr_sub, rx, position_windows, is_fullscreen_busy);
 
-            // Notification broadcast -> Frontend chimes & native Windows Toast
-            let app_notify = app.handle().clone();
-            let mgr_notify = manager.clone();
-            let mut notify_rx = manager.subscribe_notifications();
-            tauri::async_runtime::spawn(async move {
-                while let Ok(ev) = notify_rx.recv().await {
-                    let _ = app_notify.emit("hud://notify", &ev);
-
-                    let cfg = mgr_notify.config();
-                    if cfg.toast_enabled
-                        && !cfg.dnd
-                        && !(cfg.hide_on_fullscreen && is_fullscreen_busy())
-                    {
-                        let drawer_visible = mgr_notify.screens().iter().any(|s| s.drawer_open);
-                        if ev.high_risk
-                            || !drawer_visible
-                            || ev.kind != NotifyKind::ApprovalRequested
-                        {
-                            show_windows_toast(&ev.title, &ev.body);
-                        }
-                    }
-                }
-            });
+            notify_forward::spawn(app.handle().clone(), manager.clone(), is_fullscreen_busy);
+            presence_feed::spawn(manager.clone());
 
             surface_watch::spawn_display_watcher(app.handle().clone(), manager.clone());
             surface_watch::spawn_fullscreen_watcher(app.handle().clone(), manager.clone());
@@ -323,6 +304,11 @@ pub fn run() {
             commands::clients::set_antigravity_quota_engine,
             commands::configure_relay,
             commands::resolve_approval,
+            hud_attention::hud_attention_snapshot,
+            hud_attention::hud_attention_detail,
+            hud_attention::hud_attention_decide,
+            hud_attention::hud_attention_seen,
+            hud_attention::hud_attention_open,
             commands::interaction::dismiss_reply_preview,
             commands::interaction::jump_to_session_cmd,
             commands::screens::set_dock_side,

@@ -1,3 +1,4 @@
+import { isPending, useAttentionItems } from "../components/attentionFeed";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeftRight,
@@ -35,10 +36,7 @@ interface Props {
 }
 
 /**
- * Expanded HUD surface rendering the Agent HUD 0.7.1 `HoverPanel`:
- * frosted glass container, prominent pending approvals/interactions at top,
- * configurable modular bento cards, minimal 3-part footer, and unobtrusive
- * pin/hide/DND/sound/agent-tools controls.
+ * Expanded HUD with approval cards, quota panels and window controls.
  */
 export function DrawerView({
   snapshot,
@@ -52,6 +50,7 @@ export function DrawerView({
   useDrawerFocus(!preview);
   const { t } = useI18n();
   const layout = useHudLayout();
+  const pendingCount = snapshot.approvals.length + useAttentionItems().filter(isPending).length;
   const [toast, setToast] = useState<string | null>(null);
   const cfgRef = useRef(snapshot.config);
   cfgRef.current = snapshot.config;
@@ -188,9 +187,9 @@ export function DrawerView({
             >
               Agent HUD
             </span>
-            {snapshot.approvals.length > 0 && (
+            {pendingCount > 0 && (
               <span className="hud-tabular rounded-full bg-amber-500/20 px-1.5 py-0.2 text-[10px] font-semibold text-amber-400">
-                {t("rail.pending_count", { count: snapshot.approvals.length })}
+                {t("rail.pending_count", { count: pendingCount })}
               </span>
             )}
             {layout.caption && (

@@ -17,6 +17,11 @@ import { stageAction, stashDraft } from "./workspaceApi";
 import { applyWorkspace, useEventCursor, type WorkspaceEvent } from "./workspaceEvents";
 import "./workspace.css";
 import "./panels.css";
+import { useWorkbenchTheme } from "./themes/WorkbenchTheme";
+import { defaultPanes } from "./layoutMode";
+import "./themes/palettes.css";
+import "./themes/shell.css";
+import "./themes/conversation.css";
 
 interface Room { id: string; name: string }
 interface Project { id: string; name: string; root: string; rooms: Room[] }
@@ -32,15 +37,34 @@ type Capture = { id?: string; text?: string; image?: string; target?: string };
 const clean: Snapshot = { projects: [], room: null, members: [], items: [] };
 const action = <T,>(value: Action) => invoke<T>("workspace_action", { action: value });
 
-export default function WorkspaceWindow({ appearance }: { appearance: string }) {
+export default function WorkspaceWindow() {
   const { t } = useI18n();
+  const theme = useWorkbenchTheme();
   const [data, setData] = useState<Snapshot>(clean);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
-  const [area, setArea] = useState<RailArea>("sessions");
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [area, setArea] = useState<RailArea>(() => new URLSearchParams(window.location.search).has("task") ? "group" : "sessions");
+  const [sidebarOpen, setSidebarOpen] = useState(() => defaultPanes(window.innerWidth).sidebar);
+  const [inspectorOpen, setInspectorOpen] = useState(() => defaultPanes(window.innerWidth).inspector);
+  const layoutBucket = useRef(defaultPanes(window.innerWidth).bucket);
+  useEffect(() => {
+    const resize = () => {
+      const next = defaultPanes(window.innerWidth);
+      if (next.bucket === layoutBucket.current) return;
+      layoutBucket.current = next.bucket;
+      setSidebarOpen(next.sidebar);
+      setInspectorOpen(next.inspector);
+    };
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
+  useEffect(() => {
+    if (!sidebarOpen || window.innerWidth >= 960) return;
+    const close = (e: KeyboardEvent) => { if (e.key === "Escape") setSidebarOpen(false); };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [sidebarOpen]);
   const [inspTab, setInspTab] = useState<InspectorTab>("timeline");
   const [creatingChat, setCreatingChat] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
@@ -54,6 +78,8 @@ export default function WorkspaceWindow({ appearance }: { appearance: string }) 
   const [chat, setChat] = useState(() => new URLSearchParams(window.location.search).get("chat") ?? "");
   const [worktrees, setWorktrees] = useState<Worktree[] | null>(null);
   const [highlight, setHighlight] = useState(() => new URLSearchParams(window.location.search).get("task"));
+  const [focusSeq, setFocusSeq] = useState(() => Number(new URLSearchParams(window.location.search).get("seq") || "0"));
+  const focusFloor = useRef(focusSeq);
   const areaRef = useRef(area);
   const chatRef = useRef(chat);
   areaRef.current = area;
@@ -73,7 +99,7 @@ export default function WorkspaceWindow({ appearance }: { appearance: string }) 
   const room = data.projects.flatMap(project => project.rooms).find(item => item.id === data.room);
   const project = data.projects.find(item => item.rooms.some(r => r.id === data.room));
   const sidebarProjects: SidebarProject[] = data.sidebar?.projects ?? data.projects;
-  const activeChat: SidebarChat | undefined = sidebarProjects.flatMap(p => p.chats ?? []).find(c => c.id === chat);
+  const activeChat: SidebarChat | undefined = !inbox && area === "sessions" ? sidebarProjects.flatMap(p => p.chats ?? []).find(c => c.id === chat) : undefined;
   const policy = data.policy ?? DEFAULT_POLICY;
   const attention = data.attention ?? [];
 
@@ -97,9 +123,24 @@ export default function WorkspaceWindow({ appearance }: { appearance: string }) 
         });
       }).catch(reason => { if (active && started === revision.current) setError(String(reason)); });
     };
-    refresh();
-    const focus = listen<string>("workspace://focus-task", event => {
-      if (active) { setInbox(false); setArea("group"); setHighlight(event.payload); refresh(); }
+    const openTask = (task: string, seq: number) => {
+      if (!task || seq < focusFloor.current) return;
+      focusFloor.current = seq;
+      setInbox(false); setArea("group"); setHighlight(task); setFocusSeq(seq);
+      void action<Snapshot>({ kind: "focus_task", task }).then(next => {
+        if (!active || focusFloor.current !== seq) return;
+        adopt(next);
+      }).catch(reason => { if (active && focusFloor.current === seq) setError(String(reason)); });
+    };
+    const bootTask = new URLSearchParams(window.location.search).get("task");
+    if (bootTask) openTask(bootTask, Number(new URLSearchParams(window.location.search).get("seq") || "1"));
+    else refresh();
+    const focus = listen<string | { task?: string; seq?: number }>("workspace://focus-task", event => {
+      if (!active) return;
+      const payload = event.payload;
+      const task = typeof payload === "string" ? payload : payload?.task ?? "";
+      const seq = typeof payload === "string" ? focusFloor.current + 1 : payload?.seq ?? focusFloor.current + 1;
+      openTask(task, seq);
     });
     const events = listen<WorkspaceEvent>("workspace://event", event => {
       if (!active) return;
@@ -152,6 +193,7 @@ export default function WorkspaceWindow({ appearance }: { appearance: string }) 
     try { await job(); } catch (reason) { setError(String(reason)); } finally { revision.current += 1; setBusy(false); }
   }
   function changeRoom(next: Snapshot, nextChat = "") {
+    if (window.innerWidth < 960) setSidebarOpen(false);
     adopt(next); setNewRoom(false); setInbox(false); setChat(nextChat); setWorktrees(null); setDeleting(null); setHighlight(null);
   }
   const open = (chosen: string) => action<Snapshot>({ kind: "open_project", path: chosen }).then(next => { changeRoom(next); setPathEntry(false); });
@@ -159,9 +201,10 @@ export default function WorkspaceWindow({ appearance }: { appearance: string }) 
   const jump = (task: string) => void run(async () => {
     const next = await action<Snapshot>({ kind: "focus_task", task });
     if (next.room !== data.room) changeRoom(next); else { adopt(next); setInbox(false); }
-    setArea("group"); setHighlight(task);
+    setArea("group"); setHighlight(task); setFocusSeq(seq => { focusFloor.current = seq + 1; return seq + 1; });
   });
   const selectChat = (targetRoom: string, targetChat: string) => void run(async () => {
+    if (window.innerWidth < 960) setSidebarOpen(false);
     setInbox(false); setArea("sessions");
     if (targetRoom !== data.room) changeRoom(await action({ kind: "select_room", room: targetRoom }), targetChat);
     else setChat(targetChat);
@@ -179,18 +222,20 @@ export default function WorkspaceWindow({ appearance }: { appearance: string }) 
   const badgeState = activeChat?.pending ? "approval" : activeChat?.status === "running" ? "running" : data.quotaStatus ?? "idle";
   const badgeLabel = activeChat?.pending ? t("workspace.managed_approval") : activeChat?.status ? t(`workspace.managed_${activeChat.status}`) : data.quotaStatus ? t(`workspace.quota_${data.quotaStatus}`) : "";
 
-  return <main className="workbench" data-theme={appearance} data-sidebar={sidebarOpen ? "open" : "closed"} data-inspector={inspectorOpen ? "open" : "closed"}>
-    <WorkbenchRail area={area} appearance={appearance} rings={data.quotaRings ?? []} busy={busy}
+  return <main className="workbench" data-skin={theme.style} data-art={theme.artwork}
+    data-theme={theme.style === "song" ? "light" : "dark"} data-sidebar={sidebarOpen ? "open" : "closed"} data-inspector={inspectorOpen && room ? "open" : "closed"}>
+    <WorkbenchRail area={area} theme={theme} rings={data.quotaRings ?? []} busy={busy}
       onArea={next => { setInbox(false); setArea(next); }}
       onCreate={() => { if (room) { setInbox(false); setArea("sessions"); setCreatingChat(true); } else chooseFolder(); }} />
 
+    {sidebarOpen && <button className="wb-drawer-dismiss" type="button" aria-label={t("workspace.toggle_sidebar")} onClick={() => setSidebarOpen(false)} />}
     <SessionSidebar hostname={data.sidebar?.hostname ?? ""} projects={sidebarProjects} currentRoom={data.room} currentChat={chat}
       inbox={inbox} attentionCount={attention.length} busy={busy} onCollapse={() => setSidebarOpen(false)} onOpenProject={chooseFolder}
       pathEntry={pathEntry} onTogglePathEntry={() => setPathEntry(v => !v)} pathValue={path} onPathValue={setPath}
       onPathOpen={value => void run(() => open(value))}
-      onToggleInbox={() => setInbox(v => !v)} onSelectChat={selectChat}
+      onToggleInbox={() => { if (window.innerWidth < 960) setSidebarOpen(false); setInbox(v => !v); }} onSelectChat={selectChat}
       onSelectRoom={id => void run(async () => { changeRoom(await action({ kind: "select_room", room: id })); setArea("group"); })}
-      onNewChat={id => void run(async () => { if (id !== data.room) changeRoom(await action({ kind: "select_room", room: id })); setArea("sessions"); setCreatingChat(true); })}
+      onNewChat={id => void run(async () => { if (window.innerWidth < 960) setSidebarOpen(false); if (id !== data.room) changeRoom(await action({ kind: "select_room", room: id })); setInbox(false); setArea("sessions"); setCreatingChat(true); })}
       onDeleteProject={id => setDeleting(id)}
       onToggleWorktrees={() => { if (!room) return; if (worktrees) setWorktrees(null); else void run(async () => { setWorktrees(await action({ kind: "worktrees", room: room.id })); setInspectorOpen(true); setInspTab("tasks"); }); }} />
 
@@ -198,14 +243,14 @@ export default function WorkspaceWindow({ appearance }: { appearance: string }) 
       <header className="wb-header">
         <div className="wb-head-main">
           {!sidebarOpen && <button type="button" className="wb-icon-btn" title={t("workspace.toggle_sidebar")} onClick={() => setSidebarOpen(true)}><PanelLeftOpen size={15} /></button>}
-          {activeChat && area === "sessions" && !inbox && <AgentIcon agent={toAgentKind(activeChat.engine)} size={18} />}
+          {activeChat && area === "sessions" && !inbox && <AgentIcon agent={toAgentKind(activeChat.engine)} size={22} />}
           <div><h1>{headerTitle}</h1>{headerSub && <p title={project?.root}>{headerSub}</p>}</div>
         </div>
         <div className="wb-head-right">
           {badgeLabel && <span className="wb-pill-status" data-state={badgeState}>{badgeLabel}</span>}
           {room && !inbox && <button type="button" className="wb-icon-btn" title={t("workspace.new_room")} onClick={() => setNewRoom(v => !v)}><Plus size={15} /></button>}
           {room && !inbox && <button type="button" className="wb-icon-btn" title={t("workspace.terminal")} aria-pressed={terminalOpen} onClick={() => setTerminalOpen(v => !v)}><Terminal size={15} /></button>}
-          <button type="button" className="wb-icon-btn" title={t("workspace.inspector_title")} aria-pressed={inspectorOpen} onClick={() => setInspectorOpen(v => !v)}><PanelRight size={15} /></button>
+          {room && <button type="button" className="wb-icon-btn" title={t("workspace.inspector_title")} aria-pressed={inspectorOpen} onClick={() => setInspectorOpen(v => !v)}><PanelRight size={15} /></button>}
         </div>
       </header>
 
@@ -228,12 +273,12 @@ export default function WorkspaceWindow({ appearance }: { appearance: string }) 
           else await stageAction("managed", command, { chat: item.id, ...fields });
           adopt(await action({ kind: "snapshot" }));
         })} />
-        : room ? <StageHost area={area} room={room.id} data={data} busy={busy} highlight={highlight} chat={chat} creatingChat={creatingChat}
+        : room ? <StageHost area={area} room={room.id} data={data} busy={busy} highlight={highlight} focusSeq={focusSeq} chat={chat} creatingChat={creatingChat}
           onCreatingChat={setCreatingChat} childrenList={activeChat?.children ?? []}
           onOpenChild={child => child.chatId ? selectChat(room.id, child.chatId) : setArea("group")}
           hasSpecialists={data.members.some(member => member.session.startsWith("media:"))} run={run} setData={adopt} setChat={setChat}
           jump={jump} openSession={openSession} inviteMedia={() => void run(async () => adopt(await action({ kind: "media_specialists", room: room.id })))} />
-        : <div className="wb-empty"><FolderOpen size={27} /><h2>{t("workspace.open")}</h2><p>{t("workspace.empty_project_hint")}</p>
+        : <div className="wb-empty wb-welcome"><FolderOpen size={27} /><h2>{t("workspace.title")}</h2><p>{t("workspace.empty_project_hint")}</p>
             <button type="button" className="wb-primary" onClick={chooseFolder}><FolderPlus size={15} />{t("workspace.open")}</button></div>}
 
       {room && !inbox && terminalOpen && <TerminalDock room={room.id} />}
@@ -242,7 +287,7 @@ export default function WorkspaceWindow({ appearance }: { appearance: string }) 
         onChat={id => { setChat(id); setArea("sessions"); setInbox(false); }} />
     </section>
 
-    <RightInspector tab={inspTab} room={room?.id ?? ""} chat={chat} tasks={data.items} members={data.members} policy={policy}
+    <RightInspector visible={inspectorOpen && !!room} tab={inspTab} room={room?.id ?? ""} chat={area === "sessions" && !inbox ? chat : ""} tasks={data.items} members={data.members} policy={policy}
       worktrees={worktrees} busy={busy} onTab={setInspTab} onClose={() => setInspectorOpen(false)} onJumpTask={jump} onJumpChat={selectChat} run={run}
       onUpdatePolicy={next => void run(async () => adopt(await action({ kind: "update_policy", room: room?.id, commander: next.commander, paused: next.paused, parallel: next.parallel })))}
       onSavePrompt={prompt => void run(async () => { await action({ kind: "board", action: { kind: "commander_prompt", room: room?.id, prompt } }); adopt(await action({ kind: "snapshot" })); })}

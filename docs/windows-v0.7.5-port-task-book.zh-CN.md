@@ -1,5 +1,9 @@
 # Agent HUD Windows v0.7.5 移植任务书
 
+> **v0.1.2 交接**　优先阅读[执行清单与待验收项](upgrade-0.7.10/next.md)。
+
+> **2026-12-17 续篇**　从 v0.7.6 到 v0.7.10 的 [逐版差异](upgrade-0.7.10/upstream.md) 和 [Windows 分阶段任务书](upgrade-0.7.10/README.md) 已单独整理。下文保留 v0.7.5 基线。
+
 **实施仓库**　`E:/agentgongztai/Agent HUD`  
 **上游仓库**　`E:/agentgongztai/agenthub`，以正式标签 `v0.7.5`（`16e5253`）为准，对照 `v0.7.4`（`689920e`）。  
 **交付目标**　先解决 Windows 上程序识别、工具连接和消息启动问题，再完善智能体设置、投递方式和界面。每项交付要有实现、验证和可复现的结果。  

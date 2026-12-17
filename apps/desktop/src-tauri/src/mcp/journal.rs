@@ -101,6 +101,8 @@ pub(super) struct Journal {
     known: HashMap<PathBuf, ((Option<SystemTime>, u64), Value)>,
     /// How many receipt files were actually opened, for the tests.
     reads: u64,
+    writable: bool,
+    diagnosis: String,
 }
 
 /// Shortest client re-check window for a taken-but-unconfirmed receipt: the
@@ -116,13 +118,8 @@ const WAITING_KEYS: [&str; 10] = [
 
 impl Journal {
     pub fn load(directory: PathBuf) -> Self {
-        let records = private_file(&directory.join("message-journal.json"), false).ok()
-            .and_then(|file| {
-                let mut bytes = Vec::new();
-                file.take(4 * 1024 * 1024).read_to_end(&mut bytes).ok()?;
-                serde_json::from_slice(&bytes).ok()
-            }).unwrap_or_default();
-        Self { directory, records, known: HashMap::new(), reads: 0 }
+        let opened = super::journal_load::open(&directory);
+        Self { directory, records: opened.records, known: HashMap::new(), reads: 0, writable: opened.writable, diagnosis: opened.diagnosis }
     }
 
     /// The earliest moment this receipt's outcome could move without the file
@@ -158,6 +155,7 @@ impl Journal {
     }
 
     pub fn find_attempt(&self, from: Option<&str>, attempt: &str, fingerprint: &str) -> Result<Option<MessageReceipt>, String> {
+        if !self.writable { return Err(self.diagnosis.clone()); }
         self.records.iter().rev().find(|row| row.attempt == attempt && row.receipt.from.as_deref() == from)
             .map(|row| {
                 if row.fingerprint != fingerprint {
@@ -168,6 +166,7 @@ impl Journal {
     }
 
     pub fn reserve(&mut self, record: Record) -> Result<(), String> {
+        if !self.writable { return Err(self.diagnosis.clone()); }
         let mut records = self.records.clone();
         let cutoff = record.receipt.at_ms - WEEK_MS;
         records.retain(|row| row.receipt.at_ms >= cutoff);

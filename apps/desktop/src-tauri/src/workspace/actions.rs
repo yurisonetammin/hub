@@ -101,7 +101,13 @@ pub(super) fn execute(store: &Store, host: &McpHost, managed_service: &managed::
             room
         }
         Action::RetryOffline { room, task } => { store.retry_offline(&room, &task)?; store.poke(); room }
-        Action::FocusTask { task } => { store.select_task(&canonical_id(&task)?)?; return snapshot(store, host, None); }
+        Action::FocusTask { task } => {
+            let task = canonical_id(&task)?;
+            store.select_task(&task)?;
+            let mut value = snapshot(store, host, None)?;
+            store.pin_task(&mut value, &task)?;
+            return Ok(value);
+        }
         Action::AcknowledgeFailure { task } => { store.acknowledge_failure(&canonical_id(&task)?)?; return snapshot(store, host, None); }
         Action::Worktrees { room } => return Ok(json!(git::list(Path::new(&store.root(&room)?))?)),
         Action::CreateWorktree { room } => return Ok(json!(git::create(Path::new(&store.root(&room)?), &store.0)?)),

@@ -123,18 +123,23 @@ pub(super) fn turn(
             match action {
                 Control::Evict => return Err(super::EVICTED.into()),
                 Control::Stop if stopping.is_none() => {
+                    crate::hud_attention::withdraw(chat, request);
                     control(pipe, "hud-stop", "interrupt")?;
                     stopping = Some(Instant::now());
-                    publish(store, chat, &approvals, stopping)?;
+                    publish(store, chat, request, &approvals, stopping)?;
                 }
-                Control::Decide { token, accept, body } if stopping.is_none() => {
+                Control::Decide { token, accept, body, receipt } if stopping.is_none() => {
                     if let Some(index) = approvals.iter().position(|item| item.token == token && (!accept || item.allow)) {
                         let item = approvals.remove(index).expect("approval exists");
                         answer(pipe, &item.request, claude_reply(accept, body.as_ref(), &item.request))?;
                         permissions::record(store, chat, &token, shell_command(&item.request), &item.description, accept, body.as_ref())?;
-                        publish(store, chat, &approvals, stopping)?;
+                        publish(store, chat, request, &approvals, stopping)?;
+                        if let Some(receipt) = receipt { let _ = receipt.send(super::DecideReceipt::Written); }
+                    } else if let Some(receipt) = receipt {
+                        let _ = receipt.send(super::DecideReceipt::Rejected);
                     }
                 }
+                Control::Decide { receipt, .. } => { if let Some(tx) = receipt { let _ = tx.send(super::DecideReceipt::Rejected); } }
                 Control::Steer { request, text } => {
                     if resident::steer_route(false, true, false) == "queue" {
                         let _ = store.enqueue(chat, &request, &text, "steer");
@@ -167,13 +172,13 @@ pub(super) fn turn(
                     continue;
                 }
                 approvals.push_back(Approval { request: message, token, description, allow, kind });
-                publish(store, chat, &approvals, stopping)?;
+                publish(store, chat, request, &approvals, stopping)?;
             }
             Some("control_request") => pipe.write(json!({"type":"control_response","response":{"subtype":"error",
                 "request_id":message["request_id"],"error":"Unsupported Agent HUD control request."}}))?,
             Some("control_cancel_request") => {
                 approvals.retain(|entry| entry.request["request_id"] != message["request_id"]);
-                publish(store, chat, &approvals, stopping)?;
+                publish(store, chat, request, &approvals, stopping)?;
             }
             Some("stream_event") if message["parent_tool_use_id"].is_null() => {
                 let event = &message["event"];
@@ -310,15 +315,17 @@ fn shell_command(message: &Value) -> Option<&str> {
         .then(|| request["input"]["command"].as_str()).flatten()
 }
 
-fn publish(store: &Store, chat: &str, approvals: &VecDeque<Approval>, stopping: Option<Instant>) -> Result<(), String> {
+fn publish(store: &Store, chat: &str, request: &str, approvals: &VecDeque<Approval>, stopping: Option<Instant>) -> Result<(), String> {
     if stopping.is_some() { return store.chat_state(chat, "stopping", None, None); }
     if let Some(item) = approvals.front() {
+        crate::hud_attention::note_managed(chat, &item.token, request, &item.description, item.allow && item.kind != "question", permissions::high_risk(&item.description), store.attention_info(chat, request, None));
         return store.chat_state(chat, "approval", None, Some(&json!({
             "token": item.token, "description": item.description, "allow": item.allow, "kind": item.kind,
             "high_risk": permissions::high_risk(&item.description),
             "remember": item.allow && permissions::scope_allowed(shell_command(&item.request), &item.description),
         })));
     }
+    crate::hud_attention::withdraw(chat, request);
     store.chat_state(chat, "running", None, None)
 }
 

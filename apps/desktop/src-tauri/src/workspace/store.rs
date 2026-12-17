@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 mod coordination;
 mod chats;
+mod attention;
 mod media;
 pub(super) mod media_options;
 mod projects;
@@ -18,6 +19,7 @@ mod delivery;
 mod inbox;
 mod publish;
 mod sidebar;
+mod focus;
 pub(super) use chats::Chat;
 pub(super) use media::MediaJob;
 pub(super) use coordination::Notice;

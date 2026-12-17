@@ -25,13 +25,28 @@ async fn forward_loop(
     position_windows: PositionFn,
     is_fullscreen_busy: fn() -> bool,
 ) {
-    let mut prev_approval_count = 0usize;
+    let mut previous_approvals = std::collections::HashSet::new();
     let mut previous_replies = std::collections::HashSet::new();
+    let mut announced = std::collections::HashSet::new();
+    let mut attention = crate::hud_attention::watch();
     // Quiet rounds: publish only a clock heartbeat instead of the
     // full JSON, so webviews keep their session array identity.
     let mut last_facts_json: Option<String> = None;
-    while let Ok(snapshot) = rx.recv().await {
-        let cur_count = snapshot.approvals.len();
+    loop {
+        let snapshot = tokio::select! {
+            _ = attention.recv() => {
+                reveal_attention(&app_handle, &mgr_sub, position_windows, is_fullscreen_busy, &mut announced);
+                continue;
+            }
+            incoming = rx.recv() => match incoming {
+                Ok(snapshot) => snapshot,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => mgr_sub.snapshot(),
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        };
+        crate::hud_attention::ingest_snapshot(&snapshot);
+        let approval_ids = snapshot.approvals.iter().map(|item| item.id.clone()).collect::<std::collections::HashSet<_>>();
+        let cur_count = approval_ids.len();
         let replies = snapshot.sessions.iter().filter_map(|session| {
             session.reply_preview.as_ref().filter(|reply| !reply.dismissed)
                 .map(|reply| reply.id.clone())
@@ -43,7 +58,8 @@ async fn forward_loop(
             position_windows(&app_handle, &snapshot.config, false);
         }
 
-        if (cur_count > prev_approval_count || new_reply)
+        let added_approval = approval_ids.iter().any(|id| !previous_approvals.contains(id));
+        if (added_approval || new_reply)
             && !snapshot.config.dnd
             && !(snapshot.config.hide_on_fullscreen && is_fullscreen_busy())
         {
@@ -54,9 +70,10 @@ async fn forward_loop(
                 let _ = mgr_sub.set_screen_drawer_open(&screen.screen_id, true);
             }
         }
-        prev_approval_count = cur_count;
+        previous_approvals = approval_ids;
 
         if let Some(tray) = app_handle.tray_by_id("main-tray") {
+            let pending = cur_count + crate::hud_attention::pending_count();
             let running = snapshot
                 .sessions
                 .iter()
@@ -67,14 +84,14 @@ async fn forward_loop(
                 tr!(
                     "tray.tooltip_dnd",
                     running = running,
-                    pending = cur_count,
+                    pending = pending,
                     cost = cost_str
                 )
             } else {
                 tr!(
                     "tray.tooltip",
                     running = running,
-                    pending = cur_count,
+                    pending = pending,
                     cost = cost_str
                 )
             };
@@ -99,5 +116,28 @@ async fn forward_loop(
         } else {
             let _ = app_handle.emit("hud://snapshot", &snapshot);
         }
+    }
+}
+
+fn reveal_attention(
+    app: &AppHandle,
+    manager: &HudStateManager,
+    position_windows: PositionFn,
+    fullscreen: fn() -> bool,
+    announced: &mut std::collections::HashSet<String>,
+) {
+    let config = manager.config();
+    if config.dnd || (config.hide_on_fullscreen && fullscreen()) { return; }
+    let mut fresh = false;
+    for card in crate::hud_attention::cards() {
+        let waiting = card.source == "managed" && matches!(card.phase, crate::hud_attention::Phase::Open | crate::hud_attention::Phase::External);
+        let unread = card.source == "task" && card.phase == crate::hud_attention::Phase::Finished && !card.seen;
+        if (waiting || unread) && announced.insert(card.id.clone()) { fresh = true; }
+    }
+    if !fresh { return; }
+    let _ = manager.set_rail_collapsed(false);
+    position_windows(app, &config, false);
+    if let Some(screen) = manager.screens().into_iter().find(|screen| screen.is_target) {
+        let _ = manager.set_screen_drawer_open(&screen.screen_id, true);
     }
 }

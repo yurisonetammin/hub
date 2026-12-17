@@ -68,10 +68,11 @@ export function SessionSidebar({ hostname, projects, currentRoom, currentChat, i
         const chats = (project.chats ?? []).filter(chat => matchesFilter(chat.engine));
         return <div className="wb-tree-group" key={project.id}>
           <div className="wb-tree-head">
-            <button type="button" className="wb-tree-toggle" onClick={() => setCollapsed(cur => ({ ...cur, [project.id]: !cur[project.id] }))}>
+            <button type="button" className="wb-tree-toggle" aria-expanded={!isClosed} onClick={() => setCollapsed(cur => ({ ...cur, [project.id]: !cur[project.id] }))}>
               {isClosed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
               <FolderOpen size={13} />
               <span title={project.root}>{project.name}</span>
+              {isClosed && !!project.pendingCount && <span className="wb-req-badge">{project.pendingCount}</span>}
             </button>
             {primaryRoom && <button type="button" className="wb-icon-btn" title={t("workspace.managed_new")} disabled={busy}
               onClick={() => onNewChat(primaryRoom)}><Plus size={13} /></button>}
@@ -80,16 +81,18 @@ export function SessionSidebar({ hostname, projects, currentRoom, currentChat, i
           </div>
 
           {!isClosed && chats.map(chat => <div key={chat.id}>
-            <button type="button" className="wb-session-row" data-current={chat.id === currentChat && !inbox} disabled={busy}
+            <button type="button" className="wb-session-row" data-current={chat.id === currentChat && !inbox} title={chat.name} disabled={busy}
               onClick={() => onSelectChat(chat.room, chat.id)}>
-              <AgentIcon agent={toAgentKind(chat.engine)} size={15} />
+              <span className="wb-session-icon"><AgentIcon agent={toAgentKind(chat.engine)} size={17} />
+                {(chat.pending || ["running", "stopping"].includes(chat.status)) &&
+                  <span className="wb-status-dot" data-pending={!!chat.pending} />}</span>
               <span className="wb-session-title">{chat.name}</span>
-              {chat.pending ? <span className="wb-req-badge">{t("workspace.request_count", { count: 1 })}</span>
-                : ["running", "stopping"].includes(chat.status) ? <span className="wb-status-dot" /> : null}
+              {chat.pending && <span className="wb-req-badge" aria-label={t("workspace.request_count", { count: 1 })}>
+                <span>{t("workspace.request_count", { count: 1 })}</span><b>1</b></span>}
             </button>
             {(chat.children ?? []).map(child => <button key={child.id} type="button" className="wb-session-child"
               title={child.text ?? child.name} onClick={() => child.chatId ? onSelectChat(chat.room, child.chatId) : onSelectRoom(chat.room)}>
-              <span>↳ {child.name}</span>
+              ↳ <AgentIcon agent={toAgentKind(child.engine ?? chat.engine)} size={15} /><span>{child.name}</span>
             </button>)}
           </div>)}
 

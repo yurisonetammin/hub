@@ -1,4 +1,5 @@
-import { useMemo, type ReactNode } from "react";
+import { isPending, useAttentionItems } from "../components/attentionFeed";
+import { useMemo, useRef, type ReactNode } from "react";
 import {
   ArrowLeftRight,
   BellOff,
@@ -93,13 +94,16 @@ export function RailStrip({
   const ringWidth = cfg.ring_width ?? 1.5;
   const separates = Boolean(cfg.separates_agents);
 
+  const press = useRef<{ x: number; y: number } | null>(null);
+  const attention = useAttentionItems();
   const agents = useMemo(
     () =>
       collectRestingAgents(snapshot, {
+        pending: attention.filter(isPending),
         agentFilter: screen?.agent_filter ?? [],
         light,
       }),
-    [snapshot, screen?.agent_filter, light],
+    [snapshot, screen?.agent_filter, light, attention],
   );
 
   // Clamp mark size cleanly to the resting bar's cross-axis so marks never clip.
@@ -238,10 +242,11 @@ export function RailStrip({
             hasActiveTools={item.activeTools}
             focused={separates && focusAgent === item.agent}
             title={`${item.label} · ${item.primaryLabel}${item.activity ? ` · ${item.activity}` : ""}`}
-            onClick={() => {
-              if (separates && onSelectAgent) {
-                onSelectAgent(item.agent);
-              }
+            onPointerDown={(event) => { press.current = { x: event.clientX, y: event.clientY }; }}
+            onClick={(event) => {
+              const start = press.current;
+              if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 6) return;
+              onSelectAgent?.(item.agent);
               void api.setDrawerVisible(true);
             }}
             onHover={(hovered) => {

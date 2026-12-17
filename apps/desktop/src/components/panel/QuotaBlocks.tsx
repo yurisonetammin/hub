@@ -42,7 +42,11 @@ export function QuotaBlocks({
 
   const groups = useMemo<ProviderGroup[]>(() => {
     const byKey = new Map<string, ProviderGroup>();
+    const live = snapshot.active_agents;
+    const isOpen = (agent: AgentKind) =>
+      !live || live.some((row) => row.agent === agent && row.confirmed !== false && row.instance_count > 0);
     const allow = (agent: AgentKind) => {
+      if (!isOpen(agent)) return false;
       if (focusAgent && agent !== focusAgent) return false;
       if (agentFilter && agentFilter.length > 0 && !agentFilter.includes(agent)) {
         return false;
@@ -74,7 +78,7 @@ export function QuotaBlocks({
     }
 
     // If a focused agent or active session has no account row yet, still show a compact card.
-    if (focusAgent && !byKey.has(focusAgent)) {
+    if (focusAgent && isOpen(focusAgent) && !byKey.has(focusAgent)) {
       byKey.set(focusAgent, {
         key: focusAgent,
         agent: focusAgent,
@@ -94,7 +98,7 @@ export function QuotaBlocks({
     }
 
     return orderByList(Array.from(byKey.values()), cfg.agent_order ?? []);
-  }, [snapshot.accounts, snapshot.sessions, focusAgent, agentFilter, cfg.agent_order]);
+  }, [snapshot.accounts, snapshot.sessions, snapshot.active_agents, focusAgent, agentFilter, cfg.agent_order]);
 
   const usageByAgent = useMemo(() => {
     const map = new Map(snapshot.usage.by_agent.map((item) => [item.key, item]));

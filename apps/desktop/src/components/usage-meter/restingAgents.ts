@@ -11,6 +11,7 @@ import type {
   SessionView,
 } from "../../types";
 import { MAX_USAGE_ITEMS, type RingItem } from "./arcs";
+import { openedProductIcons } from "./openAgents";
 
 export type MarkLevel = "normal" | "warning" | "critical" | "stale";
 
@@ -43,13 +44,6 @@ const STATUS_PRIORITY: Record<SessionStatus, number> = {
   done: 1,
   idle: 0,
 };
-
-const STANDBY_AGENTS: readonly AgentKind[] = [
-  "codex",
-  "antigravity",
-  "claude_code",
-  "workbuddy",
-];
 
 const LEVEL_FILL_DARK: Record<Exclude<MarkLevel, "stale">, string> = {
   normal: "#3ddc84",
@@ -183,6 +177,7 @@ export function collectRestingAgents(
   snapshot: HudSnapshot,
   options?: {
     agentFilter?: AgentKind[];
+    pending?: { agent: string; risk?: string | null }[];
     light?: boolean;
     now?: number;
   },
@@ -195,29 +190,7 @@ export function collectRestingAgents(
   const quotaDisplay: QuotaDisplay = cfg.quota_display ?? "used";
   const shortestFirst = Boolean(cfg.shortest_window_first);
 
-  const discovered: AgentKind[] = [];
-  const addAgent = (kind: AgentKind) => {
-    if (!discovered.includes(kind)) discovered.push(kind);
-  };
-
-  for (const acc of snapshot.accounts ?? []) {
-    if (acc.status === "ok" || acc.windows.length > 0 || acc.balance != null) {
-      addAgent(acc.agent);
-    }
-  }
-  for (const sess of snapshot.sessions ?? []) {
-    addAgent(sess.agent);
-  }
-  if (discovered.length === 0) {
-    for (const fallback of STANDBY_AGENTS) addAgent(fallback);
-  }
-
-  const filter = options?.agentFilter ?? [];
-  const filtered =
-    filter.length > 0
-      ? discovered.filter((a) => filter.includes(a))
-      : discovered;
-  const visible = filtered.length > 0 ? filtered : discovered;
+  const visible = openedProductIcons(snapshot, options?.agentFilter ?? []);
 
   const order = cfg.agent_order ?? [];
   const rank = (agent: AgentKind) => {
@@ -230,13 +203,14 @@ export function collectRestingAgents(
     const meta = getAgentMeta(agent);
     const sessions = (snapshot.sessions ?? []).filter((s) => s.agent === agent);
     const accounts = (snapshot.accounts ?? []).filter((a) => a.agent === agent);
+    const managed = options?.pending?.filter(a => a.agent === agent) ?? [];
     const approvals = (snapshot.approvals ?? []).filter((a) => a.agent === agent);
 
     const topSession = [...sessions].sort(
       (a, b) => STATUS_PRIORITY[b.status] - STATUS_PRIORITY[a.status],
     )[0];
     const status: SessionStatus =
-      approvals.length > 0
+      approvals.length + managed.length > 0
         ? "waiting_approval"
         : (topSession?.status ?? "idle");
 
@@ -247,7 +221,7 @@ export function collectRestingAgents(
 
     const items: RingItem[] = orderedWindows.slice(0, MAX_USAGE_ITEMS).map((w) => {
       const expired = w.resets_at_ms != null && w.resets_at_ms <= now;
-      const used = expired ? 0 : quotaUsedPct(w);
+      const used = expired ? null : quotaUsedPct(w);
       const level = quotaLevelFromPct(used, warnPct, dangerPct);
       return {
         percent: displayQuotaPct(used, quotaDisplay),
@@ -258,7 +232,7 @@ export function collectRestingAgents(
     let tightestUsed: number | null = null;
     for (const w of orderedWindows) {
       const expired = w.resets_at_ms != null && w.resets_at_ms <= now;
-      const u = expired ? 0 : quotaUsedPct(w);
+      const u = expired ? null : quotaUsedPct(w);
       if (u != null && (tightestUsed == null || u > tightestUsed)) {
         tightestUsed = u;
       }
@@ -267,7 +241,7 @@ export function collectRestingAgents(
     const chosenWindow = shortestFirst ? orderedWindows[0] : undefined;
     const chosenUsed = chosenWindow
       ? (chosenWindow.resets_at_ms != null && chosenWindow.resets_at_ms <= now
-          ? 0
+          ? null
           : quotaUsedPct(chosenWindow))
       : tightestUsed;
     const shownPct = displayQuotaPct(chosenUsed, quotaDisplay);
@@ -297,7 +271,7 @@ export function collectRestingAgents(
         : quotaLevelFromPct(tightestUsed, warnPct, dangerPct);
 
     const working = sessions.filter((s) => s.status === "running").length;
-    const waiting = approvals.length;
+    const waiting = approvals.length + managed.length;
     const activeTools = sessions.some((s) => (s.active_tools?.length ?? 0) > 0);
     const isWorking =
       status === "running" ||
@@ -314,7 +288,7 @@ export function collectRestingAgents(
       working,
       waiting,
       hasHighRisk:
-        approvals.some((a) => a.risk_level === "high") ||
+        managed.some(a => a.risk === "high") || approvals.some((a) => a.risk_level === "high") ||
         sessions.some((s) => Boolean(s.rate_limited)),
       activeTools,
       isWorking,

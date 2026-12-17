@@ -1,8 +1,21 @@
-# Agent HUD
+# Agent HUD · v0.1.2
+
+[下载 Windows x64 安装包](https://github.com/yurisonetammin/hub/releases/download/v0.1.2/Agent.HUD_0.1.2_x64-setup.exe) · [便携版 ZIP](https://github.com/yurisonetammin/hub/releases/download/v0.1.2/Agent.HUD_0.1.2_x64-portable.zip) · [发布说明与校验值](https://github.com/yurisonetammin/hub/releases/tag/v0.1.2)
 
 Windows 原生多 AI 编程助手悬浮 HUD、用量账本、MCP 消息总线与多 Agent 项目工作台（基于 **Tauri 2 + Rust + React 19 + TypeScript**）。
 
 ---
+
+## v0.1.2 更新
+
+- 打开 Codex 或 Claude Code 后，HUD 根据活跃实例显示图标。点击图标查看对应额度，关闭最后一个实例后清除图标和旧额度焦点。
+- 黑曜棱镜审批卡显示来源、项目、任务标题、命令和风险。允许一次后可以区分已送达、已继续和已完成。回执未确认时保留提示，可回原会话核实。需要填写答案的请求可回工作台处理。
+- 工作台可选黑曜棱镜、宋韵溪山和霓虹夜城。中等宽度收起检查器，窄窗优先保留对话。改进跨会话草稿与图片隔离、历史任务定位。
+- 恢复检查点前预览变更，校验内容和索引，隔离演练并先备份。支持中文和含空格的重命名路径，检测到同名冲突时停止。
+
+[查看本版变更和验证范围](docs/releases/v0.1.2.md) · [下一阶段 Agent 任务书](docs/upgrade-0.7.10/next.md)
+
+![黑曜棱镜 HUD 中的 Codex 审批与 Claude Code 完成卡，使用模拟数据](docs/upgrade-0.7.10/screens/v012-prism.png)
 
 ## 核心功能
 
@@ -16,7 +29,7 @@ Windows 原生多 AI 编程助手悬浮 HUD、用量账本、MCP 消息总线与
 - **官方额度与中转站监控**：追踪 5 小时与周维度窗口消耗、燃烧速率与账户余额，所有第三方 API Key 均隔离保存于 Windows 凭据管理器。
 
 ### 3. 多 Agent 项目工作台（D1–D10）
-- **四区工作台布局与跨智能体时间线（v0.1.1）**：
+- **自适应工作台与跨智能体时间线**：
   - **最左窄轨（`52px`）**：提供 `+` 快速创建、5 模式图标切换（会话 / 协作编排 / 媒体 / 工具 / 远程与交接）、底部多 Agent 实时配额圆环（最多 4 路）、三语切换与主题/设置入口。
   - **可折叠项目分组侧栏**：展示主机名、引擎过滤胶囊、按项目折叠的托管会话与缩进子委派（`children`）列表，以及 `pendingCount` 待批准角标。
   - **聚焦对话舞台**：右对齐蓝色用户气泡、可折叠工具调用摘要、内嵌暗色圆角批准/拒绝卡片，以及支持实时切换模型/推理深度/沙箱等级与多图附件的底部统一输入框。
@@ -36,13 +49,17 @@ Windows 原生多 AI 编程助手悬浮 HUD、用量账本、MCP 消息总线与
 
 ## 快速开始与构建
 
-### 环境要求
+安装版适合日常使用，便携版请解压到同一目录后运行 `agent-hud.exe`。升级前退出旧版托盘进程。两种发行方式任选一种，避免同时运行多个副本。
+
+### 源码构建环境
 - **操作系统**：Windows 10 / 11（x64）
 - **工具链**：Rust（见 `rust-toolchain.toml`）、Node.js 与 npm、Microsoft Edge WebView2 Runtime、`git`
 
 ### 常用命令
 
 ```powershell
+# 首次构建安装前端依赖
+npm --prefix apps/desktop ci
 # 启动桌面开发环境
 powershell -ExecutionPolicy Bypass -File scripts/run-dev.ps1
 
@@ -57,9 +74,7 @@ cargo clippy --workspace --all-targets --locked
 powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1 -Installer
 ```
 
-构建产物输出位置：
-- 绿色可执行目录：`bin/agent-hud.exe`、`bin/agent-hud-hook.exe`、`bin/WebView2Loader.dll`
-- Windows 安装包：`target/release/bundle/nsis/Agent HUD_0.1.1_x64-setup.exe`（并同步归档至 `bin/installers/Agent HUD_0.1.1_x64-setup.exe`）
+本地程序位于 `bin`，保留同目录的 `agent-hud-hook.exe` 和 `WebView2Loader.dll`。打包脚本生成 `target/release/bundle/nsis/Agent HUD_0.1.2_x64-setup.exe`。清理 Cargo 缓存前，先把安装包归档到 `bin/installers`。正式版本可从 [GitHub Releases](https://github.com/yurisonetammin/hub/releases) 下载。
 
 ### 隔离数据目录验证
 
@@ -81,6 +96,7 @@ $env:AGENT_HUD_DATA_DIR = "E:\temp\agent-hud-dev"
 ---
 
 ## 文档索引
+- [Windows HUD 与工作台分阶段升级任务书 · 上游 0.7.6–0.7.10](docs/upgrade-0.7.10/README.md)
 - [本地工具与项目工作台说明](docs/agent-tools.md)
 - [MCP 客户端自安装指南](docs/agent-mcp-install-guide.zh-CN.md)
 - [Agent 互发消息说明](docs/agent-messaging-guide.zh-CN.md)

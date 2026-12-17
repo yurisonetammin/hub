@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import type { AgentKind, SessionStatus, UsageStyle } from "../../types";
 import { AgentIcon, STATUS_META, getAgentMeta } from "../AgentBadge";
 import { BotMark } from "../BotMark";
@@ -38,7 +38,8 @@ export interface AgentUsageMarkProps {
   focused?: boolean;
   interactive?: boolean;
   title?: string;
-  onClick?: () => void;
+  onClick?: (event: ReactMouseEvent<HTMLButtonElement>) => void;
+  onPointerDown?: (event: ReactPointerEvent<HTMLButtonElement>) => void;
   onHover?: (agent: AgentKind | null) => void;
   renderBot?: (props: {
     agent: AgentKind;
@@ -80,6 +81,7 @@ export function AgentUsageMark({
   interactive = true,
   title,
   onClick,
+  onPointerDown,
   onHover,
   renderBot,
 }: AgentUsageMarkProps) {
@@ -246,6 +248,7 @@ export function AgentUsageMark({
     <button
       type="button"
       onClick={onClick}
+      onPointerDown={onPointerDown}
       onPointerEnter={() => onHover?.(agent)}
       onPointerLeave={() => onHover?.(null)}
       tabIndex={-1}

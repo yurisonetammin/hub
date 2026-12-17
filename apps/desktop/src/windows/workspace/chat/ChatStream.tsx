@@ -1,9 +1,8 @@
-import { ChevronDown, ChevronRight, GitBranch } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { AgentIcon } from "../../../components/AgentBadge";
 import { useI18n } from "../../../i18n";
 import { toAgentKind } from "../layout/engineMeta";
-import type { SidebarChild } from "../layout/SessionSidebar";
 import { MarkdownContent } from "./MarkdownContent";
 import { ToolCallCard } from "./ToolCallCard";
 
@@ -70,30 +69,15 @@ function ToolGroup({ items }: { items: StreamMessage[] }) {
   </div>;
 }
 
-export function ChatStream({ engine, messages, childrenList, onOpenChild }: {
+export function ChatStream({ engine, label, messages }: {
   engine: string;
+  label: string;
   messages: StreamMessage[];
-  childrenList: SidebarChild[];
-  onOpenChild: (child: SidebarChild) => void;
 }) {
-  const { t } = useI18n();
-  const [subOpen, setSubOpen] = useState(false);
   const blocks = groupMessages(messages);
   const kind = toAgentKind(engine);
 
   return <>
-    {childrenList.length > 0 && <div>
-      <button type="button" className="wb-substrip" aria-expanded={subOpen} onClick={() => setSubOpen(v => !v)}>
-        <span className="wb-substrip-left"><GitBranch size={13} />{t("workspace.subagents_count", { count: childrenList.length })}</span>
-        {subOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-      </button>
-      {subOpen && <div className="wb-substrip-list">
-        {childrenList.map(child => <button key={child.id} type="button" className="wb-subtle" onClick={() => onOpenChild(child)}>
-          {child.name} · {t(`workspace.status_${child.status}`)}
-        </button>)}
-      </div>}
-    </div>}
-
     {blocks.map(block => {
       if (block.kind === "user") {
         return <div className="wb-bubble-user" key={block.message.key ?? block.message.id}>{block.message.text}</div>;
@@ -103,8 +87,8 @@ export function ChatStream({ engine, messages, childrenList, onOpenChild }: {
       }
       return <article className="wb-turn-assistant" key={block.message.key ?? block.message.id}>
         <div className="wb-turn-meta">
-          <AgentIcon agent={kind} size={14} />
-          <span>{engine}</span>
+          <AgentIcon agent={kind} size={17} />
+          <span>{label}</span>
         </div>
         <div className="wb-turn-body"><MarkdownContent text={block.message.text} /></div>
       </article>;

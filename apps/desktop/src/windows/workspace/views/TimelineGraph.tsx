@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { AgentIcon } from "../../../components/AgentBadge";
 import { useI18n } from "../../../i18n";
-import { engineColor } from "../layout/engineMeta";
+import { engineColor, toAgentKind } from "../layout/engineMeta";
 import { workbenchAction } from "../workspaceApi";
 
 interface Lane { id: string; label: string; engine?: string | null }
@@ -12,8 +13,7 @@ interface TimelineEvent {
 interface TimelineData { lanes: Lane[]; events: TimelineEvent[]; counts: { all: number; relay: number; error: number } }
 
 const empty: TimelineData = { lanes: [], events: [], counts: { all: 0, relay: 0, error: 0 } };
-const COL_STEP = 16;
-const COL_PAD = 12;
+const visibleLimit = 9;
 
 function formatTime(at: number) {
   if (!at || at < 1_000_000) return "";
@@ -36,9 +36,14 @@ export function TimelineGraph({ room, chat, onJumpTask, onJumpChat }: {
   const { t } = useI18n();
   const [data, setData] = useState<TimelineData>(empty);
   const [filter, setFilter] = useState<"all" | "relay" | "error">("all");
+  const [older, setOlder] = useState(false);
+  const list = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
 
   useEffect(() => {
     let active = true;
+    setData(empty);
+    setOlder(false);
     const load = () => void workbenchAction<TimelineData>({ kind: "timeline", room: room || null, chat: chat || null })
       .then(next => { if (active) setData(next); })
       .catch(() => { if (active) setData(empty); });
@@ -47,9 +52,21 @@ export function TimelineGraph({ room, chat, onJumpTask, onJumpChat }: {
     return () => { active = false; window.clearInterval(timer); };
   }, [room, chat]);
 
-  const rows = data.events.filter(ev => filter === "all" ? true : filter === "relay" ? ev.isRelay : ev.isError);
-  const laneIndex = new Map(data.lanes.map((lane, index) => [lane.id, index]));
-  const laneX = (id: string) => COL_PAD + Math.min(4, laneIndex.get(id) ?? 0) * COL_STEP;
+  const filtered = data.events.filter(ev => filter === "all" ? true : filter === "relay" ? ev.isRelay : ev.isError);
+  const rows = older ? filtered : filtered.slice(-visibleLimit);
+  const latest = rows.at(-1)?.id;
+  useLayoutEffect(() => {
+    follow.current = !older;
+    if (list.current) list.current.scrollTop = older ? 0 : list.current.scrollHeight;
+  }, [older, filter, chat, room]);
+  useLayoutEffect(() => {
+    if (follow.current && list.current) list.current.scrollTop = list.current.scrollHeight;
+  }, [latest]);
+  const activeLanes = new Set(rows.flatMap(row => [row.fromLane, row.toLane]));
+  const lanes = data.lanes.filter(lane => activeLanes.has(lane.id));
+  const laneIndex = new Map(lanes.map((lane, index) => [lane.id, index]));
+  // The SVG paths and HTML icons share a 0–100 horizontal coordinate system.
+  const laneX = (id: string) => 18 + Math.min(4, laneIndex.get(id) ?? 0) * 64 / Math.max(1, Math.min(4, lanes.length - 1));
 
   return <>
     <div className="wb-tl-filters" role="group" aria-label={t("workspace.inspector_timeline")}>
@@ -64,37 +81,44 @@ export function TimelineGraph({ room, chat, onJumpTask, onJumpChat }: {
       </button>
     </div>
 
+    {filtered.length > visibleLimit && <button type="button" className="wb-subtle wb-tl-more" aria-expanded={older}
+      onClick={() => setOlder(!older)}>{older ? t("workspace.tl_recent") : t("workspace.tl_older", { count: filtered.length - visibleLimit })}</button>}
     {rows.length === 0 ? <div className="wb-empty"><p>{t("workspace.tl_empty")}</p></div>
-      : <div className="wb-tl-list">
+      : <div className="wb-tl-list" ref={list} onScroll={event => {
+        const el = event.currentTarget;
+        follow.current = !older && el.scrollHeight - el.clientHeight - el.scrollTop < 48;
+      }}>
         {rows.map((ev, idx) => {
           const xFrom = laneX(ev.fromLane);
           const xTo = laneX(ev.toLane);
-          const color = engineColor(ev.engine);
+          const isUser = ev.kind === "message" && ev.fromLane === "user";
+          const actorX = ev.kind === "reply" || ev.kind === "error" || isUser ? xFrom : xTo;
           const dur = formatDuration(ev.durationMs);
-          const tone = ev.isError ? "error" : ["completed"].includes(ev.status) ? "done" : "wait";
-          const statusLabel = ev.kind === "approval" ? t("workspace.status_waiting")
+          const tone = ev.isError ? "error" : ev.status === "completed" ? "done" : "wait";
+          const actor = isUser ? t("workspace.you") : ev.kind === "subagent" && ev.fromActor ? `${ev.fromActor} → ${ev.actor}` : ev.actor;
+          const statusLabel = ev.kind === "approval" ? t("workspace.managed_approval")
             : ev.status === "completed" && dur ? t("workspace.tl_replied_in", { dur })
             : t(`workspace.status_${ev.status}`);
 
           return <div className="wb-tl-row" key={ev.id}>
-            <svg className="wb-tl-rail" viewBox="0 0 86 64" preserveAspectRatio="none" aria-hidden="true">
-              {data.lanes.slice(0, 5).map(lane => {
-                const lx = laneX(lane.id);
-                const dashed = ev.kind === "subagent" && lane.id === ev.toLane;
-                return <line key={lane.id} x1={lx} y1={0} x2={lx} y2={64} stroke={engineColor(lane.engine)}
-                  strokeOpacity={0.35} strokeWidth={1.6} strokeDasharray={dashed ? "3 3" : undefined} />;
-              })}
-              {xFrom !== xTo && <path d={`M ${xFrom} 12 C ${(xFrom + xTo) / 2} 12 ${(xFrom + xTo) / 2} 28 ${xTo} 28`}
-                fill="none" stroke={color} strokeWidth={1.8} strokeOpacity={0.85} />}
-              <circle cx={xTo} cy={22} r={idx === rows.length - 1 ? 5.5 : 4} fill={color} stroke="#141518" strokeWidth={1.6} />
-              {dur && <g transform={`translate(${Math.max(4, Math.min(46, (xFrom + xTo) / 2 - 14))}, 2)`}>
-                <rect width="34" height="14" rx="7" fill="#22252b" stroke={color} strokeWidth="0.9" />
-                <text x="17" y="10" textAnchor="middle" fill="#dce2ec" fontSize="8.5">{dur}</text>
-              </g>}
-            </svg>
+            <div className="wb-tl-rail" aria-hidden="true">
+              <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+                {lanes.slice(0, 5).map((lane, index) => {
+                  const x = laneX(lane.id);
+                  return <line key={lane.id} x1={x} x2={x} y1={0} y2={100} stroke={engineColor(lane.engine)}
+                    strokeOpacity={index ? .55 : .88} strokeDasharray={index ? "3 4" : undefined} />;
+                })}
+                {xFrom !== xTo && <path d={`M ${xFrom} 4 C ${xFrom} 22 ${xTo} 22 ${xTo} 42`}
+                  fill="none" stroke="var(--wb-jade)" strokeWidth={1.45} />}
+              </svg>
+              <span className="wb-tl-node" data-latest={idx === rows.length - 1} style={{left: actorX + "%", top: actorX === xFrom && xFrom !== xTo ? "10%" : "38%"}}>
+                {!isUser && ev.engine ? <AgentIcon agent={toAgentKind(ev.engine)} size={15} /> : <i />}
+              </span>
+              {dur && <span className="wb-tl-duration" style={{left: Math.max(27, Math.min(73, actorX)) + "%"}}>{dur}</span>}
+            </div>
             <div className="wb-tl-card">
               <div className="wb-tl-head">
-                <strong>{ev.kind === "subagent" && ev.fromActor ? `${ev.fromActor} → ${ev.actor}` : ev.actor}</strong>
+                <strong title={actor}>{actor}</strong>
                 <time>{formatTime(ev.at)}</time>
               </div>
               <div className="wb-tl-summary">{ev.summary}</div>

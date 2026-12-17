@@ -74,8 +74,26 @@ function RequestCard({ approval }: { approval: ApprovalRequest }) {
     setSubmitting(true);
     setError(null);
     try {
-      if (await api.resolveApproval(approval.id, decision)) return;
-      setError(t("interaction.request_changed"));
+      const action = decision.kind === "allow_once" ? "allow_once"
+        : decision.kind === "deny" ? "deny"
+        : decision.kind === "approve_plan" ? "approve_plan"
+        : decision.kind === "keep_planning" ? "keep_planning"
+        : null;
+      const fields = decision.kind === "deny" ? { reason: decision.reason ?? "" }
+        : decision.kind === "approve_plan" ? { accept_edits: decision.accept_edits }
+        : decision.kind === "keep_planning" ? { message: decision.message }
+        : undefined;
+      if (!action) {
+        if (await api.resolveApproval(approval.id, decision)) return;
+        setError(t("interaction.request_changed"));
+      } else {
+        const result = await api.attentionDecide(`hook:${approval.id}`, 0, `hook:${approval.id}:${action}`, action, fields);
+        if (result.phase === "sent" || result.replay) return;
+        setError(t(result.phase === "unknown" ? "interaction.receipt_uncertain" : "interaction.receipt_failed"));
+        inFlight.current = false;
+        setSubmitting(false);
+        return;
+      }
     } catch (err) {
       setError(String(err));
     }
@@ -125,7 +143,7 @@ function RequestFrame({
   const seconds = Math.max(0, Math.ceil((approval.expires_at_ms - now) / 1_000));
 
   return (
-    <article className="space-y-2 rounded-xl border border-sky-400/25 bg-slate-900/95 p-3 text-[11px] text-slate-100">
+    <article className="prism-card space-y-2" data-tone="amber">
       <header className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 ${meta.badgeBg} ${meta.badgeText}`}>
           <AgentIcon agent={approval.agent} size={12} />{meta.label}
@@ -279,22 +297,22 @@ function CompletionCard({ session, reply, onJump, onError }: {
   };
 
   return (
-    <article className="space-y-2 rounded-xl border border-emerald-400/25 bg-slate-900/95 p-3 text-[11px] text-slate-200">
-      <header className="flex items-center gap-1.5 text-emerald-200">
-        <AgentIcon agent={session.agent} size={13} />
-        <h3 className="font-semibold">{t("interaction.new_reply")}</h3>
-        <span className="min-w-0 flex-1 truncate text-slate-400" title={session.title}>{session.title}</span>
-        <button type="button" onClick={() => void dismiss()} className="rounded p-1 text-slate-400 hover:bg-slate-800"
-          aria-label={t("interaction.dismiss_reply")}>
-          <X className="h-3.5 w-3.5" />
-        </button>
+    <article className="prism-card" data-tone="green">
+      <header className="prism-meta">
+        <AgentIcon agent={session.agent} size={17} />
+        <strong>{getAgentMeta(session.agent).label}</strong>
+        <span className="prism-state">{t("interaction.new_reply")}</span>
       </header>
-      <p className="hud-scroll max-h-32 overflow-auto whitespace-pre-wrap break-words">{reply.text}</p>
-      <button type="button" className={`inline-flex items-center gap-1 ${secondary}`} onClick={async () => {
-        if (await onJump(session.id)) await dismiss();
-      }}>
-        <ArrowUpRight className="h-3 w-3" />{t("interaction.return_to_session")}
-      </button>
+      {session.title && <h3>{session.title}</h3>}
+      <p className="prism-summary hud-scroll max-h-32 overflow-auto whitespace-pre-wrap">{reply.text}</p>
+      <footer className="prism-actions">
+        <button type="button" onClick={() => void dismiss()} title={t("interaction.dismiss_reply")}>
+          <X size={14}/>{t("attention.mark_read")}
+        </button>
+        <button type="button" className="prism-link" onClick={async () => {
+          if (await onJump(session.id)) await dismiss();
+        }}>{t("interaction.return_to_session")}<ArrowUpRight size={14}/></button>
+      </footer>
     </article>
   );
 }

@@ -12,7 +12,8 @@ export type InspectorTab = "timeline" | "tasks" | "diff" | "files";
 interface TaskItem { id: string; kind: string; text: string; bot?: string; status?: string; at: number }
 interface Member { id: string; session: string; name: string; engine?: string }
 
-export function RightInspector({ tab, room, chat, tasks, members, policy, worktrees, busy, onTab, onClose, onJumpTask, onJumpChat, run, onUpdatePolicy, onSavePrompt, onSaveBudget, onCreateWorktree, onTrustWorktree, onCopyPath }: {
+export function RightInspector({ visible, tab, room, chat, tasks, members, policy, worktrees, busy, onTab, onClose, onJumpTask, onJumpChat, run, onUpdatePolicy, onSavePrompt, onSaveBudget, onCreateWorktree, onTrustWorktree, onCopyPath }: {
+  visible: boolean;
   tab: InspectorTab;
   room: string;
   chat: string;
@@ -52,7 +53,7 @@ export function RightInspector({ tab, room, chat, tasks, members, policy, worktr
       </button>
     </div>
     <div className="wb-insp-body">
-      {tab === "timeline" && <TimelineGraph room={room} chat={chat} onJumpTask={onJumpTask} onJumpChat={onJumpChat} />}
+      {visible && tab === "timeline" && <TimelineGraph room={room} chat={chat} onJumpTask={onJumpTask} onJumpChat={onJumpChat} />}
       {tab === "tasks" && <>
         <div className="wb-insp-tasks">
           {tasks.filter(item => item.kind === "task").slice(-20).reverse().map(task =>

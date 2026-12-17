@@ -1,6 +1,6 @@
 import { useEffect, useState, type ClipboardEvent } from "react";
 import { useI18n } from "../../../i18n";
-import { clearStashedImages, loadStashedImages, workbenchAction } from "../workspaceApi";
+import { attachDraftFiles, clearStashedImages, rememberCaret, removeDraftImage, setComposing, workbenchAction } from "../workspaceApi";
 
 const COMMANDS = ["review", "handoff", "worktree", "clear"] as const;
 
@@ -9,7 +9,7 @@ export function ComposerAssist({ room, value, disabled, label, images, storageKe
   value: string;
   disabled: boolean;
   label: string;
-  images: { current: string[] };
+  images: string[];
   storageKey: string;
   onChange: (value: string) => void;
   onCommand?: (command: string) => void;
@@ -17,7 +17,6 @@ export function ComposerAssist({ room, value, disabled, label, images, storageKe
   const { t } = useI18n();
   const [hits, setHits] = useState<string[]>([]);
   const [skills, setSkills] = useState<{ id: string; name: string; description?: string }[]>([]);
-  const [count, setCount] = useState(0);
   const at = value.match(/(?:^|\s)@([^\s]*)$/);
   const slash = value.match(/(?:^|\s)\/([^\s]*)$/);
   const query = (at?.[1] ?? "").toLowerCase();
@@ -41,35 +40,6 @@ export function ComposerAssist({ room, value, disabled, label, images, storageKe
     return () => { live = false; };
   }, [room, Boolean(slash)]);
 
-  useEffect(() => {
-    const saved = loadStashedImages(storageKey);
-    if (saved.length) { images.current = saved; setCount(saved.length); }
-  }, [storageKey, images]);
-
-  useEffect(() => { setCount(images.current.length); }, [value, images]);
-
-  useEffect(() => {
-    const onImages = (event: Event) => {
-      const next = (event as CustomEvent<{ images?: string[] }>).detail?.images ?? [];
-      images.current = next.slice(0, 4);
-      setCount(images.current.length);
-    };
-    window.addEventListener("agent-hud-images", onImages);
-    return () => window.removeEventListener("agent-hud-images", onImages);
-  }, [images]);
-
-  useEffect(() => {
-    const onImage = (event: Event) => {
-      const detail = (event as CustomEvent<string>).detail;
-      if (!detail) return;
-      const url = detail.startsWith("data:") ? detail : `data:image/png;base64,${detail}`;
-      images.current = [...images.current, url].slice(0, 4);
-      setCount(images.current.length);
-    };
-    window.addEventListener("agent-hud-image", onImage);
-    return () => window.removeEventListener("agent-hud-image", onImage);
-  }, [images]);
-
   const replaceToken = (token: string, next: string) => {
     const index = value.lastIndexOf(token);
     onChange(index < 0 ? `${value}${next}` : `${value.slice(0, index)}${next}`);
@@ -78,17 +48,7 @@ export function ComposerAssist({ room, value, disabled, label, images, storageKe
     const files = [...event.clipboardData.files].filter(file => file.type.startsWith("image/"));
     if (!files.length) return;
     event.preventDefault();
-    for (const file of files.slice(0, 4 - images.current.length)) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === "string") {
-          images.current = [...images.current, reader.result].slice(0, 4);
-          setCount(images.current.length);
-          if (!value.trim()) onChange(" ");
-        }
-      };
-      reader.readAsDataURL(file);
-    }
+    attachDraftFiles(storageKey, files);
   };
   const commands = [
     ...COMMANDS.filter(command => command.startsWith(slashQuery)).map(command => ({ id: command, label: t(`workspace.slash_${command}`) })),
@@ -102,7 +62,7 @@ export function ComposerAssist({ room, value, disabled, label, images, storageKe
     {slash && <div className="wb-menu" role="listbox">
       {commands.map(command => <button type="button" key={command.id} onClick={() => {
         const skill = skills.find(item => item.name === command.id);
-        if (command.id === "clear") { onChange(""); images.current = []; setCount(0); clearStashedImages(storageKey); }
+        if (command.id === "clear") { onChange(""); clearStashedImages(storageKey); }
         else if (skill) {
           const token = "/" + slash[1];
           void workbenchAction<{markdown: string}>({ kind: "skills", action: { kind: "read", room, id: skill.id } })
@@ -115,7 +75,12 @@ export function ComposerAssist({ room, value, disabled, label, images, storageKe
         onCommand?.(command.id);
       }}>{command.label}</button>)}
     </div>}
-    <textarea aria-label={label} value={value} disabled={disabled} maxLength={24000} onChange={event => onChange(event.target.value)} onPaste={paste} />
-    {count > 0 && <small>{t("workspace.image_attached")} · {count}</small>}
+    <textarea aria-label={label} placeholder={label} value={value} disabled={disabled} maxLength={24000}
+      onChange={event => onChange(event.target.value)} onPaste={paste}
+      onSelect={event => rememberCaret(storageKey, event.currentTarget.selectionStart ?? value.length, event.currentTarget.selectionEnd ?? value.length)}
+      onBlur={event => rememberCaret(storageKey, event.currentTarget.selectionStart ?? value.length, event.currentTarget.selectionEnd ?? value.length)}
+      onCompositionStart={() => setComposing(storageKey, true)}
+      onCompositionEnd={() => setComposing(storageKey, false)} />
+    {images.length > 0 && <div className="wb-draft-images">{images.map((url, index) => <button type="button" key={`${index}:${url.slice(0, 24)}`} onClick={() => removeDraftImage(storageKey, url)}>{t("workspace.image_attached")} {index + 1}</button>)}</div>}
   </div>;
 }

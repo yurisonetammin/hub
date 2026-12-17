@@ -56,7 +56,8 @@ export function ApprovalCard({ approval, onResolve }: Props) {
 
   return (
     <div
-      className={`rounded-xl border p-3 shadow-lg shadow-black/40 ${
+      data-tone={isHighRisk ? "red" : "amber"}
+      className={`hud-native-tool rounded-xl border p-3 shadow-lg shadow-black/40 ${
         isHighRisk
           ? "border-rose-500/60 bg-gradient-to-b from-rose-500/16 to-slate-900/95"
           : "border-amber-400/35 bg-gradient-to-b from-amber-500/12 to-slate-900/95"
@@ -181,11 +182,11 @@ export function ApprovalCard({ approval, onResolve }: Props) {
           </div>
         </div>
       ) : (
-        <div className="mt-2.5 flex items-center gap-1.5">
+        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => onResolve(approval.id, { kind: "allow_once" })}
-            className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-500/90 hover:bg-emerald-400 px-2.5 py-1.5 text-xs font-semibold text-slate-950 transition cursor-pointer"
+            className="hud-native-allow flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-500/90 hover:bg-emerald-400 px-2.5 py-1.5 text-xs font-semibold text-slate-950 transition cursor-pointer"
           >
             <Check className="h-3.5 w-3.5" />
             {t(sessionOnly ? "interaction.allow_session" : "approval.allow_once")}

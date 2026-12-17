@@ -4,6 +4,7 @@ import { api } from "../../api";
 import { useI18n } from "../../i18n";
 import type { AgentKind, HudSnapshot } from "../../types";
 import { AgentIcon, getAgentMeta } from "../AgentBadge";
+import { AttentionInbox } from "../AttentionInbox";
 import { InteractionCards } from "../InteractionCards";
 import {
   DENSITY_METRICS,
@@ -169,8 +170,9 @@ export const HoverPanel = memo(function HoverPanel({
             </div>
           )}
 
+          {!preview && <AttentionInbox light={light} showRequests={showRequests} showMessages={showMessages} />}
           {showInteractions && (
-            <div className="flex flex-col gap-2">
+            <div className="prism-inbox prism-native" data-light={light}>
               <InteractionCards
                 snapshot={filteredSnapshot}
                 onJump={handleJump}

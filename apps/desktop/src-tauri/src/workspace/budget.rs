@@ -2,7 +2,7 @@
 
 use super::store::Store;
 use super::events::WorkspaceEvent;
-use hud_core::{AgentKind, HudStateManager, SessionSource, SessionStatus};
+use hud_core::{ActiveAgentView, AgentKind, HudStateManager, SessionSource, SessionStatus};
 use serde_json::{json, Value};
 
 pub fn annotate(manager: &HudStateManager, store: &Store, value: &mut Value) {
@@ -89,19 +89,21 @@ fn attach_quota(manager: &HudStateManager, value: &mut Value) {
             value["quotaStatus"] = json!("unknown");
         }
     }
-    value["quotaRings"] = quota_rings_from(&snap.accounts);
+    value["quotaRings"] = quota_rings_from(&snap.accounts, &snap.active_agents);
 }
 
 pub(super) fn quota_rings(manager: &HudStateManager) -> Value {
-    quota_rings_from(&manager.snapshot().accounts)
+    let snapshot = manager.snapshot();
+    quota_rings_from(&snapshot.accounts, &snapshot.active_agents)
 }
 
-fn quota_rings_from(accounts: &[hud_core::agents::types::AccountQuotaView]) -> Value {
+fn quota_rings_from(accounts: &[hud_core::agents::types::AccountQuotaView], open: &[ActiveAgentView]) -> Value {
     let mut picked: Vec<(u8, Value)> = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for account in accounts {
         let key = format!("{:?}", account.agent);
         if seen.contains(&key) { continue; }
+        if !open.iter().any(|item| item.confirmed && item.instance_count > 0 && item.agent == account.agent) { continue; }
         let rem_pct = account.windows.iter()
             .filter_map(|w| w.remaining_pct.filter(|v| v.is_finite()).or_else(|| w.used_pct.filter(|v| v.is_finite()).map(|u| (100.0 - u).clamp(0.0, 100.0))))
             .reduce(f64::min);

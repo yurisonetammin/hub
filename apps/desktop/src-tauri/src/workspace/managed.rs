@@ -37,9 +37,11 @@ struct Running {
     done: Arc<AtomicBool>,
 }
 
+pub(super) enum DecideReceipt { Written, Rejected, #[allow(dead_code)] Unknown }
+
 pub(super) enum Control {
     Stop,
-    Decide { token: String, accept: bool, body: Option<Value> },
+    Decide { token: String, accept: bool, body: Option<Value>, receipt: Option<std::sync::mpsc::Sender<DecideReceipt>> },
     Turn { request: String, text: String, task: Option<String> },
     Steer { request: String, text: String },
     Wake,

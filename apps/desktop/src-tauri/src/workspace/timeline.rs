@@ -37,7 +37,8 @@ pub(super) fn build(store: &Store, room: Option<&str>, chat: Option<&str>) -> Re
         }
     };
 
-    for row in &tasks {
+    // Fetch the newest page, then keep insertion order for tasks with the same timestamp.
+    for row in tasks.iter().rev() {
         let actor_lane = row.chat_id.as_deref().unwrap_or(&row.session).to_owned();
         let actor_engine = row.engine.as_deref().or_else(|| infer_engine(&row.session));
         push_lane(&actor_lane, &row.actor, actor_engine);
@@ -215,7 +216,7 @@ fn query_tasks(db: &rusqlite::Connection, room: Option<&str>) -> Result<Vec<Task
          LEFT JOIN bot pb ON pb.id=pt.bot
          LEFT JOIN managed_chat pmc ON pt.session='managed:' || pmc.id
          WHERE (?1 IS NULL OR t.room=?1)
-         ORDER BY t.at ASC, t.rowid ASC LIMIT 120",
+         ORDER BY t.at DESC, t.rowid DESC LIMIT 120",
     ).map_err(error)?;
     let rows = stmt.query_map([room], |r| {
         Ok(TaskRow {
@@ -252,6 +253,25 @@ fn infer_engine(session: &str) -> Option<&'static str> {
 mod tests {
     use super::*;
     use crate::test_support::TempDir;
+
+    #[test]
+    fn newest_tasks_remain_visible_when_the_timeline_is_full() {
+        let dir = TempDir::new().unwrap();
+        let store = Store::initialize(dir.path().join("ws.sqlite")).unwrap();
+        let room = store.open_project(dir.path(), "recent").unwrap();
+        store.create_chat(&room, "Codex", dir.path().to_str().unwrap(), "codex").unwrap();
+        store.connect().unwrap().execute(
+            "WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<121)
+             INSERT INTO task(id,room,bot,session,prompt,status,at)
+             SELECT 'job-'||n,room,id,session,'Review','queued',n/2 FROM bot,seq WHERE room=?1 ORDER BY n",
+            [&room],
+        ).unwrap();
+        let timeline = build(&store, Some(&room), None).unwrap();
+        let events = timeline["events"].as_array().unwrap();
+        assert_eq!(events.len(), 120);
+        assert_eq!(events[0]["taskId"], "job-2");
+        assert_eq!(events[119]["taskId"], "job-121");
+    }
 
     #[test]
     fn builds_cross_agent_timeline_and_sidebar_pending_counts() {

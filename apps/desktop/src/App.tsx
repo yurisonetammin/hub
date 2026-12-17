@@ -170,8 +170,12 @@ export function App() {
     if (preview) return;
     let mounted = true;
     let receivedEvent = false;
+    const seenAt = { current: 0 };
     const subscriber = api.subscribeSnapshot((snapshot) => {
       receivedEvent = true;
+      const at = snapshot.generated_at_ms ?? 0;
+      if (at && at < seenAt.current) return;
+      if (at) seenAt.current = at;
       if (mounted) setSnapshot(snapshot as unknown as HudSnapshotEx);
     });
 
@@ -216,7 +220,7 @@ export function App() {
 
   if (view === "workspace") {
     return <I18nProvider language={snapshot.config.language}>
-      <Suspense fallback={<WindowLoadingFallback />}><WorkspaceWindow appearance={resolvedAppearance} /></Suspense>
+      <Suspense fallback={<WindowLoadingFallback />}><WorkspaceWindow /></Suspense>
     </I18nProvider>;
   }
 

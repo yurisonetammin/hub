@@ -78,7 +78,7 @@ pub fn resolve_approval(
     approval_id: String,
     decision: ApprovalDecision,
 ) -> bool {
-    state.manager.resolve_approval(&approval_id, decision)
+    crate::hud_attention::claim_native(&state.manager, &approval_id, decision)
 }
 
 #[tauri::command]

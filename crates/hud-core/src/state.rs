@@ -12,6 +12,9 @@ use tokio::sync::{broadcast, oneshot};
 use uuid::Uuid;
 
 mod accounts;
+mod presence;
+mod session_cache;
+pub use presence::{PollSight, PresenceEvent};
 mod approval_resolution;
 mod screens;
 mod approval_submission;
@@ -20,6 +23,8 @@ mod lifecycle;
 mod client_gate;
 #[cfg(test)]
 mod interaction_tests;
+#[cfg(test)]
+mod presence_tests;
 
 const MAX_HISTORY_STORED: usize = 200;
 const MAX_HISTORY_SNAPSHOT: usize = 50;
@@ -58,6 +63,7 @@ struct HudStateInner {
     hotkeys: Vec<HotkeyBindingStatus>,
     /// Throttle for persisting the session cache into the ledger DB.
     sessions_saved_at_ms: i64,
+    presence: presence::PresenceTable,
 }
 
 #[derive(Clone)]
@@ -130,6 +136,7 @@ impl HudStateManager {
                 screens: Vec::new(),
                 hotkeys: Vec::new(),
                 sessions_saved_at_ms: 0,
+                presence: presence::PresenceTable::default(),
             })),
             notify_tx,
             notify_event_tx,
@@ -254,22 +261,7 @@ impl HudStateManager {
 
         // Throttled persistence of the session cache: scanner deltas rebuild the
         // HUD instantly after a restart without re-reading unchanged transcripts.
-        let now_ms = Utc::now().timestamp_millis();
-        if now_ms - guard.sessions_saved_at_ms > 10_000 && !guard.sessions.is_empty() {
-            guard.sessions_saved_at_ms = now_ms;
-            let cache: Vec<SessionView> = {
-                let mut list: Vec<SessionView> = guard
-                    .sessions
-                    .values()
-                    .filter(|s| s.source != SessionSource::Process)
-                    .cloned()
-                    .collect();
-                list.sort_by_key(|a| std::cmp::Reverse(a.updated_at_ms));
-                list.truncate(120);
-                list
-            };
-            guard.ledger.save_sessions(&cache);
-        }
+        session_cache::persist(guard);
 
         let mut config = guard.config.clone();
         config.relay_settings.extend(
@@ -291,6 +283,7 @@ impl HudStateManager {
             rules,
             usage,
             accounts: guard.accounts.clone(),
+            active_agents: presence::publish(&guard.presence, &guard.config),
             account_analytics,
             http_bridge_url: guard.http_bridge_url.clone(),
             http_bridge_token: guard.http_bridge_token.clone(),

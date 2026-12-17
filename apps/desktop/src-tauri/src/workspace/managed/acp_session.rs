@@ -54,13 +54,17 @@ pub(super) fn turn(live: &mut Live, store: &Store, chat: &str, request: &str, te
             match control {
                 Control::Evict => return Err(super::EVICTED.into()),
                 Control::Stop => { live.driver.cancel(&session); }
-                Control::Decide { token, accept, body } => {
+                Control::Decide { token, accept, body, receipt } => {
                     let ask = live.driver.asks().iter().find(|ask| ask.id.to_string() == token && ask.session == session).cloned();
-                    let Some(ask) = ask else { continue };
+                    let Some(ask) = ask else {
+                        if let Some(receipt) = receipt { let _ = receipt.send(super::DecideReceipt::Rejected); }
+                        continue;
+                    };
                     decide(live, &token, accept, body.as_ref())?;
                     permissions::record(store, chat, &token, shell_command(&ask), &format!("{}\n{}", ask.title, ask.input), accept, body.as_ref())?;
                     if published.as_deref() == Some(token.as_str()) { published = None; }
                     store.chat_state(chat, "running", None, None)?;
+                    if let Some(receipt) = receipt { let _ = receipt.send(super::DecideReceipt::Written); }
                 }
                 other => resident::hold(deferred, other),
             }

@@ -3,6 +3,7 @@ mod attachments;
 mod budget;
 mod board;
 mod checkpoint;
+mod checkpoint_preview;
 mod diff;
 mod events;
 mod files;
@@ -101,6 +102,10 @@ impl Workspace {
 
     fn store(&self) -> Result<&Store, String> {
         self.0.as_ref().map_err(Clone::clone)
+    }
+
+    pub fn answer_managed(&self, chat: &str, token: &str, accept: bool) -> Result<bool, String> {
+        self.1.send_decision(chat.to_owned(), token.to_owned(), accept, serde_json::json!({}))
     }
 
     pub fn focus_managed(&self, app: &AppHandle, chat: &str) -> Result<(), String> {

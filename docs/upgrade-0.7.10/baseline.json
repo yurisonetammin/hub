@@ -1,0 +1,112 @@
+{
+  "edge": "159.0.4402.55",
+  "entry": "5b7870f818e39d511c73ace0fadc25b3642023e26101239c3321340e80be55f9",
+  "assets": [
+    "WorkspaceWindow-CGfLKMWC.js",
+    "WorkspaceWindow-Ly39_aSO.css"
+  ],
+  "viewports": [
+    {
+      "viewport": [
+        1440,
+        900
+      ],
+      "conversation": 644,
+      "feed": 333,
+      "inside": true
+    },
+    {
+      "viewport": [
+        1200,
+        780
+      ],
+      "conversation": 536,
+      "feed": 324,
+      "inside": true
+    },
+    {
+      "viewport": [
+        1024,
+        700
+      ],
+      "conversation": 452,
+      "feed": 244,
+      "inside": true
+    },
+    {
+      "viewport": [
+        941,
+        650
+      ],
+      "conversation": 383,
+      "feed": 266,
+      "inside": true
+    },
+    {
+      "viewport": [
+        940,
+        650
+      ],
+      "conversation": 598,
+      "feed": 299,
+      "inside": true
+    },
+    {
+      "viewport": [
+        861,
+        600
+      ],
+      "conversation": 519,
+      "feed": 247,
+      "inside": true
+    },
+    {
+      "viewport": [
+        860,
+        600
+      ],
+      "conversation": 518,
+      "feed": 247,
+      "inside": true
+    },
+    {
+      "viewport": [
+        720,
+        520
+      ],
+      "conversation": 418,
+      "feed": 167,
+      "inside": true
+    }
+  ],
+  "errors": [],
+  "diff": {
+    "fileHeight": 93,
+    "codeHeight": 40,
+    "containerHeight": 151,
+    "overlap": false,
+    "visibleCodeHeight": 40
+  },
+  "draftAfterInsert": "检查侧栏性能 @README.md",
+  "sends": [
+    {
+      "chat": "b",
+      "count": 0,
+      "text": "检查翻译"
+    }
+  ],
+  "restored": {
+    "value": "检查侧栏性能 @README.md",
+    "attachments": [
+      "已附加图片 · 1"
+    ]
+  },
+  "coldTask": {
+    "mounted": true,
+    "highlight": "true",
+    "visible": false,
+    "targetTop": -4518,
+    "feedTop": 98
+  },
+  "existingRustTestBinaryOutput": "running 2 tests\r\ntest workspace::timeline::tests::newest_tasks_remain_visible_when_the_timeline_is_full ... ok\r\ntest workspace::timeline::tests::builds_cross_agent_timeline_and_sidebar_pending_counts ... ok\r\n\r\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 199 filtered out; finished in 0.57s"
+}

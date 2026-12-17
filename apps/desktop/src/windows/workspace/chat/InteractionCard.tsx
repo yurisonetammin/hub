@@ -68,7 +68,9 @@ export function InteractionCard({ approval, disabled, risk, allow, deny, onSubmi
       </>}
 
       {["command", "file_change"].includes(kind) && <>
-        <input aria-label={t("workspace.denial_reason")} placeholder={t("workspace.denial_reason")} maxLength={1000} value={text} onChange={event => setText(event.target.value)} />
+        <details className="wb-denial"><summary>{t("workspace.denial_reason")}</summary>
+          <input aria-label={t("workspace.denial_reason")} placeholder={t("workspace.denial_reason")} maxLength={1000} value={text} onChange={event => setText(event.target.value)} />
+        </details>
         <div className="wb-approval-foot">
           <button type="button" className="wb-btn-deny" disabled={disabled} onClick={() => send("approval", { accept: false, reason: text })}><X size={14} />{deny}</button>
           <div className="wb-actions">

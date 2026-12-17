@@ -1,4 +1,5 @@
 pub mod acl;
+pub mod agent_presence;
 pub mod antigravity_nav;
 pub mod autostart;
 pub mod codex_ipc;

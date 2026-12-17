@@ -1,5 +1,9 @@
 # Agent HUD 项目工作台 10 大维度升级实施计划书
 
+> **v0.1.2 交接**　优先阅读[执行清单与待验收项](upgrade-0.7.10/next.md)。
+
+> **2026-12-17 续篇**　后续开发优先执行 [HUD 与工作台升级任务书](upgrade-0.7.10/README.md)。首批包含 [只显示已打开的 Agent 和点击额度](upgrade-0.7.10/presence.md)、[边栏决定与完成提醒](upgrade-0.7.10/hud.md) 和 [当前版本验收表](upgrade-0.7.10/verification.md)。下文保留原有十个维度及历史记录。
+
 **实施仓库**　`E:/agentgongztai/Agent HUD`  
 **基线参考**　基于 2026-12-09 工作台交付基线（详见 [Windows v0.7.5 移植任务书](windows-v0.7.5-port-task-book.zh-CN.md) 与 [本地工具说明](agent-tools.md#项目工作台)）  
 **文档定位**　面向独立执行 Agent 的工程级任务书。每个维度（D1–D10）均拆解至精确的数据库 Schema、协议契约、模块/文件拆分、内部复用入口、标杆源码参考、避坑清单与验收门禁，支持在独立 Git worktree 中并行开发与集成验收。

@@ -215,6 +215,7 @@ impl Store {
         } else {
             self.chat_item(chat, json!({"id": seq, "key": key, "role": role, "text": stored}));
         }
+        if role == "assistant" && !text.is_empty() { crate::hud_attention::note_progress(chat, key); }
         Ok(())
     }
 

@@ -21,6 +21,7 @@ import {
   surfaceRgba,
 } from "../theme";
 import { quotaGlowMetric } from "../quota";
+import { openedProductIcons } from "../components/usage-meter/openAgents";
 import { RailStrip } from "./RailStrip";
 import { DrawerView } from "./DrawerView";
 import { NotchSurface } from "./NotchSurface";
@@ -40,7 +41,8 @@ interface Props {
 export function RailView({ snapshot, screenId }: Props) {
   const { t } = useI18n();
   const lastInside = useRef(false);
-  const [focusAgent, setFocusAgent] = useState<AgentKind | null>(null);
+  const [hoverAgent, setHoverAgent] = useState<AgentKind | null>(null);
+  const [pinnedAgent, setPinnedAgent] = useState<AgentKind | null>(null);
   const [hudHovered, setHudHovered] = useState(false);
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== "undefined" ? window.innerWidth : 1920,
@@ -67,10 +69,12 @@ export function RailView({ snapshot, screenId }: Props) {
   const livingBots = snapshot.config.living_bots ?? true;
 
   useEffect(() => {
-    if (!drawerOpen || !separatesAgents) {
-      setFocusAgent(null);
-    }
-  }, [drawerOpen, separatesAgents]);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { setPinnedAgent(null); setHoverAgent(null); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const resolvedAppearance = useAppearance(
     snapshot.config.appearance,
@@ -120,16 +124,19 @@ export function RailView({ snapshot, screenId }: Props) {
     setHudHovered(false);
     void api.setHoverState("rail", false);
   };
+  const liveAgents = openedProductIcons(snapshot, screen?.agent_filter ?? []);
+  useEffect(() => {
+    if (pinnedAgent && !liveAgents.includes(pinnedAgent)) setPinnedAgent(null);
+    if (hoverAgent && !liveAgents.includes(hoverAgent)) setHoverAgent(null);
+  }, [snapshot.active_agents, pinnedAgent, hoverAgent, screen?.agent_filter]);
   const handleHoverAgent = (agent: AgentKind | null) => {
-    if (separatesAgents && agent) {
-      setFocusAgent(agent);
-    }
+    if (!separatesAgents) return;
+    setHoverAgent(agent);
   };
   const handleSelectAgent = (agent: AgentKind) => {
-    if (separatesAgents) {
-      setFocusAgent(agent);
-    }
+    setPinnedAgent((current) => (current === agent ? null : agent));
   };
+  const markedAgent = pinnedAgent ?? (separatesAgents ? hoverAgent : null);
 
   const renderBot = (p: {
     agent: HudSnapshotEx["sessions"][number]["agent"];
@@ -169,7 +176,8 @@ export function RailView({ snapshot, screenId }: Props) {
           borderColor={borderColor}
           arrivalActive={arrival.pulseSeq > 0}
           hudHovered={hudHovered}
-          focusAgent={focusAgent}
+          focusAgent={markedAgent}
+          quotaAgent={pinnedAgent}
           geometry={geometry}
           renderBot={renderBot}
           renderGlow={(edge) => (
@@ -196,7 +204,7 @@ export function RailView({ snapshot, screenId }: Props) {
           onToggleExpand={() => void api.setDrawerVisible(!drawerOpen)}
           onSelectAgent={handleSelectAgent}
           onHoverAgent={handleHoverAgent}
-          onClearFocus={() => setFocusAgent(null)}
+          onClearFocus={() => setPinnedAgent(null)}
           onSwitchSimple={() => void api.setHudMode("simple")}
         />
       </div>
@@ -263,7 +271,7 @@ export function RailView({ snapshot, screenId }: Props) {
           pulseColor={arrival.pulseColor}
           hudHovered={hudHovered}
           expanded={drawerOpen}
-          focusAgent={focusAgent}
+          focusAgent={markedAgent}
           onSelectAgent={handleSelectAgent}
           onHoverAgent={handleHoverAgent}
           renderBot={renderBot}
@@ -295,8 +303,8 @@ export function RailView({ snapshot, screenId }: Props) {
             previewTab={null}
             screenId={thisScreenId}
             reportRegions={false}
-            focusAgent={separatesAgents ? focusAgent : null}
-            onClearFocus={() => setFocusAgent(null)}
+            focusAgent={pinnedAgent}
+            onClearFocus={() => setPinnedAgent(null)}
           />
         </div>
       )}

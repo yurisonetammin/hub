@@ -1,0 +1,141 @@
+.prism-inbox {
+  --ink:#f4f6ff;
+  --body:#c6cedf;
+  --muted:#a0abc4;
+  --base:#171b29;
+  --edge:#363e56;
+  --well:#0e1220;
+  --iris:#a7adff;
+  --button:#252b40;
+  --glow:#838aff1c;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:10px;
+  font:12px/1.55 "Segoe UI Variable", "Microsoft YaHei UI", sans-serif;
+}
+.prism-inbox[data-light="true"] {
+  --ink:#1c2036;
+  --body:#414a67;
+  --muted:#596581;
+  --base:#fff;
+  --edge:#d4daed;
+  --well:#f1f4fc;
+  --iris:#504cc0;
+  --button:#f9faff;
+  --glow:#8586ff12;
+}
+.prism-card, .prism-native .hud-native-tool {
+  --tone:#ffcb79;
+  position:relative;
+  isolation:isolate;
+  padding:13px 14px 12px;
+  background:radial-gradient(ellipse 85% 75% at 100% -15%,var(--glow),transparent),
+             linear-gradient(134deg,var(--glow),transparent 48%),var(--base);
+  border:1px solid var(--edge);
+  border-radius:14px;
+  color:var(--ink);
+  box-shadow:0 3px 10px #080d2510,inset 0 1px #ffffff0a;
+  overflow-wrap:anywhere;
+}
+.prism-card::before, .prism-native .hud-native-tool::before {
+  content:"";
+  position:absolute;
+  top:-1px; left:14px; right:14px;
+  height:2px;
+  border-radius:2px;
+  background:linear-gradient(90deg,#68d9ec,#9b92ff 30%,#d79aff 50%,transparent 94%);
+}
+.prism-card[data-tone="green"] {--tone:#66e5ba}
+.prism-card[data-tone="red"] {--tone:#ff909e}
+.prism-card[data-tone="blue"] {--tone:#86cbff}
+.prism-card[data-tone="gray"] {--tone:var(--muted)}
+.prism-inbox[data-light="true"] .prism-card[data-tone="amber"] {--tone:#925300}
+.prism-inbox[data-light="true"] .prism-card[data-tone="green"] {--tone:#007752}
+.prism-inbox[data-light="true"] .prism-card[data-tone="red"] {--tone:#b71e42}
+.prism-inbox[data-light="true"] .prism-card[data-tone="blue"] {--tone:#185caa}
+.prism-card :is(header,footer,.prism-project,.prism-state,.prism-warning,.prism-code,button) {
+  display:flex;
+  align-items:center;
+  gap:6px;
+}
+.prism-card svg {flex:none}
+.prism-card .prism-meta {flex-wrap:wrap;row-gap:5px}
+.prism-meta strong {font-size:12px;font-weight:650}
+.prism-card .prism-project {
+  min-width:0;
+  color:var(--muted);
+  border-left:1px solid var(--edge);
+  margin-left:3px;
+  padding-left:9px;
+}
+.prism-card .prism-state {
+  margin-left:auto;
+  font-size:11px;
+  font-weight:600;
+  border-radius:20px;
+  padding:2px 8px;
+  background:color-mix(in srgb,var(--tone) 10%,transparent);
+  color:var(--tone);
+}
+.prism-card h3 {font-size:14px;line-height:1.45;font-weight:650;margin:10px 0 0}
+.prism-card .prism-code {
+  margin-top:9px;
+  align-items:flex-start;
+  gap:8px;
+  padding:10px;
+  background:var(--well);
+  border:1px solid color-mix(in srgb,var(--edge) 65%,transparent);
+  border-radius:8px;
+  color:var(--iris);
+  max-height:160px;
+  overflow:auto;
+}
+.prism-code svg {margin-top:2px}
+.prism-code code {
+  white-space:pre-wrap;
+  font:12px/1.55 "Cascadia Mono",Consolas,monospace;
+  color:var(--ink);
+  user-select:text;
+  min-width:0;
+}
+.prism-summary {margin:6px 0 0;color:var(--body);user-select:text}
+.prism-cwd {margin-top:5px;font:11px/1.5 Consolas,monospace;color:var(--muted)}
+.prism-card .prism-warning {margin-top:8px;color:var(--tone);align-items:flex-start}
+.prism-warning svg {margin-top:2px}
+.prism-card .prism-actions {
+  margin-top:11px;
+  justify-content:flex-end;
+  flex-wrap:wrap;
+  gap:7px;
+}
+.prism-card time {font-variant-numeric:tabular-nums;font-size:11px;margin-right:auto;color:var(--muted)}
+.prism-card button,.prism-older {
+  cursor:pointer;
+  justify-content:center;
+  font:inherit;
+  font-weight:550;
+  min-height:30px;
+  padding:4px 11px;
+  border:1px solid var(--edge);
+  border-radius:8px;
+  color:var(--body);
+  background:var(--button);
+}
+.prism-card .prism-primary {color:#fcfcff;background:linear-gradient(110deg,#574bd1,#4745bd);border-color:#756be0}
+.prism-card[data-tone="red"] .prism-primary {background:#a32545;border-color:#c64d64}
+.prism-card .prism-link {color:var(--iris);background:var(--glow)}
+.prism-card button:hover:not(:disabled),.prism-older:hover {border-color:var(--iris);box-shadow:0 0 0 2px var(--glow)}
+.prism-card button:focus-visible,.prism-older:focus-visible {outline:2px solid var(--iris);outline-offset:2px}
+.prism-card button:disabled {opacity:.6;cursor:wait}
+.prism-older {color:var(--muted);min-height:26px;font-size:11px}
+@media (max-width:350px) {
+  .prism-card {padding:10px}
+  .prism-card button {padding-inline:7px;font-size:11px}
+  .prism-card time {display:none}
+}
+
+.prism-native .hud-native-tool[data-tone="red"] {border-color:#cf506c}
+.prism-native .hud-native-allow {color:white;background:#574bd1}
+.prism-native .hud-native-tool[data-tone="red"] .hud-native-allow {background:#a32545}
+.prism-native .hud-native-allow:hover {filter:brightness(1.12)}
+.prism-native .prism-card form button {display:inline-flex}

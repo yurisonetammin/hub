@@ -1,0 +1,135 @@
+{
+  "edge": "159.0.4402.55",
+  "entry": "b1a787540ed2e4219912e2896c1a2bd97ddcd193df2f9d7072ef7caaf0176f12",
+  "assets": [
+    "WorkspaceWindow-ByYY9o2w.js",
+    "WorkspaceWindow-Dg4PUXJo.css"
+  ],
+  "viewports": [
+    {
+      "viewport": [
+        1440,
+        900
+      ],
+      "conversation": 860,
+      "feed": 454,
+      "inside": true
+    },
+    {
+      "viewport": [
+        1200,
+        780
+      ],
+      "conversation": 916,
+      "feed": 429,
+      "inside": true
+    },
+    {
+      "viewport": [
+        1024,
+        700
+      ],
+      "conversation": 740,
+      "feed": 349,
+      "inside": true
+    },
+    {
+      "viewport": [
+        1280,
+        780
+      ],
+      "conversation": 700,
+      "feed": 428,
+      "inside": true
+    },
+    {
+      "viewport": [
+        1279,
+        780
+      ],
+      "conversation": 995,
+      "feed": 428,
+      "inside": true
+    },
+    {
+      "viewport": [
+        960,
+        650
+      ],
+      "conversation": 676,
+      "feed": 299,
+      "inside": true
+    },
+    {
+      "viewport": [
+        959,
+        650
+      ],
+      "conversation": 907,
+      "feed": 299,
+      "inside": true
+    },
+    {
+      "viewport": [
+        861,
+        600
+      ],
+      "conversation": 809,
+      "feed": 280,
+      "inside": true
+    },
+    {
+      "viewport": [
+        860,
+        600
+      ],
+      "conversation": 808,
+      "feed": 280,
+      "inside": true
+    },
+    {
+      "viewport": [
+        720,
+        520
+      ],
+      "conversation": 668,
+      "feed": 200,
+      "inside": true
+    }
+  ],
+  "errors": [],
+  "diff": {
+    "fileHeight": 113,
+    "codeHeight": 40,
+    "containerHeight": 170,
+    "overlap": false,
+    "visibleCodeHeight": 40
+  },
+  "draftAfterInsert": "检查侧栏性能 @README.md",
+  "sends": [
+    {
+      "chat": "b",
+      "count": 0,
+      "text": "检查翻译"
+    }
+  ],
+  "restored": {
+    "value": "检查侧栏性能 @README.md",
+    "attachments": [
+      "已附加图片 1"
+    ]
+  },
+  "coldTask": {
+    "mounted": true,
+    "highlight": "true",
+    "visible": true,
+    "targetTop": 292,
+    "feedTop": 98
+  },
+  "oldTask": {
+    "queries": [
+      "focus_task."
+    ],
+    "mounted": true
+  }
+}

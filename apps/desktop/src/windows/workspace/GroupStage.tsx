@@ -5,7 +5,7 @@ import { DistillTask } from "./views/DistillTask";
 import { ComposerAssist } from "./chat/ComposerAssist";
 import { MarkdownContent } from "./chat/MarkdownContent";
 import { TaskRelations, type Child, type Policy } from "./Coordination";
-import { clearStashedImages, useDraft, workbenchAction } from "./workspaceApi";
+import { clearStashedImages, draftStamp, touchDraft, useDraft, useDraftImages, workbenchAction } from "./workspaceApi";
 
 interface Member { id: string; name: string }
 export interface FeedEntry {
@@ -23,10 +23,11 @@ function visibleStatus(entry: FeedEntry) {
   return entry.status;
 }
 
-export function GroupStage<T extends Snapshot>({ data, busy, highlight, run, setData, jump, openSession }: {
+export function GroupStage<T extends Snapshot>({ data, busy, highlight, focusSeq = 0, run, setData, jump, openSession }: {
   data: T;
   busy: boolean;
   highlight: string | null;
+  focusSeq?: number;
   run: (job: () => Promise<void>) => void;
   setData: (next: T) => void;
   jump: (task: string) => void;
@@ -39,25 +40,32 @@ export function GroupStage<T extends Snapshot>({ data, busy, highlight, run, set
   const [recipient, setRecipient] = useState("");
   const pane = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
-  const request = useRef<{ key: string; id: string } | null>(null);
-  const images = useRef<string[]>([]);
+  const request = useRef<{ key: string; id: string; rev: number } | null>(null);
+  const images = useDraftImages(draftKey);
   const policy = data.policy ?? { commander: null, paused: false, parallel: 2 };
+  const located = useRef(0);
   useEffect(() => {
     if (!highlight) return;
-    document.getElementById(`workbench-${highlight}`)?.scrollIntoView({ block: "nearest" });
-  }, [highlight, data.items]);
+    if (!focusSeq || located.current === focusSeq) return;
+    atEnd.current = false;
+    const node = document.getElementById(`workbench-${highlight}`);
+    if (!node) return;
+    node.scrollIntoView({ block: "center" });
+    located.current = focusSeq;
+  }, [highlight, data.items, focusSeq]);
   useEffect(() => { if (pane.current && atEnd.current) pane.current.scrollTop = pane.current.scrollHeight; }, [data.items]);
   const send = (event: FormEvent) => {
     event.preventDefault();
-    if (!room || (!draft.trim() && images.current.length === 0)) return;
-    const key = JSON.stringify([room, recipient, draft, images.current.length]);
-    if (request.current?.key !== key) request.current = { key, id: crypto.randomUUID() };
+    if (!room || (!draft.trim() && images.length === 0)) return;
+    const key = JSON.stringify([room, recipient, draft, images]);
+    if (request.current?.key !== key) request.current = { key, id: crypto.randomUUID(), rev: draftStamp(draftKey) };
     const id = request.current.id;
-    const attachments = images.current.slice();
+    const rev = request.current.rev;
+    const attachments = images.slice();
     void run(async () => {
       setData(await workbenchAction<T>({ kind: "post", room, text: draft, bot: recipient || null, request: id, attachments }));
+      if (draftStamp(draftKey) !== rev) return;
       setDraft("");
-      images.current = [];
       clearStashedImages(draftKey);
       localStorage.setItem(`agent-hud-workspace-draft:${room}`, "");
       atEnd.current = true;
@@ -89,8 +97,8 @@ export function GroupStage<T extends Snapshot>({ data, busy, highlight, run, set
         <option value="">{t("workspace.post_to_room")}</option>
         {data.members.map(member => <option key={member.id} value={member.id}>@{member.name}{member.id === policy.commander ? ` · ${t("workspace.commander")}` : ""}</option>)}
       </select>
-      <ComposerAssist room={room} value={draft} disabled={busy} label={t("workspace.message")} images={images} storageKey={draftKey} onChange={setDraft} onCommand={command => { if (command === "clear") { setDraft(""); clearStashedImages(draftKey); } }} />
-      <button className="wb-primary" disabled={busy || (!draft.trim() && images.current.length === 0)}><ArrowUp size={16} />{t(recipient ? "workspace.assign" : "workspace.send")}</button>
+      <ComposerAssist room={room} value={draft} disabled={busy} label={t("workspace.message")} images={images} storageKey={draftKey} onChange={next => { touchDraft(draftKey); setDraft(next); }} onCommand={command => { if (command === "clear") { touchDraft(draftKey); setDraft(""); clearStashedImages(draftKey); } }} />
+      <button className="wb-primary" disabled={busy || (!draft.trim() && images.length === 0)}><ArrowUp size={16} />{t(recipient ? "workspace.assign" : "workspace.send")}</button>
     </form>
   </>;
 }

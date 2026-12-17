@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Columns2, LayoutGrid, Plus, Square } from "lucide-react";
+import { ChevronDown, Columns2, GitBranch, LayoutGrid, PanelsTopLeft, Plus, Square } from "lucide-react";
 import { AgentIcon } from "../../components/AgentBadge";
 import { useI18n } from "../../i18n";
 import { ChatStream, type StreamMessage } from "./chat/ChatStream";
@@ -12,7 +12,7 @@ import { toAgentKind } from "./layout/engineMeta";
 import type { SidebarChild } from "./layout/SessionSidebar";
 import { ManagedCreateForm } from "./ManagedCreateForm";
 import { ManagedGrid } from "./views/ManagedGrid";
-import { clearStashedImages, stageAction, useDraft } from "./workspaceApi";
+import { clearStashedImages, draftStamp, stageAction, useDraft, useDraftImages } from "./workspaceApi";
 import { applyConversation, useEventCursor, type WorkspaceEvent } from "./workspaceEvents";
 
 export { stageAction };
@@ -24,7 +24,7 @@ interface Conversation extends Chat {
   messages: StreamMessage[]; approval?: ApprovalCard; detail?: string; queued?: Queued[];
   eventSeq?: number; usage?: Usage; model?: string | null; reasoning?: string | null; sandbox?: string | null;
 }
-export const engineName = (engine?: string | null) => engine === "claude-code" ? "Claude Code" : engine || "Codex";
+export const engineName = (engine?: string | null) => engine === "claude-code" ? "Claude Code" : !engine || engine === "codex" ? "Codex" : engine;
 
 export function ManagedPanel({ room, selected, select, creating, onCreating, childrenList = [], onOpenChild }: {
   room: string;
@@ -41,12 +41,16 @@ export function ManagedPanel({ room, selected, select, creating, onCreating, chi
   const [localCreate, setLocalCreate] = useState(false);
   const [handoff, setHandoff] = useState(false);
   const [layout, setLayout] = useState<1 | 2 | 4>(1);
+  const [options, setOptions] = useState(false);
+  const [expandedChat, setExpandedChat] = useState("");
   const draftKey = `agent-hud-workspace-draft:chat:${selected || room}`;
   const [draft, setDraft] = useDraft(draftKey);
-  const images = useRef<string[]>([]);
+  const images = useDraftImages(draftKey);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const request = useRef<{ text: string; id: string } | null>(null);
+  const request = useRef<{ signature: string; chat: string; id: string; rev: number } | null>(null);
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
   const feed = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const revision = useRef(0);
@@ -79,15 +83,18 @@ export function ManagedPanel({ room, selected, select, creating, onCreating, chi
     return () => { live = false; };
   }, [room]);
 
+  const wave = useRef(0);
   useEffect(() => {
     if (!selected) return;
     let live = true;
     atEnd.current = true;
+    const chatId = selected;
+    const ticket = ++wave.current;
     const refresh = () => {
-      const start = revision.current;
-      void stageAction<Conversation>("managed", "snapshot", { chat: selected }).then(result => {
-        if (live && start === revision.current) cursor.noteSnapshot(result.eventSeq, () => setChat(result), applyLive);
-      }).catch(reason => { if (live && start === revision.current) setError(String(reason)); });
+      void stageAction<Conversation>("managed", "snapshot", { chat: chatId }).then(result => {
+        if (!live || wave.current !== ticket || selectedRef.current !== chatId || result.id !== chatId) return;
+        cursor.noteSnapshot(result.eventSeq, () => setChat(result), applyLive);
+      }).catch(reason => { if (live && wave.current === ticket) setError(String(reason)); });
     };
     refresh();
     const events = listen<WorkspaceEvent>("workspace://event", event => { if (live) cursor.deliver(event.payload, applyLive); });
@@ -95,6 +102,15 @@ export function ManagedPanel({ room, selected, select, creating, onCreating, chi
     return () => { live = false; window.clearInterval(timer); void events.then(off => off()).catch(() => {}); };
   }, [selected]);
 
+  useEffect(() => {
+    const el = feed.current;
+    if (!el) return;
+    const follow = () => { if (atEnd.current) el.scrollTop = el.scrollHeight; };
+    const resize = new ResizeObserver(follow);
+    resize.observe(el);
+    follow();
+    return () => resize.disconnect();
+  }, [current?.id, layout]);
   useEffect(() => { if (feed.current && atEnd.current) feed.current.scrollTop = feed.current.scrollHeight; }, [current?.messages]);
 
   async function run(job: () => Promise<void>) {
@@ -106,22 +122,50 @@ export function ManagedPanel({ room, selected, select, creating, onCreating, chi
 
   const send = (event: FormEvent) => {
     event.preventDefault();
-    if (!current || (!draft.trim() && images.current.length === 0)) return;
-    if (request.current?.text !== draft) request.current = { text: draft, id: crypto.randomUUID() };
+    if (!current || (!draft.trim() && images.length === 0)) return;
+    const signature = JSON.stringify([room, selected, draft, images]);
+    if (request.current?.signature !== signature) {
+      request.current = { signature, chat: selected, id: crypto.randomUUID(), rev: draftStamp(draftKey) };
+    }
     const id = request.current.id;
-    const attachments = images.current.slice();
+    const origin = selected;
+    const originKey = draftKey;
+    const rev = request.current.rev;
+    const text = draft;
+    const attachments = images.slice();
     void run(async () => {
-      adoptChat(await stageAction("managed", "send", { chat: selected, request: id, text: draft, attachments }));
+      const result = await stageAction<Conversation>("managed", "send", { chat: origin, request: id, text, attachments });
+      if (selectedRef.current !== origin || draftStamp(originKey) !== rev) return;
+      adoptChat(result);
       setDraft("");
-      images.current = [];
-      clearStashedImages(draftKey);
+      clearStashedImages(originKey);
       request.current = null;
       atEnd.current = true;
     });
   };
 
-  return <div className="wb-stage">
-    <div className="wb-stage-bar">
+  const hasChildren = !!current && childrenList.length > 0;
+  const childrenOpen = hasChildren && expandedChat === selected;
+  return <div className="wb-stage wb-managed">
+    {selected && <div className="wb-session-toolbar">
+      {hasChildren && <button type="button" className="wb-child-summary" aria-expanded={childrenOpen}
+        onClick={() => setExpandedChat(childrenOpen ? "" : selected)}>
+        <GitBranch size={14} />{t("workspace.subagents_count", { count: childrenList.length })}
+        <span>{childrenList[0].name}</span><ChevronDown size={13} />
+      </button>}
+      {current && <small>{current.usage?.known && typeof current.usage.costUsd === "number"
+        ? t("workspace.cost", { usd: current.usage.costUsd.toFixed(4) }) : t("workspace.cost_unknown")}</small>}
+      <button type="button" className="wb-subtle" aria-expanded={options} onClick={() => setOptions(v => !v)}
+        title={t("workspace.session_options")} aria-label={t("workspace.session_options")}>
+        <PanelsTopLeft size={14} /><span>{t("workspace.session_options")}</span>
+      </button>
+    </div>}
+    {childrenOpen && <div className="wb-substrip-list">
+      {childrenList.map(child => <button key={child.id} type="button" className="wb-subtle" onClick={() => onOpenChild?.(child)}>
+        {child.name} · {t(`workspace.status_${child.status}`)}
+      </button>)}
+    </div>}
+    {(options || (!selected && list.length > 0)) && <div className="wb-stage-bar">
       {current && <AgentIcon agent={toAgentKind(current.engine)} size={15} />}
       <select aria-label={t("workspace.managed")} value={selected} disabled={busy} onChange={event => { select(event.target.value); setError(""); request.current = null; }}>
         <option value="">{t("workspace.managed_select")}</option>
@@ -135,10 +179,7 @@ export function ManagedPanel({ room, selected, select, creating, onCreating, chi
         <button type="button" className="wb-subtle" disabled={busy} onClick={() => setShowCreate(!showCreate)}><Plus size={14} />{t("workspace.managed_new")}</button>
         {current && <button type="button" className="wb-subtle" disabled={busy} onClick={() => setHandoff(!handoff)}>{t("workspace.handoff")}</button>}
       </div>
-      {current && <small style={{ marginLeft: "auto" }}>
-        {current.usage?.known && typeof current.usage.costUsd === "number" ? t("workspace.cost", { usd: current.usage.costUsd.toFixed(4) }) : t("workspace.cost_unknown")}
-      </small>}
-    </div>
+    </div>}
 
     {showCreate && <ManagedCreateForm room={room} busy={busy} onClose={() => setShowCreate(false)} onCreated={result => void run(async () => {
       const created = await stageAction<Conversation>("managed", "snapshot", { chat: result.id });
@@ -158,24 +199,29 @@ export function ManagedPanel({ room, selected, select, creating, onCreating, chi
     {current ? <>
       {current.detail && <div className="wb-info" role="status">{current.detail}</div>}
       {layout === 1 && <div className="wb-feed" ref={feed} onScroll={event => { const el = event.currentTarget; atEnd.current = el.scrollHeight - el.clientHeight - el.scrollTop < 80; }}>
-        <ChatStream engine={engineName(current.engine)} messages={current.messages} childrenList={childrenList}
-          onOpenChild={child => onOpenChild?.(child)} />
+        <ChatStream engine={current.engine} label={engineName(current.engine)} messages={current.messages} />
       </div>}
       {layout > 1 && <ManagedGrid ids={[selected, ...list.map(item => item.id).filter(id => id !== selected)].slice(0, layout)} layout={layout} onFocus={select} />}
       {current.queued?.map(item => <div key={item.id} className="wb-info">{t("workspace.queue")}: {item.text}
         <button type="button" className="wb-subtle" disabled={busy} onClick={() => void run(async () => adoptChat(await stageAction("managed", "cancel_queued", { chat: selected, id: item.id })))}>{t("workspace.cancel")}</button>
       </div>)}
-      {current.approval && <InteractionCard approval={current.approval} disabled={busy} risk={t("workspace.high_risk")} allow={t("workspace.managed_allow")} deny={t("workspace.managed_deny")} onSubmit={(kind, fields) => void run(async () => {
+      {current.approval && <InteractionCard key={current.approval.token} approval={current.approval} disabled={busy} risk={t("workspace.high_risk")} allow={t("workspace.managed_allow")} deny={t("workspace.managed_deny")} onSubmit={(kind, fields) => void run(async () => {
         adoptChat(await stageAction("managed", kind, { chat: selected, ...fields }));
       })} />}
+      {layout === 1 && <div className="wb-artwork" aria-hidden="true" />}
       <UnifiedComposer room={room} engine={current.engine} engineLabel={engineName(current.engine)} model={current.model}
         reasoning={current.reasoning} sandbox={current.sandbox} running={running} busy={busy} value={draft} images={images} storageKey={draftKey}
         onChange={setDraft} onPrefs={next => void run(async () => adoptChat(await stageAction("managed", "update_prefs", { chat: selected, ...next })))}
-        onCommand={command => { if (command === "clear") { setDraft(""); images.current = []; } if (command === "handoff") setHandoff(true); }}
+        onCommand={command => { if (command === "handoff") setHandoff(true); }}
         onSend={send}
         onStop={() => void run(async () => adoptChat(await stageAction("managed", "stop", { chat: selected })))}
         onSteer={() => void run(async () => { adoptChat(await stageAction("managed", "steer", { chat: selected, request: crypto.randomUUID(), text: draft })); setDraft(""); })}
         onQueue={() => void run(async () => { adoptChat(await stageAction("managed", "queue", { chat: selected, request: crypto.randomUUID(), text: draft })); setDraft(""); })} />
-    </> : <div className="wb-empty"><h2>{t("workspace.managed")}</h2><p>{t("workspace.managed_hint")}</p></div>}
+    </> : !selected && !showCreate && <div className="wb-empty wb-welcome">
+      <h2>{t("workspace.managed")}</h2><p>{t("workspace.managed_hint")}</p>
+      <button type="button" className="wb-primary" disabled={busy} onClick={() => setShowCreate(true)}>
+        <Plus size={15} />{t("workspace.managed_new")}
+      </button>
+    </div>}
   </div>;
 }

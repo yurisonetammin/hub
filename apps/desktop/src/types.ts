@@ -253,10 +253,18 @@ export interface MonitorInfoView {
   dpi_scale: number;
 }
 
+export interface ActiveAgentView {
+  agent: AgentKind;
+  instance_count: number;
+  epoch: number;
+  confirmed?: boolean;
+}
+
 export interface HudSnapshot {
   generated_at_ms?: number;
   sessions: SessionView[];
   approvals: ApprovalRequest[];
+  active_agents?: ActiveAgentView[];
   native_receipts?: NativeReceipt[];
   config: HudConfig;
   hook_exe_path: string | null;

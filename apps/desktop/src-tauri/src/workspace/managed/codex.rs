@@ -82,15 +82,18 @@ pub(super) fn turn(
     loop {
         for control in controls.try_iter() {
             match control {
-                Control::Stop => stop = true,
+                Control::Stop => { stop = true; crate::hud_attention::withdraw(chat, request); }
                 Control::Evict => return Err(super::EVICTED.into()),
-                Control::Decide { token, accept, body } => {
-                    if let Some(index) = approvals.iter().position(|item| item.token == token && (!accept || item.allow)) {
+                Control::Decide { token, accept, body, receipt } => {
+                    if let Some(index) = approvals.iter().position(|item| !stop && item.token == token && (!accept || item.allow)) {
                         let approval = approvals.remove(index).expect("index came from approval list");
                         let result = codex_result(&approval.kind, accept, body.as_ref(), &approval.requested);
                         server.write(json!({"id":approval.id,"result":result}))?;
                         permissions::record(store, chat, &token, approval.command.as_deref(), &approval.description, accept, body.as_ref())?;
-                        publish_approval(store, chat, &approvals, stop)?;
+                        publish_approval(store, chat, request, &approvals, stop)?;
+                        if let Some(receipt) = receipt { let _ = receipt.send(super::DecideReceipt::Written); }
+                    } else if let Some(receipt) = receipt {
+                        let _ = receipt.send(super::DecideReceipt::Rejected);
                     }
                 }
                 Control::Steer { request, text } => steer(server, store, chat, &native, turn_id.as_deref(), request, text, &mut pending_steer)?,
@@ -145,15 +148,15 @@ pub(super) fn turn(
                         continue;
                     }
                     approvals.push_back(item);
-                    publish_approval(store, chat, &approvals, stop)?;
+                    publish_approval(store, chat, request, &approvals, stop)?;
                 }
                 "item/permissions/requestApproval" => {
                     approvals.push_back(card(&message, "permissions"));
-                    publish_approval(store, chat, &approvals, stop)?;
+                    publish_approval(store, chat, request, &approvals, stop)?;
                 }
                 "mcpServer/elicitation/request" => {
                     approvals.push_back(card(&message, "elicitation"));
-                    publish_approval(store, chat, &approvals, stop)?;
+                    publish_approval(store, chat, request, &approvals, stop)?;
                 }
                 _ => server.unsupported(&message)?,
             }
@@ -165,7 +168,7 @@ pub(super) fn turn(
             "turn/started" => turn_id = event_turn.map(str::to_owned).or(turn_id),
             "serverRequest/resolved" => {
                 approvals.retain(|entry| entry.id != params["requestId"]);
-                publish_approval(store, chat, &approvals, stop)?;
+                publish_approval(store, chat, request, &approvals, stop)?;
             }
             "item/agentMessage/delta" => {
                 if let (Some(item), Some(delta)) = (params["itemId"].as_str(), params["delta"].as_str()) {
@@ -181,9 +184,14 @@ pub(super) fn turn(
             }
             "item/started" | "item/completed" => record_item(store, chat, request, &params["item"], method == "item/completed")?,
             "turn/completed" => {
-                return Ok(match params["turn"]["status"].as_str() {
-                    Some("completed") => ("idle", None),
-                    Some("interrupted") => ("interrupted", None),
+                let kind = match params["turn"]["status"].as_str() {
+                    Some("completed") => "completed",
+                    Some("interrupted") => "stopped",
+                    _ => "error",
+                };
+                return Ok(match kind {
+                    "completed" => ("idle", None),
+                    "stopped" => ("interrupted", None),
                     _ => ("failed", Some(params["turn"]["error"]["message"].as_str().unwrap_or("Codex reported a failed turn.").chars().take(600).collect())),
                 })
             }
@@ -214,9 +222,10 @@ fn steer(
     Ok(())
 }
 
-fn publish_approval(store: &Store, chat: &str, queue: &VecDeque<Approval>, stopping: bool) -> Result<(), String> {
+fn publish_approval(store: &Store, chat: &str, request: &str, queue: &VecDeque<Approval>, stopping: bool) -> Result<(), String> {
     if stopping { return store.chat_state(chat, "stopping", None, None); }
     if let Some(next) = queue.front() {
+        crate::hud_attention::note_managed(chat, &next.token, request, &next.description, next.allow && next.kind != "elicitation", permissions::high_risk(&next.description), store.attention_info(chat, request, None));
         return store.chat_state(chat, "approval", None, Some(&json!({
             "token": next.token, "description": next.description, "allow": next.allow, "kind": next.kind,
             "high_risk": permissions::high_risk(&next.description),
@@ -224,6 +233,7 @@ fn publish_approval(store: &Store, chat: &str, queue: &VecDeque<Approval>, stopp
             "permissions": next.requested,
         })));
     }
+    crate::hud_attention::withdraw(chat, request);
     store.chat_state(chat, "running", None, None)
 }
 

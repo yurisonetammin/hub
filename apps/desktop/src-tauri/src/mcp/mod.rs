@@ -7,6 +7,7 @@ mod flights;
 mod follow_up;
 mod inbox;
 mod journal;
+mod journal_load;
 mod listing;
 mod messages;
 mod preferences;

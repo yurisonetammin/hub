@@ -6,6 +6,8 @@ use std::str::FromStr;
 
 mod interactions;
 pub use interactions::*;
+mod active_agent;
+pub use active_agent::ActiveAgentView;
 mod usage_analytics;
 pub use usage_analytics::*;
 mod price_views;
@@ -262,6 +264,9 @@ pub struct HudSnapshot {
     pub usage: UsageSummary,
     #[serde(default)]
     pub accounts: Vec<AccountQuotaView>,
+    /// Products with a confirmed interactive instance. Empty is a real result.
+    #[serde(default)]
+    pub active_agents: Vec<ActiveAgentView>,
     #[serde(default)]
     pub account_analytics: crate::account_monitor::AccountAnalytics,
     pub http_bridge_url: Option<String>,

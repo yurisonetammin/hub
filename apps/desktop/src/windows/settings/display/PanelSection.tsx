@@ -3,7 +3,7 @@ import { api } from "../../../api";
 import type { ResolvedAppearance } from "../../../appearance";
 import { AgentIcon, getAgentMeta } from "../../../components/AgentBadge";
 import { PanelPartPreview } from "../../../components/panel/index";
-import { collectRestingAgents } from "../../../components/usage-meter/index";
+import { knownAgents } from "../../../components/usage-meter/openAgents";
 import { useI18n } from "../../../i18n";
 import type { HudSnapshotEx } from "../../../screenTypes";
 import type { AgentKind, PanelDensity, PanelSectionId } from "../../../types";
@@ -107,7 +107,7 @@ export function PanelSection({
 
   // Agent ordering list: discovered resting agents + any explicitly ordered agents
   const orderedAgents = useMemo<AgentKind[]>(() => {
-    const resting = collectRestingAgents(snapshot, { light }).map((r) => r.agent);
+    const resting = knownAgents(snapshot);
     const saved = (cfg.agent_order ?? []).filter(Boolean) as AgentKind[];
     const merged: AgentKind[] = [];
     for (const a of saved) {

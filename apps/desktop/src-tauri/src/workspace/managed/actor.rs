@@ -7,8 +7,21 @@ use serde_json::Value;
 
 impl Service {
     pub fn reply(&self, store: &Store, chat: String, token: String, accept: bool, body: Value) -> Result<Value, String> {
-        self.control(&chat, Control::Decide { token, accept, body: Some(body) })?;
+        if !self.send_decision(chat.clone(), token, accept, body)? {
+            return Err("The original client did not confirm the decision. It was not sent again.".into());
+        }
         store.chat_snapshot(&chat)
+    }
+
+    // An absent acknowledgement is distinct from a driver rejecting a stale request.
+    pub(in crate::workspace) fn send_decision(&self, chat: String, token: String, accept: bool, body: Value) -> Result<bool, String> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.control(&chat, Control::Decide { token, accept, body: Some(body), receipt: Some(tx) })?;
+        match rx.recv_timeout(std::time::Duration::from_secs(2)) {
+            Ok(super::DecideReceipt::Written) => Ok(true),
+            Ok(super::DecideReceipt::Rejected) => Err("The original request was no longer waiting.".into()),
+            Ok(super::DecideReceipt::Unknown) | Err(_) => Ok(false),
+        }
     }
 
     pub fn deliver(&self, store: &Store, chat: &str, text: &str) -> Result<(), String> {

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useI18n } from "../../i18n";
 import RemoteConsole from "../remote/RemoteConsole";
 import type { Policy } from "./Coordination";
@@ -14,12 +14,13 @@ import { WorkflowView } from "./views/WorkflowView";
 interface Member { id: string; session: string; name: string; engine?: string }
 interface Snapshot { room: string | null; members: Member[]; items: FeedEntry[]; policy?: Policy }
 
-export function StageHost<T extends Snapshot>({ area, room, data, busy, highlight, chat, creatingChat, onCreatingChat, childrenList, onOpenChild, hasSpecialists, run, setData, setChat, jump, openSession, inviteMedia }: {
+export function StageHost<T extends Snapshot>({ area, room, data, busy, highlight, focusSeq = 0, chat, creatingChat, onCreatingChat, childrenList, onOpenChild, hasSpecialists, run, setData, setChat, jump, openSession, inviteMedia }: {
   area: RailArea;
   room: string;
   data: T;
   busy: boolean;
   highlight: string | null;
+  focusSeq?: number;
   chat: string;
   creatingChat: boolean;
   onCreatingChat: (open: boolean) => void;
@@ -35,6 +36,7 @@ export function StageHost<T extends Snapshot>({ area, room, data, busy, highligh
 }) {
   const { t } = useI18n();
   const [groupTab, setGroupTab] = useState<"group" | "board" | "flow">("group");
+  useEffect(() => { if (focusSeq) setGroupTab("group"); }, [focusSeq]);
 
   if (area === "media") return <MediaPanel key={room} room={room} members={data.members} hasSpecialists={hasSpecialists} invite={inviteMedia} />;
   if (area === "tools") return <ToolsDrawer room={room} members={data.members} busy={busy} run={run} />;
@@ -48,7 +50,7 @@ export function StageHost<T extends Snapshot>({ area, room, data, busy, highligh
       </div>
       {groupTab === "board" && <KanbanView items={data.items} onOpen={jump} />}
       {groupTab === "flow" && <WorkflowView key={room} room={room} busy={busy} run={run} jump={jump} />}
-      {groupTab === "group" && <GroupStage data={data} busy={busy} highlight={highlight} run={run} setData={setData} jump={jump} openSession={openSession} />}
+      {groupTab === "group" && <GroupStage data={data} busy={busy} highlight={highlight} focusSeq={focusSeq} run={run} setData={setData} jump={jump} openSession={openSession} />}
     </div>;
   }
 

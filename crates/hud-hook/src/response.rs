@@ -206,6 +206,8 @@ mod tests {
         .unwrap();
         assert_eq!(approve["updatedInput"], input);
         assert_eq!(approve["updatedPermissions"][0]["mode"], "acceptEdits");
+        let plain = permission_response(&ApprovalDecision::ApprovePlan { accept_edits: false }, &input).unwrap();
+        assert!(plain.get("updatedPermissions").is_none());
         let feedback = permission_response(
             &ApprovalDecision::KeepPlanning {
                 message: "Fix error handling".into(),
@@ -218,5 +220,10 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("Fix error handling"));
+        let original = permission_response(
+            &ApprovalDecision::KeepPlanning { message: "请保留现有接口".into() },
+            &input,
+        ).unwrap();
+        assert!(original["message"].as_str().unwrap().contains("请保留现有接口"));
     }
 }

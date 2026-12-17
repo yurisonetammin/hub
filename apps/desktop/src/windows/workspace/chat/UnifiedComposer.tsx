@@ -2,6 +2,7 @@ import { ArrowUp, Paperclip, Square } from "lucide-react";
 import { useRef, type ChangeEvent, type FormEvent } from "react";
 import { useI18n } from "../../../i18n";
 import { engineModels } from "../layout/engineMeta";
+import { attachDraftFiles } from "../workspaceApi";
 import { ComposerAssist } from "./ComposerAssist";
 
 export function UnifiedComposer({ room, engine, engineLabel, model, reasoning, sandbox, running, busy, value, images, storageKey, onChange, onPrefs, onCommand, onSend, onStop, onSteer, onQueue }: {
@@ -14,7 +15,7 @@ export function UnifiedComposer({ room, engine, engineLabel, model, reasoning, s
   running: boolean;
   busy: boolean;
   value: string;
-  images: { current: string[] };
+  images: string[];
   storageKey: string;
   onChange: (next: string) => void;
   onPrefs: (next: { model?: string; reasoning?: string; sandbox?: string; approval?: string }) => void;
@@ -27,19 +28,10 @@ export function UnifiedComposer({ room, engine, engineLabel, model, reasoning, s
   const { t } = useI18n();
   const picker = useRef<HTMLInputElement>(null);
   const models = engineModels(engine);
-  const hasPayload = Boolean(value.trim() || images.current.length > 0);
+  const hasPayload = Boolean(value.trim() || images.length > 0);
   const onPickFiles = (event: ChangeEvent<HTMLInputElement>) => {
     const files = [...(event.target.files ?? [])].filter(file => file.type.startsWith("image/"));
-    for (const file of files.slice(0, Math.max(0, 4 - images.current.length))) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === "string") {
-          window.dispatchEvent(new CustomEvent("agent-hud-image", { detail: reader.result }));
-          if (!value.trim()) onChange(" ");
-        }
-      };
-      reader.readAsDataURL(file);
-    }
+    if (files.length) attachDraftFiles(storageKey, files);
     event.target.value = "";
   };
 

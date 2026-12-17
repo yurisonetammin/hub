@@ -1,3 +1,4 @@
+import { isPending, useAttentionItems } from "../components/attentionFeed";
 import { useMemo, type ReactNode } from "react";
 import { api } from "../api";
 import { collectRestingAgents } from "../components/usage-meter";
@@ -51,6 +52,7 @@ export interface NotchSurfaceProps {
   arrivalActive?: boolean;
   hudHovered?: boolean;
   focusAgent?: AgentKind | null;
+  quotaAgent?: AgentKind | null;
   geometry?: NotchGeometry;
   renderBot?: BotRenderer;
   renderGlow?: (edge: "notch") => ReactNode;
@@ -77,6 +79,7 @@ export function NotchSurface({
   arrivalActive = false,
   hudHovered = false,
   focusAgent = null,
+  quotaAgent = null,
   geometry = DEFAULT_NOTCH_GEOMETRY,
   renderBot,
   renderGlow,
@@ -93,16 +96,18 @@ export function NotchSurface({
   const cfg = snapshot.config;
   const mergedBubbles = screen?.merge_notch_bubbles ?? true;
 
+  const attention = useAttentionItems();
   const agents = useMemo(
     () =>
       collectRestingAgents(snapshot, {
+        pending: attention.filter(isPending),
         agentFilter: screen?.agent_filter ?? [],
         light,
       }),
-    [snapshot, screen?.agent_filter, light],
+    [snapshot, screen?.agent_filter, light, attention],
   );
 
-  const hasHighRisk = snapshot.approvals.some((a) => a.risk_level === "high");
+  const hasHighRisk = attention.some(a => isPending(a) && a.risk === "high") || snapshot.approvals.some((a) => a.risk_level === "high");
   const islandFill =
     cfg.theme === "obsidian"
       ? light
@@ -193,9 +198,7 @@ export function NotchSurface({
               separatesAgents={Boolean(cfg.separates_agents)}
               focusAgent={focusAgent}
               onSelectAgent={(agent) => {
-                if (cfg.separates_agents && onSelectAgent) {
-                  onSelectAgent(agent);
-                }
+                onSelectAgent?.(agent);
                 if (!expanded) onToggleExpand();
               }}
               onHoverAgent={onHoverAgent}
@@ -206,7 +209,7 @@ export function NotchSurface({
             <div className={mergedBubbles ? "contents" : `flex shrink-0 ${bubbleClass}`}
               data-hud-region={!mergedBubbles ? "" : undefined} style={!mergedBubbles ? bubbleStyle : undefined}>
             <NotchRightWing
-              pendingCount={snapshot.approvals.length}
+              pendingCount={snapshot.approvals.length + attention.filter(isPending).length}
               hasHighRisk={hasHighRisk}
               arrivalActive={arrivalActive}
               dnd={cfg.dnd}
@@ -244,7 +247,7 @@ export function NotchSurface({
             previewTab={null}
             screenId={screenId}
             reportRegions={false}
-            focusAgent={cfg.separates_agents ? focusAgent : null}
+            focusAgent={quotaAgent}
             onClearFocus={onClearFocus}
             onSwitchSimple={onSwitchSimple}
           />

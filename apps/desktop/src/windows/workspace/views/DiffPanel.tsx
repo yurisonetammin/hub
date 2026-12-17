@@ -26,6 +26,7 @@ export function DiffPanel({ room, busy, run }: { room: string; busy: boolean; ru
   const [trees, setTrees] = useState<Tree[]>([]);
   const [chats, setChats] = useState<Chat[]>([]);
   const [marks, setMarks] = useState<Mark[]>([]);
+  const [preview, setPreview] = useState<{ digest: string; baseline: string; impact: string[]; renames?: [string, string][]; conflicts: string[] } | null>(null);
   const files = [...new Set(parts.map(part => part.file))];
   useEffect(() => {
     void workbenchAction<Tree[]>({ kind: "worktrees", room }).then(setTrees).catch(() => setTrees([]));
@@ -61,16 +62,25 @@ export function DiffPanel({ room, busy, run }: { room: string; busy: boolean; ru
         setMarks(await workbenchAction({ kind: "checkpoint", action: { kind: "list", room, chat } }));
       });
     }}>
-      <select aria-label={t("workspace.checkpoint_chat")} value={chat} required onChange={event => { setChat(event.target.value); setSeq(""); }}>
+      <select aria-label={t("workspace.checkpoint_chat")} value={chat} required onChange={event => { setChat(event.target.value); setSeq(""); setPreview(null); }}>
         <option value="">{t("workspace.checkpoint_chat")}</option>
         {chats.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select>
-      <select aria-label={t("workspace.checkpoint_seq")} value={seq} onChange={event => setSeq(event.target.value)}>
+      <select aria-label={t("workspace.checkpoint_seq")} value={seq} onChange={event => { setSeq(event.target.value); setPreview(null); }}>
         <option value="">{t("workspace.checkpoint_pick")}</option>
         {marks.map(mark => <option key={mark.seq} value={mark.seq}>{mark.seq}</option>)}
       </select>
       <button disabled={busy || !chat}>{t("workspace.checkpoint")}</button>
-      <button type="button" disabled={busy || !chat || !seq} onClick={() => void run(async () => { await workbenchAction({ kind: "checkpoint", action: { kind: "restore", room, chat, seq: Number(seq) } }); })}>{t("workspace.checkpoint_restore")}</button>
+      <button type="button" disabled={busy || !chat || !seq} onClick={() => void run(async () => {
+        setPreview(await workbenchAction({ kind: "checkpoint", action: { kind: "preview", room, chat, seq: Number(seq) } }));
+      })}>{t("workspace.checkpoint_preview")}</button>
+      <button type="button" disabled={busy || !preview || preview.conflicts.length > 0} onClick={() => void run(async () => {
+        if (!preview) return;
+        await workbenchAction({ kind: "checkpoint", action: { kind: "restore", room, chat, seq: Number(seq), preview: preview.digest, baseline: preview.baseline } });
+        setPreview(null);
+      })}>{t("workspace.checkpoint_confirm")}</button>
+      <button type="button" disabled={!preview} onClick={() => setPreview(null)}>{t("workspace.checkpoint_cancel")}</button>
+      {preview && <div className="wb-info">{preview.conflicts.length ? preview.conflicts.join(" · ") : preview.impact.map(path => { const pair = preview.renames?.find(([from]) => from === path); return pair ? pair.join(" → ") : path; }).join(" · ") || t("workspace.checkpoint_pick")}</div>}
     </form>
     {note && <div className="wb-info">{note}</div>}
     <div className="wb-split">

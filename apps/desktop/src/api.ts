@@ -49,6 +49,11 @@ export const api = {
     invoke<void>("open_account_sign_in", { agent }),
   resolveApproval: (approvalId: string, decision: ApprovalDecision) =>
     invoke<boolean>("resolve_approval", { approvalId, decision }),
+  attentionDecide: (id: string, expectedRev: number, nonce: string, action: string, fields?: Record<string, unknown>) =>
+    invoke<{ phase: string; writes?: number; replay?: boolean }>("hud_attention_decide", { id, expectedRev, nonce, action, fields }),
+  attentionSnapshot: () => invoke<{ items: import("./components/attentionFeed").AttentionItem[] }>("hud_attention_snapshot"),
+  attentionSeen: (id: string) => invoke<void>("hud_attention_seen", { id }),
+  attentionOpen: (id: string) => invoke<void>("hud_attention_open", { id }),
   dismissReplyPreview: (sessionId: string, replyId: string) =>
     invoke<boolean>("dismiss_reply_preview", { sessionId, replyId }),
   jumpToSession: (

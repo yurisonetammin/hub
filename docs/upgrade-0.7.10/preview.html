@@ -1,0 +1,281 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Agent HUD · 升级交互样例</title><style>body{margin:0;background:#10121c}#ah-flow{max-width:1440px;margin:auto}.cursor-interaction,summary{cursor:pointer}</style></head><body><div id="ah-flow" data-theme="prism">
+<style>
+#ah-flow{--bg:#10121c;--pane:#161926;--rail:#0d0f18;--hi:#212537;--sel:#293450;--text:#edf0fa;--sub:#abb4cc;--accent:#abcaff;--ok:#7fe1be;--bad:#ff97a7;--warm:#ffc584;--line:#303649;--ink:#132238;--violet:#bfa4ff;--rad:12px;--body:"Segoe UI","Microsoft YaHei UI",sans-serif;container:ah / inline-size;position:relative;isolation:isolate;color-scheme:dark;background:var(--bg);color:var(--text);font:14px/1.58 var(--body);border-radius:12px;overflow:clip;overflow-wrap:anywhere}
+#ah-flow[data-theme=song]{--bg:#f8f5ea;--pane:#eeeee2;--rail:#e2e9df;--hi:#fffdf6;--sel:#d6e4da;--text:#203d36;--sub:#52665f;--accent:#215d51;--ok:#18604d;--bad:#963830;--warm:#944425;--line:#cbd4c7;--ink:#fffdf8;--violet:#8f583c;--rad:6px;--body:STZhongsong,SimSun,serif;color-scheme:light}
+#ah-flow[data-theme=neon]{--bg:#080f1d;--pane:#0d172c;--rail:#080c19;--hi:#112340;--sel:#17314b;--text:#eefaff;--sub:#a4b5d4;--accent:#56ebe7;--ok:#68edaf;--warm:#ffd079;--bad:#ff93b9;--line:#203958;--violet:#fb8ccc;--rad:4px}
+#ah-flow *{box-sizing:border-box;min-width:0}
+#ah-flow [hidden]{display:none!important}
+#ah-flow :is(h2,h3,h4,p,pre){margin:0;color:inherit}
+#ah-flow :is(h2,h3,h4,b,strong){font-family:var(--body);font-weight:600}
+#ah-flow h2{font-size:22px;line-height:1.43}
+#ah-flow h3{font-size:16px;line-height:1.52}
+#ah-flow h4{font-size:14px}
+#ah-flow small,#ah-flow .sub{color:var(--sub);font:12px/1.65 "Segoe UI","Microsoft YaHei UI",sans-serif}
+#ah-flow button,#ah-flow textarea{font:inherit;color:inherit;background:transparent;border:1px solid transparent;border-radius:calc(var(--rad)*.7);padding:7px 11px;white-space:normal;text-align:inherit;line-height:1.45}
+#ah-flow button{display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:background .16s}
+#ah-flow button:is(:hover,:focus-visible){background:var(--hi);border-color:var(--line)}
+#ah-flow button.current{background:var(--sel);color:var(--accent);font-weight:600}
+#ah-flow button.out{border-color:var(--line);background:var(--hi)}
+#ah-flow button.action{background:var(--accent);color:var(--ink);font-weight:600}
+#ah-flow button.go{background:var(--ok);color:var(--ink);font-weight:600}
+#ah-flow button.no{background:color-mix(in srgb,var(--bad) 10%,var(--pane));border-color:color-mix(in srgb,var(--bad) 30%,transparent);color:var(--bad)}
+#ah-flow button:is(.out,.action,.go,.no):hover{filter:brightness(1.09);box-shadow:0 0 0 1px var(--accent)}
+#ah-flow .row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+#ah-flow .split{justify-content:space-between}
+#ah-flow .stack{display:grid;gap:12px;align-content:start;grid-template-columns:minmax(0,1fr)}
+#ah-flow .right{margin-left:auto}
+#ah-flow .mark{display:inline-grid;place-items:center;border:1px solid currentColor;border-radius:8px;width:24px;height:24px;flex:none;font:700 13px/1 Consolas,monospace;color:var(--accent);background:var(--bg)}
+#ah-flow .claude{border:0;color:#e4855f;font-size:24px;background:none}
+#ah-flow .ok{color:var(--ok)}
+#ah-flow .bad{color:var(--bad)}
+#ah-flow .warm{color:var(--warm)}
+#ah-flow .accent{color:var(--accent)}
+#ah-flow .tag{font:12px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif;background:color-mix(in srgb,currentColor 10%,transparent);border-radius:7px;padding:3px 8px;display:inline-flex;align-items:center;gap:6px}
+#ah-flow .dot{width:7px;height:7px;display:inline-block;border-radius:50%;background:currentColor}
+#ah-flow .top{padding:12px 16px;border-bottom:1px solid var(--line);background:var(--rail);gap:14px}
+#ah-flow .brand{display:flex;align-items:center;gap:8px;font-weight:650;letter-spacing:.3px}
+#ah-flow .logo{width:23px;height:14px;border:2.5px solid var(--accent);border-right-color:var(--violet);border-radius:10px;transform:rotate(-16deg);box-shadow:0 0 9px color-mix(in srgb,var(--accent) 27%,transparent)}
+#ah-flow .nav{display:flex;gap:2px;flex-wrap:wrap}
+#ah-flow .nav button,#ah-flow .top button{font-size:13px;padding:7px 10px;color:var(--sub)}
+#ah-flow .nav button.current{color:var(--accent)}
+#ah-flow .stage{display:grid;grid-template-columns:52px 232px minmax(0,1fr);min-height:716px}
+#ah-flow .bar{display:flex;align-items:center;flex-direction:column;gap:17px;border-right:1px solid var(--line);background:var(--rail);padding:21px 0;color:var(--sub);font-size:18px}
+#ah-flow .side{background:var(--pane);border-right:1px solid var(--line);padding:20px 12px;display:flex;flex-direction:column;gap:6px}
+#ah-flow .side .group{color:var(--sub);font-size:12px;padding:15px 9px 4px;letter-spacing:.4px}
+#ah-flow .side button,#ah-flow .file{justify-content:flex-start;text-align:left;gap:9px;padding:10px 9px;font-size:13px}
+#ah-flow .side .end{margin-top:auto;padding:12px 7px 0;border-top:1px solid var(--line)}
+#ah-flow .body{display:flex;flex-direction:column;background:radial-gradient(ellipse at 95% 0%,color-mix(in srgb,var(--accent) 6%,transparent),transparent 64%)}
+#ah-flow .heading{padding:15px 24px;border-bottom:1px solid var(--line);background:var(--pane)}
+#ah-flow .pad{width:min(100%,880px);margin:0 auto;padding:26px 30px;display:flex;flex:1;flex-direction:column;gap:20px}
+#ah-flow .well{padding:16px;border:1px solid var(--line);border-radius:var(--rad);background:var(--pane)}
+#ah-flow .rule{height:1px;background:var(--line)}
+#ah-flow .mono,#ah-flow code,#ah-flow pre{font:13px/1.7 Consolas,"Microsoft YaHei UI",monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+#ah-flow .code{padding:11px 13px;background:var(--rail);border-radius:8px;color:var(--accent);border:1px solid var(--line)}
+#ah-flow .hero{background:linear-gradient(122deg,var(--sel),var(--pane) 80%);border:1px solid var(--line);border-radius:var(--rad);padding:21px 22px}
+#ah-flow .user{align-self:flex-end;max-width:91%;border-radius:16px 16px 4px 16px;background:var(--sel);padding:12px 17px}
+#ah-flow .compose{margin-top:auto;background:var(--pane);border:1px solid color-mix(in srgb,var(--accent) 50%,var(--line));border-radius:var(--rad);padding:12px}
+#ah-flow textarea{display:block;width:100%;padding:5px 6px;resize:vertical;min-height:54px}
+#ah-flow .compose textarea::placeholder{color:var(--sub)}
+#ah-flow .review{display:grid;grid-template-columns:minmax(142px,26%) minmax(0,1fr);gap:16px}
+#ah-flow .review .file{display:block;overflow-wrap:anywhere;width:100%}
+#ah-flow .diff{background:var(--rail);border:1px solid var(--line);border-radius:var(--rad);overflow:hidden}
+#ah-flow .diff pre{padding:6px 12px}
+#ah-flow .diff .plus{color:var(--ok);background:color-mix(in srgb,var(--ok) 8%,var(--rail))}
+#ah-flow .diff .minus{color:var(--bad);background:color-mix(in srgb,var(--bad) 8%,var(--rail))}
+#ah-flow .line{padding:13px 0;border-bottom:1px solid var(--line)}
+#ah-flow .pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}
+#ah-flow .step{position:relative;padding:13px 0 13px 26px;border-left:1px dashed var(--line);margin-left:9px}
+#ah-flow .step:before{content:"";position:absolute;top:19px;left:-6px;border-radius:50%;width:11px;height:11px;background:var(--accent);box-shadow:0 0 0 5px var(--bg)}
+#ah-flow .step.block:before{background:var(--warm)}
+#ah-flow .step.pass:before{background:var(--ok)}
+#ah-flow .step:last-child{border-color:transparent}
+#ah-flow .sim{display:grid;grid-template-columns:minmax(0,1fr) minmax(340px,414px) 54px;gap:20px;align-items:start;padding:32px 18px 32px 36px;min-height:630px;background:radial-gradient(ellipse at 92% 10%,color-mix(in srgb,var(--accent) 12%,transparent),transparent 56%),var(--bg)}
+#ah-flow .edit{opacity:.86;align-self:center;display:grid;gap:20px;padding-right:8px}
+#ah-flow .editor{display:grid;gap:9px;counter-reset:lines 37}
+#ah-flow .editor code{display:flex;gap:16px;color:var(--sub)}
+#ah-flow .editor code:before{counter-increment:lines;content:counter(lines);color:var(--sub);opacity:.7}
+#ah-flow .editor code.key{color:var(--violet)}
+#ah-flow .hud{border:1px solid color-mix(in srgb,var(--accent) 28%,var(--line));border-radius:calc(var(--rad) + 9px);background:var(--pane);padding:16px;box-shadow:0 18px 58px #0003;gap:15px}
+#ah-flow .hud .well,#ah-flow .decision{background:var(--hi);border-radius:var(--rad);border:1px solid color-mix(in srgb,var(--warm) 40%,var(--line));padding:15px}
+#ah-flow .decision.resolved{border-color:color-mix(in srgb,var(--ok) 36%,var(--line))}
+#ah-flow .decision p{font-size:13px;color:var(--sub)}
+#ah-flow .hud .out{background:var(--pane)}
+#ah-flow .hud .wide{width:100%}
+#ah-flow .actions{display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap}
+#ah-flow .actions button{padding:9px 16px}
+#ah-flow .strip{align-self:start;display:grid;justify-items:center;background:var(--rail);border:1px solid var(--line);padding:15px 6px;gap:16px;border-radius:24px;box-shadow:2px 0 15px color-mix(in srgb,var(--warm) 14%,transparent)}
+#ah-flow .ring{width:35px;height:35px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(currentColor var(--pct,62%),var(--line) 0)}
+#ah-flow .ring b{border-radius:50%;width:30px;height:30px;display:grid;place-items:center;background:var(--rail);font:600 13px/1 Consolas,monospace}
+#ah-flow .strip button{border-radius:12px;background:var(--sel);padding:6px 8px;font-size:13px;font-weight:650}
+#ah-flow .hud .slot{display:flex;gap:9px;align-items:center;color:var(--sub);font-size:13px;border-radius:8px;text-align:left;justify-content:flex-start;padding:8px;width:100%}
+#ah-flow .hud .slot.current{color:var(--text)}
+#ah-flow .hud .slot small{margin-left:auto}
+#ah-flow .status{padding:12px 16px;border-top:1px solid var(--line);background:var(--rail);font-size:12px;color:var(--sub)}
+#ah-flow .choice{display:flex;gap:9px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:9px;font-size:13px}
+#ah-flow input{accent-color:var(--accent);width:16px;height:16px;flex:none}
+#ah-flow .detail{color:var(--sub);font-size:13px}
+#ah-flow summary{cursor:default;color:var(--accent)}
+#ah-flow .wait{height:4px;background:linear-gradient(90deg,var(--ok) 65%,var(--line) 65%);border-radius:3px}
+#ah-flow .compact{font-size:12px;gap:6px}
+#ah-flow .mini{padding:5px 9px;font-size:12px}
+@container ah (max-width:1099px){#ah-flow .stage{grid-template-columns:46px 202px minmax(0,1fr)}#ah-flow .pad{padding:22px}#ah-flow .side{padding-inline:8px}}
+@container ah (max-width:959px){#ah-flow .side,#ah-flow .bar{display:none}#ah-flow .stage{grid-template-columns:minmax(0,1fr);min-height:530px}#ah-flow .sim{grid-template-columns:minmax(0,1fr) minmax(315px,390px) 48px;padding:22px 12px;gap:13px}#ah-flow .edit{padding:0 0 0 5px}#ah-flow .top{gap:7px}#ah-flow .top .nav{order:3;width:100%}#ah-flow .nav button{flex:1}}
+@container ah (max-width:759px){#ah-flow .edit{display:none}#ah-flow .sim{grid-template-columns:minmax(0,430px) 48px;justify-content:center;min-height:0}#ah-flow .stage{min-height:0}#ah-flow .pair,#ah-flow .review{grid-template-columns:minmax(0,1fr)}#ah-flow .pad{padding:15px;gap:14px}#ah-flow .heading{padding:11px 15px}#ah-flow .hero{padding:14px}}
+@container ah (max-width:490px){#ah-flow .strip{display:none}#ah-flow .sim{grid-template-columns:minmax(0,1fr);padding:8px}#ah-flow .hud{padding:11px;gap:12px}#ah-flow .top{padding:10px}#ah-flow .nav button{flex:1 0 21%;padding:7px 4px}#ah-flow h2{font-size:18px}#ah-flow .actions button{padding:9px 11px}#ah-flow .status{padding:10px}#ah-flow .decision{padding:12px}#ah-flow .top .brand{font-size:13px}}
+@media(pointer:coarse){#ah-flow button,#ah-flow .choice{min-height:44px}}
+#ah-flow .sim{grid-template-columns:minmax(0,1fr) minmax(340px,414px) 64px;min-height:660px;gap:18px;padding:24px 16px 24px 30px}
+#ah-flow .switches{display:flex;flex-wrap:wrap;gap:7px;align-items:center}
+#ah-flow .switches label{padding:7px 9px;border-radius:9px;gap:6px;background:var(--pane);border:1px solid var(--line);display:flex;align-items:center;font-size:12px}
+#ah-flow .switches input{margin:0}
+#ah-flow .switches small{width:100%}
+#ah-flow .strip{gap:11px;min-width:54px;justify-self:center;padding:14px 4px}
+#ah-flow .strip button{min-width:42px;flex-direction:column;gap:3px;border-radius:13px;font-weight:500;padding:5px;background:transparent}
+#ah-flow .strip button[aria-pressed=true]{background:var(--sel);border-color:var(--accent)}
+#ah-flow .strip button:hover{background:var(--hi)}
+#ah-flow .strip small{font-size:11px}
+#ah-flow .strip .mark{font-size:12px}
+#ah-flow .meter{height:7px;border-radius:10px;overflow:hidden;background:var(--line)}
+#ah-flow .meter i{display:block;height:100%;border-radius:10px;background:var(--accent)}
+#ah-flow .meter.alt i{background:var(--violet)}
+#ah-flow .tokens{display:flex;align-items:flex-end;gap:4px;height:58px}
+#ah-flow .tokens i{flex:1;border-radius:3px 3px 0 0;background:var(--accent)}
+#ah-flow .tokens i:nth-child(-n+13){opacity:.5}
+#ah-flow .tokens i:nth-child(18){background:var(--violet)}
+#ah-flow .preview-msg{padding:8px 11px;border-radius:9px;background:var(--rail);font-size:12px;color:var(--sub)}
+#ah-flow .stack .line{padding-top:4px}
+#ah-flow .edit{opacity:1;gap:16px}
+#ah-flow .stage{min-height:669px}
+#ah-flow .stage .pad{gap:16px;padding-block:18px}
+#ah-flow .stage .decision{margin-top:auto;gap:8px;padding-block:12px}
+#ah-flow .stage .compose{margin-top:0}
+#ah-flow .stage .compose textarea{min-height:39px;height:39px}
+#ah-flow .stage .decision .code{padding-block:7px}
+#ah-flow .hud{min-height:548px}
+#ah-flow .sim .blank{align-self:center;justify-items:center;text-align:center;padding:45px 12px;min-height:0}
+#ah-flow .mobile-options{display:none}
+@container ah (max-width:959px){#ah-flow .sim{grid-template-columns:minmax(0,1fr) minmax(320px,380px) 60px;gap:12px;padding:16px 8px 16px 16px}#ah-flow .stage{min-height:0}#ah-flow .edit .editor{gap:4px}#ah-flow .stage .pad{gap:12px}}
+@container ah (max-width:759px){#ah-flow .mobile-options{display:flex;margin:12px}#ah-flow .sim{grid-template-columns:minmax(0,430px) 60px;justify-content:center;min-height:0;padding:0 10px 14px}#ah-flow .hud{min-height:0}}
+@container ah (max-width:520px){#ah-flow .sim{grid-template-columns:minmax(0,1fr);padding:0 9px 10px;gap:10px}#ah-flow .strip{display:flex;flex-wrap:wrap;flex-direction:row;order:-1;width:100%;gap:12px;padding:4px 12px;border-radius:13px;align-items:center}#ah-flow .strip button{min-height:44px;padding:4px 6px}#ah-flow .strip>.rule,#ah-flow .strip>small{display:none}#ah-flow .strip .ring{height:31px;width:31px}#ah-flow .strip .ring b{height:26px;width:26px}#ah-flow .switches{gap:4px}#ah-flow .switches label{padding:5px 6px}}
+</style>
+<header class="row top">
+ <span class="brand"><i class="logo"></i>Agent HUD</span>
+ <nav class="nav" aria-label="切换目标界面"></nav>
+ <button class="right" data-act="theme" aria-label="切换工作台主题">黑曜棱镜</button>
+</header>
+<div class="main"></div>
+<footer class="status row split"><span>交互原型 · 本地模拟数据</span><span class="notice" aria-live="polite">不连接客户端</span></footer>
+<script>
+(()=>{
+const root=document.getElementById('ah-flow'), find=q=>root.querySelector(q);
+const labels={hud:'HUD 边栏',chat:'对话',review:'审查',delivery:'交付',team:'协作',handoff:'交接',race:'竞速'};
+const styles={prism:'黑曜棱镜',song:'宋韵溪山',neon:'霓虹夜城'};
+const pref={theme:'prism',glow:true};
+const scenarios={tool:'运行结账测试',question:'选择超时后的处理方式',plan:'确认重试计划',fallback:'外部编辑器等待确认'};
+let tab='hud',mode='tool',phase='open',file=0,draft='',timer=0,seen=false,selection='查询订单状态';
+const B=(id,title,cls='out')=>'<button class="cursor-interaction '+cls+'" data-act="'+id+'">'+title+'</button>';
+const badge=(label,cls='accent')=>'<span class="tag '+cls+'"><i class="dot"></i>'+label+'</span>';
+const mark='<span class="mark">C</span>',claude='<span class="mark claude">✳</span>';
+const row=(a,b)=>'<div class="row split line"><span>'+a+'</span><span>'+b+'</span></div>';
+const done=()=>phase==='done';
+const hint=s=>{find('.notice').textContent=s};
+const stop=()=>{clearTimeout(timer)};
+const descriptions={open:'等待决定',pending:'正在提交',running:'已继续',done:'任务完成',denied:'已拒绝',unknown:'回执未确认'};
+const tone=()=>phase==='denied'?'bad':phase==='running'||done()?'ok':'warm';
+const instances=[true,false,true];
+const counts=()=>[Number(instances[0])+Number(instances[1]),Number(instances[2])];
+const client=id=>id==='question'||id==='fallback'?1:0;
+const nameFor=id=>id===0?'Codex':'Claude Code';
+const available=id=>counts()[client(id)]>0;
+let quota=-1,remain=false,stamp=['14:30','14:28'];
+const records={};
+function changeMode(id,reset=false){
+ if(!available(id))return;
+ stop();
+ if(phase==='pending'||phase==='running')phase='unknown';
+ records[mode]={phase,seen};
+ mode=id;phase=reset?'open':records[id]?.phase||'open';seen=reset?false:records[id]?.seen||false;
+ quota=-1
+}
+const state=()=>!available(mode)?badge('未连接','warm'):badge(mode==='fallback'?'需原端处理':descriptions[phase],tone());
+const cmd='<div class="code mono">pnpm test checkout --sandbox</div>';
+function decision(){
+ let body='';if(!available(mode))return '<div class="well stack"><b>此会话已断开</b><p>之前的请求已失效。历史对话仍然可读。</p></div>';
+ if(phase==='pending') body='<h3>决定已发出，等待原会话确认</h3><p>请求 R-28 · 已锁定，避免重复批准。</p>'+B('uncertain','模拟回执中断','out mini');
+ else if(phase==='running') body='<h3>原轮次已继续</h3><p>已收到 T-84 的后续输出。正在验证超时重试和重复扣款保护。</p><div class="wait"></div><small>已通过 8 / 12 项 · 未重复发送提示词</small>';
+ else if(done())body='<h3>结账重试已完成</h3><div class="ok">✓ 12 项测试通过　·　2 个文件有改动</div><p>已复用订单幂等键。支付沙箱验证通过，尚未验证线上网关。</p><div class="actions">'+B('chat','回到会话')+B('delivery','查看交付 →','go')+'</div>'+B('seen',seen?'✓ 已读':'标为已读','mini');
+ else if(phase==='unknown')body='<h3>未收到确认</h3><p>原会话可能已继续。先核对状态，不重复提交。</p>'+B('lookup','查询原会话状态','action');
+ else if(phase==='denied')body='<h3>已拒绝本次请求</h3><p>拒绝已送达。本次操作未获授权。</p>'+B('chat','查看原会话');
+ else if(mode==='fallback')body='<h3>请在原客户端确认</h3><p>仅能读取状态。当前连接没有可写回的请求。</p>'+B('external','定位原会话 ↗','action');
+ else if(mode==='question')body='<h3>付款超时后，先做哪一步？</h3>'+['查询订单状态','交给人工核查'].map(s=>'<label class="choice"><input type="radio" name="answer" value="'+s+'" '+(s===selection?'checked':'')+'>'+s+'</label>').join('')+'<p>选择会发回本轮的提问，不会新建任务。</p>'+B('approve','提交答案','go');
+ else if(mode==='plan')body='<h3>确认重试计划</h3><p>1　为首次请求生成幂等键<br>2　超时后先核实原订单状态<br>3　仅在确认失败时重试一次</p><div class="actions">'+B('deny','退回修改','no')+B('approve','批准计划','go')+'</div>';
+ else body='<div class="row split"><h3>允许运行结账测试？</h3><small>R-28</small></div>'+cmd+'<div class="row split compact"><span>目录　storefront / checkout</span><span class="warm">仅本次</span></div><div class="actions">'+B('deny','×　拒绝','no')+B('approve','✓　仅本次允许','go')+'</div>';
+ return '<div class="decision stack '+(done()||phase==='running'?'resolved':'')+'">'+body+'</div>';
+}
+function toggles(){
+ return '<small>模拟打开的实例 · 勾选或关闭，观察右侧图标</small>'+['Codex 桌面','Codex CLI','Claude Code'].map((n,i)=>'<label class="cursor-interaction"><input type="checkbox" data-live="'+i+'" '+(instances[i]?'checked':'')+'>'+n+'</label>').join('')
+}
+function strip(){
+ return '<aside class="strip" aria-label="悬浮条"><i class="logo"></i>'+counts().map((count,i)=>!count?'':'<button aria-pressed="'+(quota===i)+'" data-act="quota'+i+'" class="cursor-interaction" aria-label="查看 '+nameFor(i)+' 额度"><span class="ring '+(i?'warm':'ok')+'" style="--pct:'+(i?'34':'62')+'%"><b>'+(i?'✳':'C')+'</b></span><small>'+(i?'34%':'62%')+'</small></button>').join('')+'<div class="rule" style="width:24px"></div>'+B('inbox','待办','mini')+'<small>HUD</small></aside>'
+}
+function meter(title,pct,when,alt){
+ return '<div class="stack"><div class="row split"><b>'+title+'</b><strong class="accent">'+(remain?100-pct:pct)+'% '+(remain?'剩余':'已用')+'</strong></div><div class="meter '+(alt?'alt':'')+'"><i style="width:'+(remain?100-pct:pct)+'%"></i></div><div class="row split"><small>剩余 '+(100-pct)+'%</small><small>'+when+' 重置</small></div></div>'
+}
+function quotaView(){
+ const q=quota;
+ return '<div class="hud stack"><div class="row split"><div class="row">'+(q?claude:mark)+'<h3>'+nameFor(q)+' · 额度</h3></div>'+B('inbox','返回待办','out mini')+'</div><div class="row split"><span class="sub">个人账号 · '+(q?'Pro':'Plus')+'</span>'+badge(counts()[q]+' 个打开的实例','ok')+'</div><div class="well stack" style="border-color:var(--line)">'+meter('5 小时窗口',q?34:62,q?'18:05':'16:40',false)+'<div class="rule"></div>'+meter('本周窗口',q?21:42,q?'周日 12:00':'周五 09:00',true)+'</div><div class="row split"><small>上次读取 '+stamp[q]+'</small>'+B('metric',remain?'显示已用':'显示剩余','mini')+B('refresh','刷新','out mini')+'</div><div class="rule"></div><div class="row split"><b>最近 24 小时</b><span class="accent mono">'+(q?'12.4k':'25.8k')+' tokens</span></div><div class="tokens" aria-label="过去 24 小时的示例用量">'+[17,6,16,38,24,45,56,28,32,9,12,14,23,48,75,57,65,98,59,72,48,29,43,35].map((v,i)=>'<i style="height:'+(q?(v*7+i)%74+6:v)+'%"></i>').join('')+'</div><div class="row split compact"><small>昨天 15:00</small><small>今天 14:00</small></div><div class="preview-msg">查看额度不会处理或清除正在等待的请求。</div></div>'
+}
+function hud(){
+ const queue=Object.entries(scenarios).filter(([id])=>available(id)).map(([id,title],i)=>{
+ const label=id===mode?phase:records[id]?.phase;
+ return '<button class="slot cursor-interaction '+(mode===id?'current':'')+'" data-act="mode-'+id+'" aria-pressed="'+(mode===id)+'">'+(client(id)?claude:mark)+'<span>'+title+'</span><small>'+(label&&label!=='open'?descriptions[label]:({tool:'待审批',question:'待回答',plan:'待计划确认',fallback:'只读'})[id])+'</small></button>'
+ }).join('');
+ const details=quota!==-1?quotaView():!counts().some(Boolean)?'<div class="hud stack blank"><b>当前没有打开的 Agent</b><p class="sub">侧栏仅保留中性入口。历史用量仍在统计中。</p>'+B('restoreDemo','恢复模拟实例','action')+'</div>':
+ '<div class="hud stack"><div class="row split"><span class="brand"><i class="logo"></i>'+(done()?'新的交付':phase==='running'?'执行进度':'需要你处理')+'</span>'+state()+'</div><div class="row">'+(client(mode)?claude:mark)+'<div><h4>结账时重试失败的付款</h4><small>storefront · '+nameFor(client(mode))+' · T-84</small></div></div>'+decision()+'<div class="row split"><small>会话动态</small>'+B('again','重播样例','mini')+'</div><div>'+queue+'</div><div class="row split compact"><span class="sub">点击侧边图标查看额度</span>'+B('chat','打开工作台 →','mini')+'</div></div>';
+ return '<div class="switches mobile-options">'+toggles()+'</div><section class="sim" aria-label="编辑器旁的 HUD"><div class="edit"><div class="row split"><span class="mono">storefront　/　checkout</span><span class="sub">⑂ fix/retry</span></div><div class="rule"></div><span class="accent mono">pay.ts　　<span class="sub">pay.test.ts</span></span><div class="editor"><code class="key">async function pay(order) {</code><code>　const key = order.paymentKey</code><code>　const status = await lookup(key)</code><code>　if (status.paid) return status</code><code class="key">　return chargeOnce(order, key)</code><code>}</code></div><div class="rule"></div><div class="row split"><small>终端　 /　 测试输出</small>'+state()+'</div><pre class="mono">'+(!available(mode)?'没有活动连接':done()?'PASS　checkout/pay.test.ts<br>12 passed　·　0 failed':phase==='running'?'RUN　 checkout/pay.test.ts<br>8 passed　·　4 pending':'T-84　 '+scenarios[mode])+'</pre><div class="rule"></div><div class="switches">'+toggles()+'</div></div>'+details+strip()+'</section>';
+}
+function shell(body){
+ const nav=[['chat','结账时重试失败的付款'],['review','审查重试的改动'],['team','购物车测试与复核'],['handoff','日语支付状态文案']];
+ return '<section class="stage"><div class="bar" aria-hidden="true"><i class="logo"></i><span>＋</span><span>◫</span><span>⑂</span><span>◎</span><span style="margin-top:auto">⚙</span></div><aside class="side"><div class="row split" style="padding:0 8px 9px"><b>本地项目</b><small>3 个项目</small></div>'+B('hud','◉　需要你处理　↗','out')+'<div class="group">⌄　storefront</div>'+nav.map(([key,l],i)=>B(key,(i%2?claude:mark)+l,tab===key||tab==='delivery'&&!i?'current':'')).join('')+'<div class="group">›　ledger-api</div><div class="group">›　docs-site</div><div class="end"><small>当前工作树</small><div class="mono">⑂ fix/retry</div></div></aside>'+
+ '<section class="body"><div class="heading row split"><div class="row">'+mark+'<div><h3>结账时重试失败的付款</h3><small>storefront　/　fix/retry　·　T-84</small></div></div>'+B('hud','返回 HUD','out mini')+'</div><div class="pad">'+body+'</div></section></section>';
+}
+function screen(){
+ if(tab==='hud')return hud();
+ if(tab==='chat')return shell('<div class="user">请给付款加上超时重试，同一笔订单不能扣款两次。</div><div class="stack"><b class="row">'+mark+' Codex　<small>14:23</small></b><p>已把幂等键绑定到订单。请求超时后先核实已有结果，避免重复扣款。</p><div class="row">'+B('review','查看 2 个文件　+42　−8　›','out mini')+B('team','1 个子任务','mini')+'</div></div>'+decision()+'<div class="compose"><textarea aria-label="演示草稿" placeholder="输入任务，@ 引用文件，/ 使用命令"></textarea><div class="row split"><small>Codex　 ·　仅工作区写入　 ·　按需审批</small>'+B('handoff','交接预览 →','out mini')+'</div></div>');
+ if(tab==='review')return shell('<div class="row split"><h2>改动审查</h2>'+B('chat','回到对话')+'</div><div class="row"><span class="mono">fix/retry　←　b39c42a</span>'+badge('2 个文件')+'</div><div class="review"><div class="stack">'+B('f0','pay.ts　+26　−6','file '+(file===0?'current':''))+B('f1','pay.test.ts　+16　−2','file '+(file===1?'current':''))+'</div><div class="stack"><div class="mono">apps/storefront/src/services/payment/retry/checkout/'+(file?'pay.test.ts':'pay.ts')+'</div><div class="diff">'+(file?'<pre>  68　it("reuses the key", async () => {</pre><pre class="minus">- 69　expect(charges).toBe(2)</pre><pre class="plus">+ 69　expect(charges).toBe(1)</pre><pre>  70　})</pre>':'<pre>  40　async function pay(order) {</pre><pre class="minus">- 41　return charge(order)</pre><pre class="plus">+ 41　const key = order.paymentKey</pre><pre class="plus">+ 42　const status = await lookup(key)</pre><pre class="plus">+ 43　if (status.paid) return status</pre><pre class="plus">+ 44　return chargeOnce(order, key)</pre><pre>  45　}</pre>')+'</div><div class="well stack"><b>待确认 · '+(file?'第 69 行':'第 42 行')+'</b><p>网关仍在确认时，也要覆盖重复提交的场景。</p>'+B('handoff','带入交接预览 →')+'</div></div></div>');
+ if(tab==='delivery')return shell('<div class="row split"><h2>任务交付中心</h2>'+badge('交付记录 · 示例','ok')+'</div><div class="hero stack"><div class="row split"><h3>付款重试与幂等保护</h3>'+badge('12 / 12 通过','ok')+'</div><p>重试复用订单的幂等键。已在支付沙箱验证，线上网关仍待复核。</p><div class="row"><small>执行记录 D-84　·　4 分 12 秒　·　Codex</small></div></div><div>'+row('修改范围',B('review','2 个文件　+42　−8　›','mini'))+row('测试证据','<span class="ok">✓ 12 通过 · 0 失败 · 0 跳过</span>')+row('原币费用','<b>$0.1284　＋　¥0.32</b>')+row('恢复点','<span class="mono">#18　·　b39c42a</span>')+'</div><details class="detail"><summary>查看测试命令与退出码</summary>'+cmd+'<p>退出码 0　·　记录 D-84　·　只读样例</p></details><div class="well stack"><h4 class="warm">仍需处理 · 1</h4><p>线上网关未验证。交给复核会话时附带重试路径和测试结果。</p><div class="row">'+B('handoff','预览交接 →','action')+B('review','审查改动')+'</div></div>');
+ if(tab==='team')return shell('<div class="row split"><h2>协作与依赖</h2>'+badge('1 项阻塞','warm')+'</div><p class="sub">执行计划 W-12　 ·　同一批任务按前置条件解锁</p><div><div class="step pass stack"><b>①　检查重复扣款路径</b><small>Codex　·　已完成　·　输出 pay.ts</small></div><div class="step pass stack"><b>②　独立复核幂等键</b><small>Claude Code　·　依赖 ①　·　复核已通过</small></div><div class="step block stack"><b>③　支付沙箱回归</b><span class="warm">正在等你批准测试命令 · R-28</span><div>'+B('mode-tool','在 HUD 中处理 →','action')+'</div></div><div class="step stack"><b>④　汇总交付</b><small>依赖 ② 和 ③　·　尚未派发</small></div></div>'+B('race','查看候选方案对比'));
+ if(tab==='handoff')return shell('<div class="row split"><h2>交接预览</h2>'+badge('未发送','warm')+'</div><div class="hero row split"><div><small>来源 · T-84</small><h3>Codex</h3></div><span class="accent">────→</span><div><small>目标 · 只读复核</small><h3>Claude Code</h3></div></div><div class="stack"><h4>剩余目标</h4><p>复核网关确认中的分支。保留同一订单的幂等键，补充测试建议。</p><small>选择发送内容　·　已排除凭据和未发送草稿</small>'+['原任务与已完成步骤','两处变更和测试结果','失败尝试 · 直接重发会重复扣款','项目笔记 · 可能包含无关内容'].map((v,i)=>'<label class="choice"><input type="checkbox" '+(i!==3?'checked':'')+'>'+v+'</label>').join('')+'</div><div class="actions">'+B('delivery','取消')+B('confirm','模拟确认交接 →','action')+'</div>');
+ return shell('<div class="row split"><h2>方案竞速</h2>'+badge('相同基线 · b39c42a')+'</div><div class="stack"><small>两份独立工作树　·　同一测试命令　·　限时 10 分钟</small>'+cmd+'</div><div class="pair">'+['Codex','Claude Code'].map((name,i)=>'<div class="well stack"><div class="row">'+(i?claude:mark)+'<b>'+name+'</b></div><h2 class="'+(i?'warm':'ok')+'">'+(i?'11 / 12':'12 / 12')+'</h2><small>'+(i?'缺少超时回归 · 暂不可采用':'测试通过 · 等待人工审查')+'</small><div>'+row('耗时',i?'3:46':'4:12')+row('费用',i?'¥0.32':'$0.1284')+row('变更',i?'+31 −4':'+42 −8')+'</div>'+B(i?'failure':'review',i?'查看失败项':'审查候选 A →',i?'out':'action')+'</div>').join('')+'</div><p class="sub">不同币种分开展示。测试失败的候选仍可查看差异。采用前需重新检查目标分支。</p>');
+}
+function draw(){
+ root.dataset.theme=pref.theme;
+ find('[data-act=theme]').textContent=styles[pref.theme]+' ◇';
+ find('.nav').innerHTML=Object.entries(labels).map(([id,name])=>B(id,name,tab===id?'current':'')).join('');
+ find('.nav .current').setAttribute('aria-current','page');
+ find('.main').innerHTML=screen();
+ const ta=find('textarea');if(ta)ta.value=draft;
+ const strip=find('.strip');if(strip&&!pref.glow)strip.style.boxShadow='none';
+}
+function begin(){phase='running';draw();hint('同一轮次已有后续输出');timer=setTimeout(()=>{phase='done';draw();hint('新的完成提醒 · 可查看交付')},3800)}
+function simulate(){if(!available(mode))return;stop();phase='pending';draw();hint('模拟回执 · 仅提交一次');timer=setTimeout(begin,1800)}
+root.addEventListener('change',e=>{
+ const i=e.target.dataset.live;if(i==null)return;
+ instances[Number(i)]=e.target.checked;
+ const n=counts();if(quota>=0&&!n[quota])quota=-1;
+ if(!available(mode)){stop();phase='open';seen=false;selection='查询订单状态';mode=n[0]?'tool':n[1]?'question':'tool';phase=records[mode]?.phase||'open'}
+ for(const id of Object.keys(records))if(!available(id))delete records[id];
+ draw();hint(n.some(Boolean)?'已打开 '+n.filter(Boolean).length+' 种 Agent，点击图标查看各自额度':'已全部关闭 · 不显示历史图标')
+});
+root.addEventListener('input',e=>{if(e.target.matches('textarea'))draft=e.target.value;if(e.target.name==='answer')selection=e.target.value});
+root.addEventListener('click',e=>{
+ const b=e.target.closest('[data-act]');if(!b)return;
+ const k=b.dataset.act;
+ if(k==='approve'){simulate();return}
+ if(k==='lookup'){begin();return}
+ if(k==='theme'){pref.theme=({prism:'song',song:'neon',neon:'prism'})[pref.theme];root.dataset.theme=pref.theme;b.textContent=styles[pref.theme]+' ◇';return}
+ if(k==='confirm'){hint('模拟交接已确认 · 勾选 '+root.querySelectorAll('input:checked').length+' 项，未发送');b.textContent='✓ 已模拟确认';b.disabled=true;return}
+ if(k==='external'){hint('仅演示入口 · 未启动外部程序');return}
+ if(k==='failure'){hint('未通过 · 付款超时后重复提交');b.textContent='超时回归 · 扣款次数为 2';return}
+ if(k==='quota0'||k==='quota1'){const idx=Number(k.at(-1));quota=quota===idx?-1:idx;remain=false;hint(quota===-1?'已返回待办':nameFor(idx)+' · 只显示该产品的额度')}
+ if(k==='inbox'){quota=-1;hint('待办与历史额度分开显示')}
+ if(k==='metric')remain=!remain;
+ if(k==='refresh'){stamp[quota]='刚刚';hint('仅刷新 '+nameFor(quota)+' 的模拟读数')}
+ if(k==='restoreDemo'){instances[0]=instances[2]=true;changeMode('tool',true)}
+ if(k in labels){tab=k;if(tab!=='hud')quota=-1;hint('设计样例 · 未执行真实操作')}
+ if(k.startsWith('mode-')||k==='again'){const dest=k==='again'?mode:k.slice(5);tab='hud';if(available(dest)){changeMode(dest,k==='again');hint('当前示例 · '+scenarios[dest])}else{hint('对应的 Agent 已关闭')}}
+ if(k==='uncertain'){stop();phase='unknown';hint('回执中断 · 禁止重复投递')}
+ if(k==='seen'){seen=true;hint('该结果已读')}
+ if(k==='deny'){stop();phase='denied';hint('本次未授权')}
+ if(k==='f0'||k==='f1')file=Number(k[1]);
+ draw()
+});
+draw();
+if(globalThis.Tweak){
+ const t=new Tweak({container:root,onChange:draw});
+ t.addSelect(pref,'theme',{label:'工作台主题',options:Object.entries(styles).map(([value,label])=>({value,label}))});
+ t.addToggle(pref,'glow',{label:'边栏光晕'});
+}
+})();
+</script>
+</div>
+</body></html>

@@ -38,17 +38,10 @@ pub fn snapshot(root: &Path, chat: &str, seq: u64) -> Result<String, String> {
     Ok(commit)
 }
 
+#[allow(dead_code)]
 pub fn restore(root: &Path, reference: &str) -> Result<(), String> {
-    let _ = snapshot(root, "before-restore", 0);
-    git(root, &["restore", "--source", reference, "--worktree", "--staged", "."])?;
-    let extras = git(root, &["ls-files", "--others", "--exclude-standard"])?;
-    for relative in extras.lines().map(str::trim).filter(|line| !line.is_empty()) {
-        let path = root.join(relative);
-        if path.is_file() {
-            fs::remove_file(&path).map_err(|error| error.to_string())?;
-        }
-    }
-    Ok(())
+    let _ = (root, reference);
+    Err("Preview the restore before writing it back.".into())
 }
 
 pub fn reference(chat: &str, seq: u64) -> String {
@@ -67,25 +60,42 @@ pub fn remember(store: &super::store::Store, chat: &str, seq: u64, commit: &str)
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Command {
     Create { room: String, chat: String, seq: u64 },
-    Restore { room: String, chat: String, seq: u64 },
+    Preview { room: String, chat: String, seq: u64 },
+    Restore {
+        room: String,
+        chat: String,
+        seq: u64,
+        #[serde(default)]
+        preview: String,
+        #[serde(default)]
+        baseline: String,
+    },
     List { room: String, chat: String },
 }
 
 pub(crate) fn command(store: &super::store::Store, action: Command) -> Result<serde_json::Value, String> {
-    let (room, chat, seq, restore_ref) = match action {
+    let (room, chat, seq, preview, baseline, restore_ref) = match action {
         Command::List { room, chat } => {
             let entry = store.chat(&chat)?;
             if entry.room != room { return Err("That conversation is in another room.".into()); }
             return Ok(serde_json::json!(store.checkpoints(&chat)?));
         }
-        Command::Create { room, chat, seq } => (room, chat, seq, false),
-        Command::Restore { room, chat, seq } => (room, chat, seq, true),
+        Command::Preview { room, chat, seq } => {
+            let entry = store.chat(&chat)?;
+            if entry.room != room { return Err("That conversation is in another room.".into()); }
+            return Ok(serde_json::to_value(super::checkpoint_preview::inspect(Path::new(&entry.cwd), &reference(&chat, seq))?).unwrap_or_default());
+        }
+        Command::Create { room, chat, seq } => (room, chat, seq, String::new(), String::new(), false),
+        Command::Restore { room, chat, seq, preview, baseline } => (room, chat, seq, preview, baseline, true),
     };
     let entry = store.chat(&chat)?;
     if entry.room != room { return Err("That conversation is in another room.".into()); }
     let root = Path::new(&entry.cwd);
     if restore_ref {
-        restore(root, &reference(&chat, seq))?;
+        if preview.is_empty() || baseline.is_empty() {
+            return Err("Preview the restore before writing it back.".into());
+        }
+        super::checkpoint_preview::apply(root, &reference(&chat, seq), &preview, &baseline)?;
         Ok(serde_json::json!(true))
     } else {
         let commit = snapshot(root, &chat, seq)?;
@@ -120,12 +130,17 @@ mod tests {
         fs::write(root.join("a.txt"), "beta\n").unwrap();
         fs::write(root.join("gone.txt"), "temp\n").unwrap();
         let _second = snapshot(root, "chat", 2).unwrap();
-        restore(root, &reference("chat", 1)).unwrap();
+        assert!(restore(root, &reference("chat", 1)).is_err());
+        let report = super::super::checkpoint_preview::inspect(root, &reference("chat", 1)).unwrap();
+        assert!(report.impact.iter().any(|path| path == "a.txt"), "{:?}", report.impact);
+        assert!(super::super::checkpoint_preview::apply(root, &reference("chat", 1), "stale", &report.baseline).is_err());
+        assert!(root.join("gone.txt").exists(), "a rejected restore must keep untracked files");
+        super::super::checkpoint_preview::apply(root, &reference("chat", 1), &report.digest, &report.baseline).unwrap();
         assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap().replace("\r\n", "\n"), "alpha\n");
-        assert!(!root.join("gone.txt").exists(), "restore left a file created after the checkpoint");
+        assert!(root.join("gone.txt").exists(), "restore must not delete untracked files");
         let status = git(root, &["status", "--porcelain"]).unwrap();
         assert!(!status.contains("a.txt"), "{status}");
-        assert!(!status.contains("gone.txt"), "{status}");
+        assert!(status.contains("gone.txt"), "{status}");
         assert!(!first.is_empty());
     }
 
@@ -142,5 +157,104 @@ mod tests {
         assert_eq!(next_seq(&reopened, &chat), 5);
         let listed = reopened.checkpoints(&chat).unwrap();
         assert_eq!(listed[0]["seq"], 4);
+    }
+
+    #[test]
+    fn a_later_edit_or_index_change_invalidates_the_preview() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        run(root, &["init"]);
+        fs::write(root.join("a.txt"), "alpha\n").unwrap();
+        run(root, &["add", "a.txt"]);
+        run(root, &["commit", "-m", "init"]);
+        let _ = snapshot(root, "chat", 1).unwrap();
+        fs::write(root.join("a.txt"), "edit one\n").unwrap();
+        let first = super::super::checkpoint_preview::inspect(root, &reference("chat", 1)).unwrap();
+        fs::write(root.join("a.txt"), "edit two\n").unwrap();
+        let second = super::super::checkpoint_preview::inspect(root, &reference("chat", 1)).unwrap();
+        assert_ne!(first.digest, second.digest);
+        assert_ne!(first.baseline, second.baseline);
+        assert!(super::super::checkpoint_preview::apply(root, &reference("chat", 1), &first.digest, &first.baseline).is_err());
+        assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap().replace("\r\n", "\n"), "edit two\n");
+        run(root, &["add", "a.txt"]);
+        fs::write(root.join("a.txt"), "edit two\n").unwrap();
+        let staged = super::super::checkpoint_preview::inspect(root, &reference("chat", 1)).unwrap();
+        assert_ne!(second.digest, staged.digest, "staging the same text through a different index must change the preview");
+    }
+
+    #[test]
+    fn unicode_paths_change_the_preview_without_touching_other_states() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        run(root, &["init"]);
+        run(root, &["config", "core.quotepath", "true"]);
+        fs::write(root.join("a.txt"), "alpha\n").unwrap();
+        fs::write(root.join("文件.txt"), "1\n").unwrap();
+        fs::write(root.join("my file.txt"), "space\n").unwrap();
+        fs::write(root.join("b.txt"), "beta\n").unwrap();
+        fs::write(root.join("c.txt"), "gamma\n").unwrap();
+        run(root, &["add", "."]);
+        run(root, &["commit", "-m", "init"]);
+        fs::write(root.join("b.txt"), "staged\n").unwrap();
+        run(root, &["add", "b.txt"]);
+        fs::write(root.join("c.txt"), "unstaged\n").unwrap();
+        let _ = snapshot(root, "chat", 1).unwrap();
+        let same = super::super::checkpoint_preview::inspect(root, &reference("chat", 1)).unwrap();
+        fs::write(root.join("文件.txt"), "2\n").unwrap();
+        let changed = super::super::checkpoint_preview::inspect(root, &reference("chat", 1)).unwrap();
+        assert_ne!(same.digest, changed.digest);
+        assert!(changed.impact.iter().any(|path| path == "文件.txt"), "{:?}", changed.impact);
+        assert!(changed.impact.iter().all(|path| !path.contains('"') && !path.contains('\\')));
+        super::super::checkpoint_preview::apply(root, &reference("chat", 1), &changed.digest, &changed.baseline).unwrap();
+        assert_eq!(fs::read_to_string(root.join("文件.txt")).unwrap().replace("\r\n", "\n"), "1\n");
+        let staged = git(root, &["diff", "--cached", "--name-only", "-z"]).unwrap();
+        let unstaged = git(root, &["diff", "--name-only", "-z"]).unwrap();
+        assert!(staged.split('\0').any(|path| path == "b.txt"), "{staged:?}");
+        assert!(unstaged.split('\0').any(|path| path == "c.txt"), "{unstaged:?}");
+    }
+
+    #[test]
+    fn restores_renamed_path_and_preserves_untracked_directory() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        run(root, &["init"]);
+        run(root, &["config", "core.quotepath", "true"]);
+        fs::write(root.join("文件.txt"), "1\n").unwrap();
+        run(root, &["add", "."]);
+        run(root, &["commit", "-m", "init"]);
+        let _ = snapshot(root, "chat", 1).unwrap();
+        run(root, &["mv", "文件.txt", "新 文件.txt"]);
+        let before = git(root, &["status", "--porcelain", "-z"]).unwrap();
+        let preview = super::super::checkpoint_preview::inspect(root, &reference("chat", 1)).unwrap();
+        assert!(preview.impact.iter().any(|path| path == "新 文件.txt"), "{:?}", preview.impact);
+        assert!(preview.impact.iter().all(|path| path != "文件.txt"));
+        assert_eq!(git(root, &["status", "--porcelain", "-z"]).unwrap(), before);
+        assert_eq!(preview.renames, vec![("新 文件.txt".to_owned(), "文件.txt".to_owned())]);
+        super::super::checkpoint_preview::apply(root, &reference("chat", 1), &preview.digest, &preview.baseline).unwrap();
+        assert!(!root.join("新 文件.txt").exists());
+        assert_eq!(fs::read_to_string(root.join("文件.txt")).unwrap().trim(), "1");
+        assert_eq!(git(root, &["status", "--porcelain"]).unwrap(), "");
+        fs::create_dir(root.join("notes")).unwrap();
+        fs::write(root.join("notes").join("a.txt"), "note\n").unwrap();
+        let nested = super::super::checkpoint_preview::inspect(root, &reference("chat", 1)).unwrap();
+        assert!(nested.impact.iter().all(|path| path != "notes" && path != "notes/"), "{:?}", nested.impact);
+        assert_eq!(fs::read_to_string(root.join("notes").join("a.txt")).unwrap().replace("\r\n", "\n"), "note\n");
+    }
+
+    #[test]
+    fn a_rename_cannot_overwrite_a_new_file_at_the_original_path() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        run(root, &["init"]);
+        fs::write(root.join("old.txt"), "tracked").unwrap();
+        run(root, &["add", "."]);
+        run(root, &["commit", "-m", "initial"]);
+        run(root, &["mv", "old.txt", "new.txt"]);
+        fs::write(root.join("old.txt"), "new work").unwrap();
+        let report = super::super::checkpoint_preview::inspect(root, "HEAD").unwrap();
+        assert!(!report.conflicts.is_empty());
+        assert!(super::super::checkpoint_preview::apply(root, "HEAD", &report.digest, &report.baseline).is_err());
+        assert_eq!(fs::read_to_string(root.join("old.txt")).unwrap(), "new work");
+        assert_eq!(fs::read_to_string(root.join("new.txt")).unwrap(), "tracked");
     }
 }

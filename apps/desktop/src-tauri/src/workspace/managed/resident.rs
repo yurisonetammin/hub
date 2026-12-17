@@ -107,18 +107,17 @@ pub(super) fn serve(
             let _ = crate::workspace::checkpoint::remember(&store, &chat, seq, &commit);
         }
         let result = warm.turn(&store, &chat, &request, &prompt, &controls, &deferred);
+        let terminated = result.as_ref().is_err_and(|error| closed(error));
+        let (state, detail) = result.unwrap_or_else(|error| (if terminated { "interrupted" } else { "failed" }, Some(error)));
+        // Retire the turn before checkpoint I/O, including timeout and disconnect paths.
+        finish_attention(&store, &chat, &request, state, detail.as_deref());
         let after = seq.saturating_add(1);
         if let Ok(commit) = crate::workspace::checkpoint::snapshot(Path::new(&entry.cwd), &chat, after) {
             let _ = crate::workspace::checkpoint::remember(&store, &chat, after, &commit);
         }
         seq = seq.saturating_add(2);
-        if result.as_ref().is_err_and(|error| closed(error)) {
-            let detail = result.err().unwrap_or_else(|| "The session was closed.".into());
-            settle(&store, &chat, &request, task.as_deref(), "interrupted", Some(detail));
-            break;
-        }
-        let (state, detail) = result.unwrap_or_else(|error| ("failed", Some(error)));
         settle(&store, &chat, &request, task.as_deref(), state, detail);
+        if terminated { break; }
         let Some((next_request, next_prompt, next_task)) = next_turn(&store, &chat, &controls, &deferred) else { break };
         request = next_request;
         prompt = next_prompt;
@@ -170,7 +169,11 @@ fn queued_control(store: &Store, chat: &str, control: Control) -> Idle {
             Idle::Again
         }
         Control::Evict => Idle::Exit,
-        Control::Wake | Control::Stop | Control::Decide { .. } => Idle::Again,
+        Control::Wake | Control::Stop => Idle::Again,
+        Control::Decide { receipt, .. } => {
+            if let Some(receipt) = receipt { let _ = receipt.send(super::DecideReceipt::Rejected); }
+            Idle::Again
+        }
     }
 }
 
@@ -180,7 +183,16 @@ fn closed(error: &str) -> bool {
 
 fn finish_open_error(store: &Store, chat: &str, request: &str, task: Option<&str>, error: &str) {
     let status = if error == super::EVICTED || error == "interrupted-before-start" { "interrupted" } else { "failed" };
+    finish_attention(store, chat, request, status, Some(error));
     settle(store, chat, request, task, status, Some(error.to_owned()));
+}
+
+fn finish_attention(store: &Store, chat: &str, request: &str, state: &str, detail: Option<&str>) {
+    crate::hud_attention::withdraw(chat, request);
+    let info = store.attention_info(chat, request, detail);
+    // Only the return from a specific driver turn can map idle to a success.
+    let outcome = if state == "idle" { "completed" } else { state };
+    crate::hud_attention::note_turn_end(chat, request, outcome, info);
 }
 
 fn settle(store: &Store, chat: &str, request: &str, task: Option<&str>, state: &str, detail: Option<String>) {
